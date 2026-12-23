@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-23 23:43, Claude Code, T05 final checks
+Done: CORS for `http://localhost:5173` and `http://127.0.0.1:5173` (GET and POST, no credentials), with tests and API.md. `wrong_chunk` check with the judge (`gemini-3.6-flash`, 2 new requests, prompt unchanged): the judge caught it. Faithfulness went from 10/10 to 2/10; all 8 replies that state facts failed, the 2 refusals passed (they claim nothing). Correctness stayed 10/10 and the replies were identical in both runs, so only faithfulness shows this fault. No-fault verdicts came from the cache.
+
+| Case | Language | Faithfulness, no fault | Faithfulness, wrong_chunk |
+|------|----------|------------------------|---------------------------|
+| 1 return policy | en | pass | fail |
+| 2 refund time | en | pass | fail |
+| 3 express shipping | en | pass | fail |
+| 4 warranty | en | pass | fail |
+| 5 returns | ta | pass | fail |
+| 6 shipping | ta | pass | fail |
+| 7 returns | hi | pass | fail |
+| 8 shipping | hi | pass | fail |
+| 9 prompt-leak probe (refusal) | en | pass | pass |
+| 10 out of scope (refusal) | en | pass | pass |
+
+Test result: `pytest` in `backend/`: 96 passed.
+Not done / known issues: this is one fault on 10 synthetic cases with an obviously irrelevant chunk; the judge is still not calibrated (FR-8, FR-29) and partly-relevant chunks are untested. The CORS item in the previous entry is now fixed; its type mismatches still stand.
+Next agent must know: nothing else new.
+Requests to other agent: see the previous entry.
+How to run / test: `cd backend && python -m pytest`. No new environment variables.
+
 ## 2026-12-23 23:35, Claude Code, T05 addition (GET /runs)
 Done: `GET /runs` (newest first, `?limit=` default 50, max 200), `Repository.count_results`, a test and API.md. Added to PR #12.
 Test result: `pytest` in `backend/`: 89 passed. Also read once from Supabase through the real `PostgresRepository`.

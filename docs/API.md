@@ -8,6 +8,8 @@
 
 ## Runs API (T04)
 
+CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials.
+
 No authentication yet: serve on 127.0.0.1 only. All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
 ### POST /apps
