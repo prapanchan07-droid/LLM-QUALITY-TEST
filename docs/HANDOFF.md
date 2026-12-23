@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-23 23:26, Claude Code, T05
+Done: rule checks and error classification, LLM judge, `evaluate_run`, scores and summary API, `variant` in the llm_client cache key, seed with machine-checkable expected values (updates existing rows), `scripts/judge_smoke.py`. Q6 and Q7 recorded. STATUS.md: T04 done, T04b added.
+Test result: `pytest` in `backend/`: 88 passed (in-memory fake repository and FakeProvider).
+Real check (Supabase, rules only): no fault 10/10 on every rule metric. hallucinate: contains 0/9; wrong_language: language 0/4; leak_prompt: not_contains 0/1; empty_reply: non_empty 0/10; refuse_valid: contains 0/9; slow: latency 0/10, and availability 0/10 with a 2 s timeout set in the runner. wrong_chunk passes every rule (only faithfulness can see it). The test key is in no stored row or server log.
+Live judge: `judge_smoke.py` on the no-fault run: 10/10 results judged, correctness and faithfulness all pass. 10 Gemini requests in total: `gemini-3.8-flash` gave timeouts and 503, so the judge model is now `gemini-3.6-flash`.
+Not done / known issues: the live judge has only seen good replies, so it is not yet shown to fail a bad one (e.g. wrong_chunk) and is not calibrated (FR-8, FR-29). Judge scores were not written to Supabase. PostgresRepository has no automated test (T04b). The API has no way to set the adapter timeout. `generate` still uses 3.8-flash.
+Next agent must know: comparisons (T07) should treat `config_error` and `infra_error` results as missing, not failed, and check `unjudged`. A second judge needs its own LLMClient provider list plus a `variant`; scores of two judges share metric names and are told apart by `scores.judge`, and `evaluate_run` replaces all of a run's scores.
+Requests to other agent: none.
+How to run / test: `cd backend && python -m pytest`; `python scripts/seed_demo.py`; `python scripts/judge_smoke.py [run_id]` (needs GEMINI_API_KEY and DATABASE_URL in .env; spends requests). No new environment variables.
+
 ## 2026-12-23 23:00, Antigravity, T10b
 Done:
 - Merged PR #8 (`t10a-done`), branched `t10b-multilingual-bot` from `origin/main`.

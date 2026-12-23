@@ -1,4 +1,4 @@
-"""Minimal API for apps, versions and runs. It has no authentication yet, so
+"""Minimal API for apps, versions, runs and scores. It has no authentication yet, so
 serve it on 127.0.0.1 only."""
 
 from uuid import UUID
@@ -7,6 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from app.adapters.http_chat import check_auth_env_var
+from app.core.evaluator import evaluate_run, summarize
 from app.core.repository import DuplicateError, PostgresRepository, Repository
 from app.core.runner import AdapterFactory, build_adapter, create_run, execute_run
 from app.db import open_pool
@@ -107,3 +108,28 @@ def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
 def get_results(run_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
     _require_run(repo, run_id)
     return repo.list_results(str(run_id))
+
+
+@router.post("/runs/{run_id}/evaluate", status_code=202)
+def post_evaluate(
+    run_id: UUID,
+    background: BackgroundTasks,
+    judge: bool = True,
+    repo: Repository = Depends(get_repository),
+) -> dict:
+    if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
+        raise HTTPException(409, "run has not finished")
+    background.add_task(evaluate_run, repo, str(run_id), use_judge=judge)
+    return {"id": str(run_id), "judge": judge}
+
+
+@router.get("/runs/{run_id}/scores")
+def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
+    _require_run(repo, run_id)
+    return repo.list_scores(str(run_id))
+
+
+@router.get("/runs/{run_id}/summary")
+def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    _require_run(repo, run_id)
+    return summarize(repo, str(run_id))

@@ -9,6 +9,7 @@ class FakeRepository:
     def __init__(self):
         self.apps, self.versions, self.suites = {}, {}, {}
         self.cases, self.runs, self.results = {}, {}, {}
+        self.scores = {}
         self.status_history: list[str] = []
 
     @staticmethod
@@ -76,3 +77,19 @@ class FakeRepository:
 
     def list_results(self, run_id):
         return [r for r in self.results.values() if r["run_id"] == run_id]
+
+    def list_runs(self, suite_id):
+        return [r for r in reversed(self.runs.values()) if r["suite_id"] == suite_id]
+
+    def set_case_expected(self, case_id, expected):
+        self.cases[case_id]["expected"] = expected
+
+    def replace_scores(self, run_id, rows):
+        mine = {r["id"] for r in self.list_results(run_id)}
+        self.scores = {k: v for k, v in self.scores.items() if v["result_id"] not in mine}
+        for row in rows:
+            self._add(self.scores, dict(row))
+
+    def list_scores(self, run_id):
+        mine = {r["id"] for r in self.list_results(run_id)}
+        return [s for s in self.scores.values() if s["result_id"] in mine]

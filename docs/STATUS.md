@@ -10,8 +10,9 @@ Status values: todo, in progress, review, done.
 | T02b | done | Antigravity | t02b-deps (merged, PR #5) | 2026-12-23 |
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
 | CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
-| T04 | review | Claude Code | t04-runner (PR #9) | 2026-12-23 |
-| T05 | todo | - | - | - |
+| T04 | done | Claude Code | t04-runner (merged, PR #9) | 2026-12-23 |
+| T04b | todo (retry, Postgres integration test) | - | - | - |
+| T05 | review | Claude Code | t05-evaluator | 2026-12-23 |
 | T06 | todo | - | - | - |
 | T07 | todo | - | - | - |
 | T08 | todo | - | - | - |

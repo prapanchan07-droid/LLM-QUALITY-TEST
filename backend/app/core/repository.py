@@ -30,6 +30,10 @@ class Repository(Protocol):
     def get_run(self, run_id: str) -> dict | None: ...
     def add_result(self, fields: dict) -> str: ...
     def list_results(self, run_id: str) -> list[dict]: ...
+    def list_runs(self, suite_id: str) -> list[dict]: ...
+    def set_case_expected(self, case_id: str, expected: dict) -> None: ...
+    def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
+    def list_scores(self, run_id: str) -> list[dict]: ...
 
 
 def _plain(row: dict | None) -> dict | None:
@@ -141,5 +145,37 @@ class PostgresRepository:
         return self._all(
             "select * from results where run_id = %s "
             "order by test_case_id, repeat_index",
+            (run_id,),
+        )
+
+    def list_runs(self, suite_id):
+        """Newest first."""
+        return self._all(
+            "select * from runs where suite_id = %s order by created_at desc", (suite_id,)
+        )
+
+    def set_case_expected(self, case_id, expected):
+        with get_pool().connection() as conn:
+            conn.execute(
+                "update test_cases set expected = %s where id = %s",
+                (Jsonb(expected), case_id),
+            )
+
+    def replace_scores(self, run_id, rows):
+        """One transaction. The run row is locked so two evaluations cannot mix."""
+        with get_pool().connection() as conn:
+            conn.execute("select 1 from runs where id = %s for update", (run_id,))
+            conn.execute(
+                "delete from scores where result_id in "
+                "(select id from results where run_id = %s)",
+                (run_id,),
+            )
+            for row in rows:
+                self._insert("scores", row, conn)
+
+    def list_scores(self, run_id):
+        return self._all(
+            "select s.* from scores s join results r on r.id = s.result_id "
+            "where r.run_id = %s order by r.test_case_id, r.repeat_index, s.metric",
             (run_id,),
         )

@@ -8,7 +8,8 @@ providers:
     requests_per_minute: 5
     # requests_per_day: optional per-provider daily cap; skip the provider when reached
     models:
-      judge: gemini-3.8-flash
+      # 3.8-flash answered 503 "high demand" or timed out on 2026-12-23.
+      judge: gemini-3.6-flash
       generate: gemini-3.8-flash
   - name: groq
     requests_per_minute: 10
