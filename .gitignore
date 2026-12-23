@@ -24,3 +24,6 @@ jupyter_runtime/
 # Editor and OS
 .DS_Store
 Thumbs.db
+
+# llm_client cache and budget counter
+.llm_cache/

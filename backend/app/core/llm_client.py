@@ -1,0 +1,327 @@
+"""The single route for every platform LLM call (FR-24, FR-25, NFR-4).
+
+    from app.core.llm_client import complete
+    result = complete("...", json_schema={...}, purpose="judge")
+
+Order of work: cache, then each provider in turn (budget check, rate limit,
+request, backoff on failure). Only synthetic data may be sent (NFR-11).
+"""
+
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from jsonschema import ValidationError
+from jsonschema.validators import validator_for
+
+from app.config import get_settings
+from app.core.providers import PROVIDERS, Provider, ProviderError, Reply, Request
+
+logger = logging.getLogger(__name__)
+
+CONFIG_PATH = Path(__file__).with_name("models.yaml")
+CACHE_DIR = Path(__file__).resolve().parents[2] / ".llm_cache"
+
+Purpose = Literal["judge", "generate"]
+
+
+class LLMError(Exception):
+    pass
+
+
+class BudgetExceeded(LLMError):
+    pass
+
+
+class AllProvidersFailed(LLMError):
+    pass
+
+
+class InvalidJSON(LLMError):
+    pass
+
+
+@dataclass(frozen=True)
+class LLMResult:
+    text: str
+    data: Any  # parsed JSON when json_schema was given, else None
+    provider: str
+    model: str
+    temperature: float
+    input_tokens: int | None
+    output_tokens: int | None
+    cached: bool
+
+
+class Budget:
+    """Caps on requests. Daily counts (UTC) persist in SQLite; the run count
+    lives as long as this object, or until reset_run()."""
+
+    def __init__(
+        self,
+        path: Path,
+        per_run: int,
+        per_day: int,
+        today: Callable[[], str] = lambda: datetime.now(timezone.utc).date().isoformat(),
+    ):
+        self.path, self.per_run, self.per_day = path, per_run, per_day
+        self._today = today
+        self.run_count = 0
+        self._lock = threading.Lock()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._connect()) as db:
+            db.execute(
+                "create table if not exists calls "
+                "(day text, provider text, n integer, primary key (day, provider))"
+            )
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=30, isolation_level=None)
+
+    def reset_run(self) -> None:
+        self.run_count = 0
+
+    def spend(self, provider: str, provider_per_day: int | None = None) -> bool:
+        """Count one request. False if this provider's daily cap is used up;
+        BudgetExceeded if the overall run or day cap is."""
+        with self._lock, closing(self._connect()) as db:
+            if self.run_count >= self.per_run:
+                raise BudgetExceeded(f"run budget of {self.per_run} requests used up")
+            day = self._today()
+            db.execute("begin immediate")  # atomic across processes
+            rows = dict(
+                db.execute("select provider, n from calls where day = ?", (day,))
+            )
+            if sum(rows.values()) >= self.per_day:
+                db.execute("rollback")
+                raise BudgetExceeded(f"daily budget of {self.per_day} requests used up")
+            if provider_per_day is not None and rows.get(provider, 0) >= provider_per_day:
+                db.execute("rollback")
+                return False
+            db.execute(
+                "insert into calls values (?, ?, 1) "
+                "on conflict (day, provider) do update set n = n + 1",
+                (day, provider),
+            )
+            db.execute("commit")
+            self.run_count += 1
+            return True
+
+
+class RateLimiter:
+    """At most `rpm` requests in any 60 seconds, within this process."""
+
+    def __init__(
+        self, rpm: int, clock: Callable[[], float], sleep: Callable[[float], None]
+    ):
+        self.rpm, self._clock, self._sleep = rpm, clock, sleep
+        self._sent: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def acquire(self) -> None:
+        with self._lock:
+            while True:
+                now = self._clock()
+                while self._sent and now - self._sent[0] >= 60:
+                    self._sent.popleft()
+                if len(self._sent) < self.rpm:
+                    self._sent.append(now)
+                    return
+                self._sleep(60 - (now - self._sent[0]))
+
+
+def _parse_json(text: str, schema: dict) -> Any:
+    body = text.strip()
+    if body.startswith("```"):
+        body = body.split("\n", 1)[-1].rsplit("```", 1)[0]
+    data = json.loads(body)
+    validator_for(schema)(schema).validate(data)
+    return data
+
+
+class LLMClient:
+    def __init__(
+        self,
+        providers: list[Provider],
+        budget: Budget,
+        cache_dir: Path,
+        temperature: dict[str, float] | None = None,
+        max_retries: int = 2,
+        base_delay_s: float = 1.0,
+        max_delay_s: float = 30.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.providers = providers
+        self.budget = budget
+        self.cache_dir = cache_dir
+        self.temperature = temperature or {"judge": 0.0, "generate": 0.7}
+        self.max_retries = max_retries
+        self.base_delay_s, self.max_delay_s = base_delay_s, max_delay_s
+        self._sleep = sleep
+        self._limiters = {
+            p.name: RateLimiter(p.requests_per_minute, clock, sleep) for p in providers
+        }
+
+    def complete(
+        self,
+        prompt: str,
+        system: str | None = None,
+        json_schema: dict | None = None,
+        purpose: Purpose = "judge",
+        seed: int | None = None,
+    ) -> LLMResult:
+        if purpose not in ("judge", "generate"):
+            raise ValueError(f"unknown purpose: {purpose}")
+        if json_schema is not None:
+            validator_for(json_schema).check_schema(json_schema)
+
+        path = self._cache_path(prompt, system, json_schema, seed)
+        cached = self._read_cache(path)
+        if cached:
+            return cached
+
+        failures = []
+        for provider in self.providers:
+            if not provider.available:
+                failures.append(f"{provider.name}: no API key")
+                continue
+            request = Request(
+                prompt=prompt,
+                model=provider.models[purpose],
+                system=system,
+                json_schema=json_schema,
+                seed=seed,
+                temperature=self.temperature[purpose],
+            )
+            try:
+                result = self._ask(provider, request)
+            except ProviderError as exc:
+                logger.warning("LLM provider failed, trying next: %s", exc)
+                failures.append(str(exc))
+                continue
+            self._write_cache(path, result)
+            return result
+        raise AllProvidersFailed("; ".join(failures) or "no providers configured")
+
+    def _ask(self, provider: Provider, request: Request) -> LLMResult:
+        """One provider, including the single retry on invalid JSON."""
+        for attempt in range(2):
+            reply = self._call(provider, request)
+            data = None
+            if request.json_schema is not None:
+                try:
+                    data = _parse_json(reply.text, request.json_schema)
+                except (json.JSONDecodeError, ValidationError) as exc:
+                    if attempt == 0:
+                        continue
+                    raise InvalidJSON(
+                        f"{provider.name}: invalid JSON twice ({type(exc).__name__})"
+                    ) from None
+            return LLMResult(
+                text=reply.text,
+                data=data,
+                provider=provider.name,
+                model=reply.model,
+                temperature=request.temperature,
+                input_tokens=reply.input_tokens,
+                output_tokens=reply.output_tokens,
+                cached=False,
+            )
+
+    def _call(self, provider: Provider, request: Request) -> Reply:
+        """Request with backoff. Every attempt counts against the budget."""
+        for attempt in range(self.max_retries + 1):
+            if not self.budget.spend(provider.name, provider.requests_per_day):
+                raise ProviderError(f"{provider.name}: daily cap reached")
+            self._limiters[provider.name].acquire()
+            try:
+                return provider.generate(request)
+            except ProviderError as exc:
+                delay = exc.retry_after
+                if delay is None:
+                    delay = min(self.base_delay_s * 2**attempt, self.max_delay_s)
+                if (
+                    not exc.retryable
+                    or attempt == self.max_retries
+                    or delay > self.max_delay_s
+                ):
+                    raise
+                self._sleep(delay)
+
+    def _cache_path(self, *key: Any) -> Path:
+        digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+        return self.cache_dir / f"{digest}.json"
+
+    def _read_cache(self, path: Path) -> LLMResult | None:
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            return replace(LLMResult(**stored), cached=True)
+        except (OSError, ValueError, TypeError):
+            return None  # missing or damaged: treat as a miss
+
+    def _write_cache(self, path: Path, result: LLMResult) -> None:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        handle, temp = tempfile.mkstemp(dir=self.cache_dir, suffix=".tmp")
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            json.dump(asdict(result), file)
+        os.replace(temp, path)
+
+
+def build_client(config_path: Path = CONFIG_PATH, cache_dir: Path = CACHE_DIR) -> LLMClient:
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    settings = get_settings()
+    keys = {
+        "gemini": settings.gemini_api_key,
+        "groq": settings.groq_api_key,
+        "openrouter": settings.openrouter_api_key,
+    }
+    providers = []
+    for entry in config["providers"]:
+        entry = dict(entry)
+        name = entry.pop("name")
+        key = keys.get(name)
+        providers.append(
+            PROVIDERS[name](api_key=key.get_secret_value() if key else None, **entry)
+        )
+    budget = Budget(
+        cache_dir / "budget.sqlite",
+        per_run=config["budget"]["max_calls_per_run"],
+        per_day=config["budget"]["max_calls_per_day"],
+    )
+    return LLMClient(
+        providers,
+        budget,
+        cache_dir,
+        temperature=config["temperature"],
+        **config["retry"],
+    )
+
+
+@lru_cache
+def get_client() -> LLMClient:
+    return build_client()
+
+
+def complete(
+    prompt: str,
+    system: str | None = None,
+    json_schema: dict | None = None,
+    purpose: Purpose = "judge",
+    seed: int | None = None,
+) -> LLMResult:
+    return get_client().complete(prompt, system, json_schema, purpose, seed)
