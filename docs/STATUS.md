@@ -7,6 +7,7 @@ Status values: todo, in progress, review, done.
 | T01 | done | Claude Code | t01-scaffold (merged, PR #1) | 2026-12-23 |
 | T01b | done | Claude Code | t01b-followups (merged, PR #3) | 2026-12-23 |
 | T02 | done | Antigravity | t02-mock-app (merged, PR #2) | 2026-12-23 |
+| T02b | review | Antigravity | t02b-deps | 2026-12-23 |
 | T03 | review | Claude Code | t03-llm-client | 2026-12-23 |
 | T04 | todo | - | - | - |
 | T05 | todo | - | - | - |

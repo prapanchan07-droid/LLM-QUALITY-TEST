@@ -4,6 +4,12 @@ A local FastAPI mock chatbot for testing the LLM Quality Engineering Platform wi
 
 ## Setup
 
+Install dependencies (using the project `.venv` Python 3.11):
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r demo_apps/mock_app/requirements.txt
+```
+
 Set the test key in your environment (never hardcode or commit a real key):
 
 ```powershell
