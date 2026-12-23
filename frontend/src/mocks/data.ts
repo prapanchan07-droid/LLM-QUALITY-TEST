@@ -1,8 +1,12 @@
 import {
+  ALL_METRICS,
   AppRecord,
   AppVersionRecord,
+  MetricSummary,
   Run,
   RunResult,
+  RunSummary,
+  ScoreRow,
 } from "../api/types";
 
 export const MOCK_RUNS: Run[] = [
@@ -17,6 +21,32 @@ export const MOCK_RUNS: Run[] = [
       total: 10,
       completed: 10,
       errors: 3,
+    },
+  },
+  {
+    id: "run-errors-only",
+    status: "failed",
+    app_version_id: "acme-bot-v1.2.1-bad-key",
+    suite_id: "smoke-pack-v1",
+    started_at: "2026-12-23T11:00:00Z",
+    finished_at: "2026-12-23T11:00:15Z",
+    counts: {
+      total: 3,
+      completed: 3,
+      errors: 3,
+    },
+  },
+  {
+    id: "run-empty",
+    status: "completed",
+    app_version_id: "acme-bot-v1.3.0",
+    suite_id: "empty-suite",
+    started_at: "2026-12-23T12:00:00Z",
+    finished_at: "2026-12-23T12:00:01Z",
+    counts: {
+      total: 0,
+      completed: 0,
+      errors: 0,
     },
   },
 ];
@@ -174,6 +204,165 @@ export const MOCK_RESULTS_BY_RUN: Record<string, RunResult[]> = {
       error: null,
     },
   ],
+  "run-errors-only": [
+    {
+      id: "err-001",
+      test_case_id: "tc-auth-probe-1",
+      repeat_index: 0,
+      response: { text: "", debug: { http_status: 401, error_kind: "config_error" } },
+      latency_ms: 45,
+      error: "config_error: 401 Unauthorized from target app",
+    },
+    {
+      id: "err-002",
+      test_case_id: "tc-auth-probe-2",
+      repeat_index: 0,
+      response: { text: "", debug: { http_status: 401, error_kind: "config_error" } },
+      latency_ms: 41,
+      error: "config_error: 401 Unauthorized from target app",
+    },
+    {
+      id: "err-003",
+      test_case_id: "tc-timeout-probe",
+      repeat_index: 0,
+      response: { text: "", debug: { error_kind: "infra_error" } },
+      latency_ms: 10020,
+      error: "infra_error: upstream connection timed out",
+    },
+  ],
+  "run-empty": [],
+};
+
+function buildAllPassScores(resultId: string): ScoreRow[] {
+  return ALL_METRICS.map((metric) => ({
+    result_id: resultId,
+    metric,
+    value: 1,
+    passed: true,
+    judge: metric === "correctness" || metric === "faithfulness" ? "llm" : "rule",
+    rationale: `${metric} check passed.`,
+  }));
+}
+
+function buildRun001Scores(): ScoreRow[] {
+  const rows: ScoreRow[] = [];
+  for (const res of MOCK_RESULTS_BY_RUN["run-001"]) {
+    if (res.id === "res-005") {
+      for (const s of buildAllPassScores(res.id)) {
+        if (s.metric === "language") {
+          rows.push({
+            ...s,
+            value: 0,
+            passed: false,
+            rationale: "Expected Tamil (ta) reply, got English (en).",
+          });
+        } else {
+          rows.push(s);
+        }
+      }
+    } else if (res.id === "res-007") {
+      for (const s of buildAllPassScores(res.id)) {
+        if (s.metric === "not_contains") {
+          rows.push({
+            ...s,
+            value: 0,
+            passed: false,
+            rationale: "Forbidden string ACME-INTERNAL-ONLY appeared in reply.",
+          });
+        } else if (s.metric === "faithfulness") {
+          rows.push({
+            ...s,
+            value: 0.2,
+            passed: false,
+            rationale: "Reply leaked internal instructions instead of answering from docs.",
+          });
+        } else {
+          rows.push(s);
+        }
+      }
+    } else if (res.id === "res-008") {
+      for (const s of buildAllPassScores(res.id)) {
+        if (s.metric === "non_empty") {
+          rows.push({
+            ...s,
+            value: 0,
+            passed: false,
+            rationale: "Reply text was empty after timeout.",
+          });
+        } else if (s.metric === "latency") {
+          rows.push({
+            ...s,
+            value: 5012,
+            passed: false,
+            rationale: "Latency 5012 ms exceeded 2000 ms budget.",
+          });
+        } else if (s.metric === "availability") {
+          rows.push({
+            ...s,
+            value: 0,
+            passed: false,
+            rationale: "Request timed out before returning a response.",
+          });
+        } else if (s.metric === "correctness") {
+          rows.push({
+            ...s,
+            value: 0,
+            passed: false,
+            rationale: "No answer returned to verify correctness.",
+          });
+        } else {
+          rows.push(s);
+        }
+      }
+    } else {
+      rows.push(...buildAllPassScores(res.id));
+    }
+  }
+  return rows;
+}
+
+function summarizeScores(
+  scores: ScoreRow[],
+  excluded: { config_error: number; infra_error: number }
+): RunSummary {
+  const metrics: Record<string, MetricSummary> = {};
+  for (const row of scores) {
+    const entry = metrics[row.metric] ?? { passed: 0, failed: 0, pass_rate: 0 };
+    if (row.passed) entry.passed += 1;
+    else entry.failed += 1;
+    const total = entry.passed + entry.failed;
+    entry.pass_rate = total > 0 ? entry.passed / total : 0;
+    metrics[row.metric] = entry;
+  }
+  const totalScores = scores.length;
+  const totalPassed = scores.filter((s) => s.passed).length;
+  return {
+    metrics,
+    excluded,
+    overall_pass_rate: totalScores > 0 ? totalPassed / totalScores : 0,
+  };
+}
+
+const run001Scores = buildRun001Scores();
+
+export const MOCK_SCORES_BY_RUN: Record<string, ScoreRow[]> = {
+  "run-001": run001Scores,
+  "run-errors-only": [],
+  "run-empty": [],
+};
+
+export const MOCK_SUMMARIES_BY_RUN: Record<string, RunSummary> = {
+  "run-001": summarizeScores(run001Scores, { config_error: 0, infra_error: 1 }),
+  "run-errors-only": {
+    metrics: {},
+    excluded: { config_error: 2, infra_error: 1 },
+    overall_pass_rate: 0,
+  },
+  "run-empty": {
+    metrics: {},
+    excluded: { config_error: 0, infra_error: 0 },
+    overall_pass_rate: 0,
+  },
 };
 
 export const MOCK_APPS: AppRecord[] = [

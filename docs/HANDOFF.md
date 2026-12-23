@@ -2,6 +2,37 @@
 
 Newest first.
 
+## 2026-12-23 23:38, Antigravity, T09b
+Done:
+- Merged PR #11 (`t09a-dashboard-skeleton`) after verifying PR #9 was merged and all 5 CI checks passed. Branched `t09b-scores-ui` from `origin/main`.
+- Added `docs/tasks/T09b.md`.
+- Extended typed API client (`frontend/src/api/types.ts`, `frontend/src/api/client.ts`) for the T05 scores contract:
+  - `POST /runs/{id}/evaluate` (handles `202` with JSON or empty body)
+  - `GET /runs/{id}/scores` (`result_id`, `metric`, `value`, `passed`, `judge`, `rationale`)
+  - `GET /runs/{id}/summary` (`metrics`, `excluded: {config_error, infra_error}`, `overall_pass_rate`)
+  - `GET /runs` (already present)
+- Extended mock data (`frontend/src/mocks/data.ts`) with:
+  - `run-001`: 10 results with scores across all 8 metrics (`non_empty`, `contains`, `not_contains`, `language`, `latency`, `availability`, `correctness`, `faithfulness`) including failing metrics and `excluded: {config_error: 0, infra_error: 1}`
+  - `run-errors-only`: 3 results, all errors (`excluded: {config_error: 2, infra_error: 1}`)
+  - `run-empty`: 0 results, empty scores and summary
+- Updated `frontend/src/components/RunDetailPage.tsx` and `frontend/src/index.css` (plain CSS, no new dependencies, no keys):
+  - Added "Evaluate" button triggering `evaluateRun` with status/error banner and data refresh
+  - Added summary header with overall pass rate, pass-rate bar per metric, and excluded note for `config_error` and `infra_error`
+  - Added per-result metric pass/fail badge row
+  - Added rationale list inside the expandable row (badge, judge, value, rationale)
+  - Added "Failed only" option to the result filter dropdown
+- Kept `ComparePage` as placeholder (`"Comparison arrives with T07"`).
+- Expanded `frontend/src/test/Dashboard.test.tsx` to 9 Vitest + Testing Library tests covering the new T09b features.
+- Updated `docs/STATUS.md`: flipped `T04` (PR #9) and `T09a` (PR #11) to `done`, added `T09b` as `review`.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; waiting for review/approval (not merged). T05 backend is in progress so live evaluation endpoints were tested in mock mode only.
+Next agent must know: Once T05 merges, verify live response shapes match `frontend/src/api/types.ts`. Per rule 5, flip `T09b` to `done` in the next task's PR.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 1 passed (1), Tests 9 passed (9)` (4.67s)
+- `cd frontend && npm run build` -> `dist/assets/index-BcIZSAfo.js 163.18 kB | built in 1.61s`
+- Mock mode: `VITE_USE_MOCK=true npm run dev`
+- New env vars: none.
+
 ## 2026-12-23 23:09, Antigravity, T09a
 Done:
 - Created `docs/tasks/T09a.md` and `frontend/` (React + Vite + TypeScript, plain CSS, no heavy dependencies):

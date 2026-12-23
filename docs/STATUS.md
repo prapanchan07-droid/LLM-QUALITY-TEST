@@ -10,13 +10,14 @@ Status values: todo, in progress, review, done.
 | T02b | done | Antigravity | t02b-deps (merged, PR #5) | 2026-12-23 |
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
 | CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
-| T04 | review | Claude Code | t04-runner (PR #9) | 2026-12-23 |
+| T04 | done | Claude Code | t04-runner (merged, PR #9) | 2026-12-23 |
 | T05 | todo | - | - | - |
 | T06 | todo | - | - | - |
 | T07 | todo | - | - | - |
 | T08 | todo | - | - | - |
 | T09 | todo | - | - | - |
-| T09a | review | Antigravity | t09a-dashboard-skeleton | 2026-12-23 |
+| T09a | done | Antigravity | t09a-dashboard-skeleton (merged, PR #11) | 2026-12-23 |
+| T09b | review | Antigravity | t09b-scores-ui | 2026-12-23 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |

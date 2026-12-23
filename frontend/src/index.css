@@ -118,6 +118,124 @@ body {
   font-size: 0.9rem;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.btn-primary {
+  background: #2563eb;
+  border: 1px solid #1d4ed8;
+  color: #ffffff;
+  padding: 0.45rem 0.95rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.summary-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  background: #f9fafb;
+}
+
+.summary-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.summary-label {
+  font-size: 0.85rem;
+  color: #4b5563;
+  margin-right: 0.5rem;
+}
+
+.overall-rate {
+  font-size: 1.25rem;
+  color: #111827;
+}
+
+.excluded-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #6b7280;
+}
+
+.metric-bars {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.metric-bar-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 110px;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.metric-name {
+  font-size: 0.8rem;
+  color: #374151;
+}
+
+.bar-track {
+  height: 10px;
+  background: #e5e7eb;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.bar-fill {
+  height: 100%;
+  background: #16a34a;
+  border-radius: 999px;
+}
+
+.metric-stat {
+  font-size: 0.8rem;
+  text-align: right;
+  color: #374151;
+}
+
+.metric-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.rationale-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.state-info {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e40af;
+  margin-bottom: 1rem;
+}
+
 .controls {
   display: flex;
   flex-wrap: wrap;
