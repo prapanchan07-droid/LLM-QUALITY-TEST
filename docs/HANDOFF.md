@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-23 22:04, Claude Code, T03
+Done: `llm_client` with Gemini, Groq and OpenRouter providers, FakeProvider, `models.yaml`, disk cache, run and day budgets, per-provider rate limit and optional daily cap, backoff and fallback, one retry on invalid JSON. API.md (internal section) and DECISIONS.md updated.
+Migration: on `main`, `scripts/apply_migration.py` against the database in `.env` printed `Applied: 002_run_reproducibility.sql` (exit 0).
+Test result: `pytest` in `backend/`: 21 passed (FakeProvider only; `tests/conftest.py` blocks network access).
+Not done / known issues: no live call to any provider. Request and response handling of the three real providers was checked once with a stubbed HTTP call, not in the test suite. Gemini and Groq free-plan per-minute limits could not be confirmed (set to 5 and 10); check them in each console. Keep billing off on the provider accounts: the code cannot tell a paid Gemini or Groq key from a free one.
+Next agent must know: the cache ignores purpose and model, so a second judge from another family (SRS section 8) needs a way to bypass or extend the key. Rate limit is per process. Judging several answers per call (FR-25) is left to the judge task.
+Requests to other agent: none.
+How to run / test: `.venv/Scripts/python -m pip install -r backend/requirements.txt` (new: jsonschema, pyyaml), then `cd backend && ../.venv/Scripts/python -m pytest`. No new environment variables.
+
 ## 2026-12-23 22:02, Antigravity, T02b
 Done:
 - Added `demo_apps/mock_app/requirements.txt` (`fastapi>=0.110,<1.0`, `uvicorn>=0.27,<1.0`, `pyyaml>=6.0,<7.0`, `pytest>=8.0,<10.0`, `httpx>=0.27,<1.0`) and documented it in `demo_apps/mock_app/README.md`.
