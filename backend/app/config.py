@@ -1,8 +1,10 @@
 """Settings read from environment variables and the repo-root .env file."""
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from dotenv import dotenv_values
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -24,3 +26,10 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def get_secret(name: str) -> str | None:
+    """A variable chosen at run time: the environment first, then .env."""
+    if name in os.environ:
+        return os.environ[name] or None
+    return dotenv_values(ENV_FILE, encoding="utf-8").get(name) or None

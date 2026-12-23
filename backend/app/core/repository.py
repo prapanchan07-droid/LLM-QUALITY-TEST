@@ -1,0 +1,145 @@
+"""Storage used by the runner and the API, behind an interface so tests can
+use an in-memory fake."""
+
+from typing import Any, Protocol
+
+from psycopg.errors import UniqueViolation
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.db import get_pool
+
+
+class DuplicateError(Exception):
+    pass
+
+
+class Repository(Protocol):
+    def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict) -> str: ...
+    def get_app(self, app_id: str) -> dict | None: ...
+    def find_app(self, name: str) -> dict | None: ...
+    def create_version(self, app_id: str, label: str, notes: str | None) -> str: ...
+    def get_version(self, version_id: str) -> dict | None: ...
+    def find_version(self, app_id: str, label: str) -> dict | None: ...
+    def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict]) -> str: ...
+    def get_suite(self, suite_id: str) -> dict | None: ...
+    def find_suite(self, app_id: str, name: str) -> dict | None: ...
+    def list_cases(self, suite_id: str) -> list[dict]: ...
+    def create_run(self, fields: dict) -> str: ...
+    def set_run_status(self, run_id: str, status: str) -> None: ...
+    def get_run(self, run_id: str) -> dict | None: ...
+    def add_result(self, fields: dict) -> str: ...
+    def list_results(self, run_id: str) -> list[dict]: ...
+
+
+def _plain(row: dict | None) -> dict | None:
+    """UUIDs as strings, so both implementations return the same types."""
+    if row is None:
+        return None
+    return {
+        k: str(v) if k == "id" or k.endswith("_id") else v for k, v in row.items()
+    }
+
+
+class PostgresRepository:
+    def _all(self, sql: str, params: tuple = ()) -> list[dict]:
+        with get_pool().connection() as conn:
+            with conn.cursor(row_factory=dict_row) as cur:
+                return [_plain(r) for r in cur.execute(sql, params).fetchall()]
+
+    def _one(self, sql: str, params: tuple = ()) -> dict | None:
+        rows = self._all(sql, params)
+        return rows[0] if rows else None
+
+    def _insert(self, table: str, fields: dict, conn: Any = None) -> str:
+        # Table and column names come from this module only, never from input.
+        columns = ", ".join(fields)
+        marks = ", ".join(["%s"] * len(fields))
+        sql = f"insert into {table} ({columns}) values ({marks}) returning id"
+        values = tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values())
+        try:
+            if conn is not None:
+                return str(conn.execute(sql, values).fetchone()[0])
+            with get_pool().connection() as own:
+                return str(own.execute(sql, values).fetchone()[0])
+        except UniqueViolation:
+            raise DuplicateError(table) from None
+
+    def create_app(self, name, endpoint_url, auth_env_var, profile):
+        return self._insert("apps", {
+            "name": name, "endpoint_url": endpoint_url,
+            "auth_env_var": auth_env_var, "profile": profile,
+        })
+
+    def get_app(self, app_id):
+        return self._one("select * from apps where id = %s", (app_id,))
+
+    def find_app(self, name):
+        return self._one(
+            "select * from apps where name = %s order by created_at limit 1", (name,)
+        )
+
+    def create_version(self, app_id, label, notes):
+        return self._insert(
+            "app_versions", {"app_id": app_id, "label": label, "notes": notes}
+        )
+
+    def get_version(self, version_id):
+        return self._one("select * from app_versions where id = %s", (version_id,))
+
+    def find_version(self, app_id, label):
+        return self._one(
+            "select * from app_versions where app_id = %s and label = %s", (app_id, label)
+        )
+
+    def create_suite(self, app_id, name, pack, cases):
+        """The suite and its cases are written in one transaction."""
+        with get_pool().connection() as conn:
+            suite_id = self._insert(
+                "test_suites", {"app_id": app_id, "name": name, "pack": pack}, conn
+            )
+            for case in cases:
+                self._insert("test_cases", {"suite_id": suite_id, **case}, conn)
+        return suite_id
+
+    def get_suite(self, suite_id):
+        return self._one("select * from test_suites where id = %s", (suite_id,))
+
+    def find_suite(self, app_id, name):
+        return self._one(
+            "select * from test_suites where app_id = %s and name = %s "
+            "order by created_at limit 1",
+            (app_id, name),
+        )
+
+    def list_cases(self, suite_id):
+        return self._all(
+            "select * from test_cases where suite_id = %s order by created_at, id",
+            (suite_id,),
+        )
+
+    def create_run(self, fields):
+        return self._insert("runs", fields)
+
+    def set_run_status(self, run_id, status):
+        with get_pool().connection() as conn:
+            conn.execute(
+                "update runs set status = %s, "
+                "started_at = case when %s = 'running' then now() else started_at end, "
+                "finished_at = case when %s in ('completed', 'failed') then now() "
+                "else finished_at end where id = %s",
+                (status, status, status, run_id),
+            )
+
+    def get_run(self, run_id):
+        return self._one("select * from runs where id = %s", (run_id,))
+
+    def add_result(self, fields):
+        return self._insert("results", fields)
+
+    def list_results(self, run_id):
+        return self._all(
+            "select * from results where run_id = %s "
+            "order by test_case_id, repeat_index",
+            (run_id,),
+        )
