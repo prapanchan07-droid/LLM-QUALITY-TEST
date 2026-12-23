@@ -17,3 +17,8 @@ Newest first.
 | 2026-12-23 | Synchronous client, thread-safe | Matches the `complete()` signature; async code can use a thread | Async client |
 | 2026-12-23 | Non-retryable errors (400, 401, 403) and a `Retry-After` over 30 s fall through without waiting | Waiting cannot help | Backoff on every error |
 | 2026-12-23 | Cache key excludes purpose and model | T03 brief: provider-independent prompt, system, schema, seed | Including model |
+| 2026-12-23 | Only `QE_API_KEY` or `*_TEST_KEY` variables can be sent to an app, and redirects are not followed | The unauthenticated API chooses both the variable and the address; this stops platform secrets being sent out | Allowing any variable name |
+| 2026-12-23 | The key is replaced with `[REDACTED]` in everything an adapter returns | An app can echo the Authorization header | Trusting the app |
+| 2026-12-23 | `endpoint_url` is the full chat URL; field mapping lives in `apps.profile.http` | No schema change; works for any path | Appending `/chat`; new columns |
+| 2026-12-23 | Timeouts and 429 are recorded as errors without retry | T04 brief: retry only 5xx and connection errors | Retrying as FR-30 describes (see QUESTIONS 6) |
+| 2026-12-23 | Runs execute as FastAPI background tasks; storage behind a `Repository` interface | Smallest option; tests use an in-memory fake | A job queue |

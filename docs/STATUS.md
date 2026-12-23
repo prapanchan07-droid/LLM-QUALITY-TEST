@@ -9,8 +9,8 @@ Status values: todo, in progress, review, done.
 | T02 | done | Antigravity | t02-mock-app (merged, PR #2) | 2026-12-23 |
 | T02b | done | Antigravity | t02b-deps (merged, PR #5) | 2026-12-23 |
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
-| CI | review | Claude Code | ci-setup (PR #6) | 2026-12-23 |
-| T04 | todo | - | - | - |
+| CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
+| T04 | review | Claude Code | t04-runner (PR #9) | 2026-12-23 |
 | T05 | todo | - | - | - |
 | T06 | todo | - | - | - |
 | T07 | todo | - | - | - |
