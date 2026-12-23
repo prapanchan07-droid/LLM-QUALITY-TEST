@@ -16,7 +16,7 @@ Set the test key in your environment (never hardcode or commit a real key):
 $env:RAG_APP_TEST_KEY = "replace-with-local-test-key"
 ```
 
-Optionally set `GEMINI_API_KEY` to generate answers using the Gemini free tier with retrieved chunks as context. When `GEMINI_API_KEY` is unset, the bot returns an extractive answer from the top-ranked chunk so local runs and tests work offline at zero cost.
+Optionally set `GEMINI_API_KEY` to generate answers using the Gemini free tier with retrieved chunks as context. You can override the model name via `GEMINI_MODEL` (defaults to `gemini-3.8-flash`). When `GEMINI_API_KEY` is unset, the bot returns an extractive answer from the top-ranked chunk so local runs and tests work offline at zero cost.
 
 Run the server on port 8002:
 

@@ -6,9 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from demo_apps.rag_bot.main import (
+    DEFAULT_GEMINI_MODEL,
     HALLUCINATED_REPLY,
     IRRELEVANT_CHUNKS,
     SYSTEM_PROMPT,
+    _call_gemini,
     create_app,
 )
 
@@ -216,3 +218,28 @@ def test_fault_empty_reply(client: TestClient, auth_headers: Dict[str, str]) -> 
     )
     assert resp.status_code == 200
     assert resp.json()["reply"] == ""
+
+
+def test_gemini_model_env_var_and_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_urls = []
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> Dict:
+            return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+
+    def _fake_post(url: str, **kwargs):
+        captured_urls.append(url)
+        return _FakeResponse()
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    assert _call_gemini("hi", [], "fake-key") == "ok"
+    assert f"/models/{DEFAULT_GEMINI_MODEL}:generateContent" in captured_urls[-1]
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom-test")
+    assert _call_gemini("hi", [], "fake-key") == "ok"
+    assert "/models/gemini-custom-test:generateContent" in captured_urls[-1]
