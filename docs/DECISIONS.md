@@ -12,3 +12,8 @@ Newest first.
 | 2026-12-23 | `main` points at a baseline commit holding only docs and root files | Gives `t01-scaffold` a base to review against | Committing T01 to `main`; no `main` |
 | 2026-12-23 | `docs/SRS.md` is the working requirements file; `SRS.docx` kept as the original | Agents can read and diff Markdown | Keeping only the Word file |
 | 2026-12-23 | Reproducibility fields are columns on `runs`, plus `config jsonb` for the rest | NFR-1; queryable | Everything in one jsonb column |
+| 2026-12-23 | Providers: Gemini `gemini-3.8-flash`, then Groq `openai/gpt-oss-120b`, then OpenRouter `openrouter/free`; names and limits in `models.yaml` | Order from FR-24; `openrouter/free` routes only to free models, so it survives model churn. It may pick a different model each call | Pinning `:free` model ids; Groq Llama models (shut down) |
+| 2026-12-23 | Plain `httpx` for all providers; `jsonschema` and `pyyaml` added | Three small classes, no vendor SDKs | Provider SDKs |
+| 2026-12-23 | Synchronous client, thread-safe | Matches the `complete()` signature; async code can use a thread | Async client |
+| 2026-12-23 | Non-retryable errors (400, 401, 403) and a `Retry-After` over 30 s fall through without waiting | Waiting cannot help | Backoff on every error |
+| 2026-12-23 | Cache key excludes purpose and model | T03 brief: provider-independent prompt, system, schema, seed | Including model |
