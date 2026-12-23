@@ -24,6 +24,20 @@ How to run / test:
 - Test summary: `59 passed, 1 warning in 9.45s` (Python 3.11.6, pytest 9.2.0; warning is StarletteDeprecationWarning about `httpx` in `TestClient`).
 - New env var (in `.env.example`): `MULTI_APP_TEST_KEY` (reuses `GEMINI_API_KEY`, `GEMINI_MODEL`).
 
+## 2026-12-23 22:52, Claude Code, T04
+Done: adapter interface and HTTP chat adapter, suite runner, runs API, `scripts/seed_demo.py`, tests. PR #9 opened, not merged. STATUS.md: CI set to done (PR #6 merged).
+Test result: `pytest` in `backend/`: 43 passed. No local Postgres is used by the tests: they use an in-memory fake repository (`tests/fake_repo.py`), so `PostgresRepository` has no automated test.
+Real check (Supabase, mock app and API running locally): seed, then two `POST /runs`: both completed, 10 results, 0 errors; with `hallucinate` on, 10 of 10 replies differed; the key appeared in no `apps`, `runs`, `results` or `test_cases` row and in no server log. Demo rows remain in Supabase.
+Not done / known issues: the API has no authentication (QUESTIONS 7); no retry for 429 or timeouts (QUESTIONS 6); a server restart leaves an unfinished run as `running`.
+Next agent must know: an errored result has `error` set; do not score it as a quality failure. Failing `raw` holds the response body. Test cases of one suite share a `created_at`, so their order is stable but arbitrary. The Nimbus RAG bot uses a different request/response shape unless it matches the mock app: set `apps.profile.http` if needed.
+Requests to other agent: none.
+How to run / test (repo root, with `.env` holding DATABASE_URL and MOCK_APP_TEST_KEY):
+    python -m uvicorn demo_apps.mock_app.main:app --port 8001     # needs MOCK_APP_TEST_KEY in the environment
+    cd backend && python -m uvicorn app.main:app --port 8000
+    python scripts/seed_demo.py                                   # prints app_version_id and suite_id
+    POST http://127.0.0.1:8000/runs {"app_version_id": "...", "suite_id": "..."}
+Environment variables: none new. New dependency: python-dotenv.
+
 ## 2026-12-23 22:48, Antigravity, T10a
 Done:
 - Created `docs/tasks/T10a.md` and `demo_apps/rag_bot/`:
