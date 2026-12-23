@@ -18,6 +18,25 @@ TABLES = {
 }
 
 
+def test_002_adds_reproducibility_columns():
+    sql = (ROOT / "backend" / "migrations" / "002_run_reproducibility.sql").read_text(
+        encoding="utf-8"
+    )
+    runs = sql.split("alter table runs")[1].split(";")[0]
+    added = dict(re.findall(r"add column (\w+)\s+([\w ]+?)\s*(?:,|$)", runs))
+    assert added == {
+        "model": "text",
+        "prompt_version": "text",
+        "dataset_version": "text",
+        "seed": "bigint",
+        "temperature": "double precision",
+        "config": "jsonb",
+    }
+    assert re.search(
+        r"alter table results\s+add column repeat_index integer not null default 0;", sql
+    )
+
+
 class FakeConn:
     def __init__(self, done=()):
         self.done = [(name,) for name in done]
