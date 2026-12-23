@@ -2,6 +2,30 @@
 
 Newest first.
 
+## 2026-12-23 23:09, Antigravity, T09a
+Done:
+- Created `docs/tasks/T09a.md` and `frontend/` (React + Vite + TypeScript, plain CSS, no heavy dependencies):
+  - `src/api/` (`types.ts`, `client.ts`, `index.ts`): typed client for `POST /apps`, `POST /apps/{id}/versions`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/results`. Reads `VITE_API_URL` (default `http://127.0.0.1:8000`) and switches to mock mode when `VITE_USE_MOCK=true`.
+  - `src/mocks/data.ts`: sample data with one completed run (`run-001`) and 10 results (3 errors: language mismatch, prompt leak, 5012 ms timeout; varied latencies).
+  - Pages: `RunsPage` (status badge and counts), `RunDetailPage` (summary header, search, error filter, expandable reply & debug JSON rows), and `ComparePage` (`"Comparison arrives with T07"`).
+  - Loading, empty, and error states implemented. No API keys in frontend code or `.env.example`; no LLM provider calls.
+  - `src/test/Dashboard.test.tsx`: 6 Vitest + Testing Library component tests covering runs table, detail filter/search/expand, empty state, error states, and Compare placeholder.
+  - `frontend/README.md` with commands for mock and live modes.
+  - `frontend/package-lock.json` committed for `npm ci`.
+- Added `frontend` job (`npm ci`, `npm test`, `npm run build`) to `.github/workflows/ci.yml` (nothing else changed in `ci.yml`).
+- Updated `docs/STATUS.md`: flipped `T10b` to `done` (merged PR #10) and added `T09a` as `review`.
+API mismatch noted: `docs/API.md` does not yet document the T04 endpoints (`POST /apps`, `POST /apps/{id}/versions`, `POST /runs`, `GET /runs`, `GET /runs/{id}`, `GET /runs/{id}/results`). Implemented the shapes from the T09a task brief: Run `{id, status, app_version_id, suite_id, started_at, finished_at, counts:{total, completed, errors}}` and Result `{id, test_case_id, repeat_index, response:{text, debug}, latency_ms, error}`.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; waiting for review/approval (not merged). `npm audit` reported dev-dependency vulnerabilities (not touched to keep scope minimal).
+Next agent must know: When T04 adds the real backend endpoints to `docs/API.md`, reconcile any field mismatches in `frontend/src/api/types.ts` and `client.ts` (including whether `GET /runs` exists). Per rule 5, flip `T09a` to `done` in the next task's PR after this one is merged.
+Requests to other agent: Please include `GET /runs` (or document pagination shape) in `docs/API.md` for T04 so the Runs table can list runs against the live backend.
+How to run / test:
+- `cd frontend && npm ci`
+- Mock mode: `VITE_USE_MOCK=true npm run dev`
+- Live mode: `VITE_USE_MOCK=false VITE_API_URL=http://127.0.0.1:8000 npm run dev`
+- `npm test` -> `Test Files 1 passed (1), Tests 6 passed (6)` (3.16s)
+- `npm run build` -> `dist/assets/index-DiBKlRDg.js 155.72 kB | built in 665ms`
+- New env vars: none in `.env.example` (frontend uses optional Vite vars `VITE_API_URL` and `VITE_USE_MOCK`).
+
 ## 2026-12-23 23:00, Antigravity, T10b
 Done:
 - Merged PR #8 (`t10a-done`), branched `t10b-multilingual-bot` from `origin/main`.
