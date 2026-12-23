@@ -31,3 +31,14 @@ jobs:
       - run: python -m pip install -r demo_apps/mock_app/requirements.txt
       # Run from the repo root: the tests import demo_apps.mock_app.
       - run: python -m pytest demo_apps/mock_app
+
+  rag-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r demo_apps/rag_bot/requirements.txt
+      # Run from the repo root: the tests import demo_apps.rag_bot.
+      - run: python -m pytest demo_apps/rag_bot
