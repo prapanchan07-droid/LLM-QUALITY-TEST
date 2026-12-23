@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-23 22:48, Antigravity, T10a
+Done:
+- Created `docs/tasks/T10a.md` and `demo_apps/rag_bot/`:
+  - 12 synthetic Nimbus Cloud docs in `demo_apps/rag_bot/docs/`.
+  - `retrieval.py`: pure-Python BM25Okapi retriever (zero heavy dependencies, no model downloads).
+  - `main.py`: FastAPI server on port 8002 matching `mock_app`'s API contract (`GET /health` no auth; `POST /chat`, `GET /admin/faults`, `POST /admin/faults` requiring `Authorization: Bearer <RAG_APP_TEST_KEY>`). Returns `debug.retrieved_chunks` as `[{"id", "text", "score"}]`.
+  - Uses Gemini free tier via `GEMINI_API_KEY` (plain `httpx`, default model `gemini-3.8-flash`) with offline extractive fallback when unset or on error.
+  - All 5 faults: `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply`.
+  - `requirements.txt` (`fastapi`, `uvicorn`, `httpx`, `pytest`), `README.md` with curl examples, and offline `test_rag_bot.py` (unsets `GEMINI_API_KEY` and blocks `httpx.post`).
+- Added `RAG_APP_TEST_KEY=` placeholder to `.env.example`.
+- Added `rag-bot` job to `.github/workflows/ci.yml` (nothing else changed in `ci.yml`).
+- Updated `docs/STATUS.md` (`T10a` -> `review`).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; waiting for review/approval (not merged). No live Gemini API call was made in tests.
+Next agent must know: `demo_apps/rag_bot` expects `RAG_APP_TEST_KEY` and optionally `GEMINI_API_KEY` (and optional `GEMINI_MODEL`). Offline fallback runs automatically when `GEMINI_API_KEY` is unset.
+Requests to other agent: none.
+How to run / test:
+- `.\.venv\Scripts\python.exe -m pip install -r demo_apps/rag_bot/requirements.txt`
+- `.\.venv\Scripts\python.exe -m pytest -v demo_apps/rag_bot`
+- Test summary: `21 passed, 1 warning in 6.15s` (Python 3.11.6, pytest 9.2.0; warning is StarletteDeprecationWarning about `httpx` in `TestClient`).
+- New env var (in `.env.example`): `RAG_APP_TEST_KEY` (optional: `GEMINI_MODEL`; reuses `GEMINI_API_KEY`).
+
 ## 2026-12-23 22:31, Claude Code, CI setup
 Done: `.github/workflows/ci.yml` (jobs `backend` and `mock-app`, Python 3.11, on pull requests and pushes to main), "How merging works" in AGENTS.md, PR #6 opened. GitHub CLI 2.108.0 installed and logged in on this machine. STATUS.md: T02b and T03 set to done (PRs #5 and #4 merged).
 Test result: both jobs simulated locally in clean virtualenvs: backend 21 passed, mock app 15 passed.
