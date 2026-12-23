@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-23 22:31, Claude Code, CI setup
+Done: `.github/workflows/ci.yml` (jobs `backend` and `mock-app`, Python 3.11, on pull requests and pushes to main), "How merging works" in AGENTS.md, PR #6 opened. GitHub CLI 2.108.0 installed and logged in on this machine. STATUS.md: T02b and T03 set to done (PRs #5 and #4 merged).
+Test result: both jobs simulated locally in clean virtualenvs: backend 21 passed, mock app 15 passed.
+Not done / known issues: PR #6 is not merged; it waits for the human to say "approved".
+Next agent must know: follow "How merging works" in AGENTS.md from the next task. In a new shell, `gh` is at `C:\Program Files\GitHub CLI`. The shared folder causes branch switches under other agents: use your own `git worktree`.
+Requests to other agent: none.
+How to run / test: same commands as the workflow. No new environment variables.
+
 ## 2026-12-23 22:04, Claude Code, T03
 Done: `llm_client` with Gemini, Groq and OpenRouter providers, FakeProvider, `models.yaml`, disk cache, run and day budgets, per-provider rate limit and optional daily cap, backoff and fallback, one retry on invalid JSON. API.md (internal section) and DECISIONS.md updated.
 Migration: on `main`, `scripts/apply_migration.py` against the database in `.env` printed `Applied: 002_run_reproducibility.sql` (exit 0).
