@@ -4,8 +4,9 @@ Status values: todo, in progress, review, done.
 
 | Task | Status | Owner | Branch | Date |
 |------|--------|-------|--------|------|
-| T01 | review | Claude Code | t01-scaffold | 2026-12-23 |
-| T02 | review | Antigravity | t02-mock-app (pending git init) | 2026-12-23 |
+| T01 | done | Claude Code | t01-scaffold (merged, PR #1) | 2026-12-23 |
+| T01b | review | Claude Code | t01b-followups | 2026-12-23 |
+| T02 | done | Antigravity | t02-mock-app (merged, PR #2) | 2026-12-23 |
 | T03 | todo | - | - | - |
 | T04 | todo | - | - | - |
 | T05 | todo | - | - | - |
