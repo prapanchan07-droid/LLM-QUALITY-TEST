@@ -62,5 +62,11 @@ How to run / test: ...
 ## Review
 The manager reviews each branch against the task's "Done when" test, the SRS, and rules 1 to 5. Fix review comments listed in `HANDOFF.md` before new work.
 
+## How merging works
+1. After finishing a task, open a PR: `gh pr create --fill --base main`.
+2. Do not merge until the human says "approved".
+3. On approval, merge: `gh pr merge --squash --delete-branch`.
+4. If the PR conflicts, run `git fetch` and `git merge origin/main`, resolve by keeping both sets of lines in `docs/HANDOFF.md` and `docs/STATUS.md`, push, then merge.
+
 ## First action for the first agent
 Create the `docs/` files above with empty templates, `.env.example`, `.gitignore` (include `.env`), `CLAUDE.md` and `GEMINI.md`, and set up `docs/STATUS.md` with tasks T01 to T12 as "todo".
