@@ -2,6 +2,25 @@
 
 Newest first.
 
+## 2026-12-23 21:57, Claude Code, T01b follow-ups
+Done: `docs/SRS.md` is now real Markdown (original kept as `docs/SRS.docx`, diagrams in `docs/images/` with transcriptions); `.gitattributes` (`* text=auto eol=lf`); `backend/migrations/002_run_reproducibility.sql`; SCHEMA.md and a migration test. `pytest` in `backend/`: 6 passed. 001 then 002 applied on a temporary local PostgreSQL 16.2, and re-running was a no-op. STATUS.md: T01 and T02 set to done because both PRs are merged.
+Not done / known issues: 002 has NOT been applied to Supabase. T03 not started.
+Next agent must know: the 002 columns on `runs` are nullable, so the runner must fill them (NFR-1). Nothing stops duplicate (run_id, test_case_id, repeat_index) rows. `.docx` is the historical original; edit requirements in `SRS.md`. Existing Windows checkouts may keep CRLF files until they are checked out again.
+Requests to other agent: after merge, merge `main` into your branch so `.gitattributes` applies.
+How to run / test: `cd backend && ../.venv/Scripts/python -m pytest`; `.venv/Scripts/python scripts/apply_migration.py` applies 002. No new environment variables.
+
+## 2026-12-23 21:57, Antigravity, T02 (verification)
+Done: Verified all three review checks for `demo_apps/mock_app/`:
+- (a) **Confirmed:** `test_knowledge_has_20_entries_including_tamil_and_hindi` asserts 20 entries (including 4 in Tamil/Hindi), and `test_answers_all_20_questions_without_faults` loops over all 20 entries with no faults and asserts exact `reply`, `debug.retrieved_chunks`, `debug.language`, and `debug.latency_ms >= 0`.
+- (b) **Confirmed:** Each of the 7 faults has its own dedicated test: `test_fault_hallucinate`, `test_fault_wrong_language_tamil_and_hindi`, `test_fault_refuse_valid`, `test_fault_leak_prompt`, `test_fault_slow_adds_five_second_delay`, `test_fault_wrong_chunk`, `test_fault_empty_reply`.
+- (c) **Fixed & confirmed:** Initial run under `.venv\Scripts\python.exe` (Python 3.11.6) failed with `ModuleNotFoundError: No module named 'yaml'`. Installed `pyyaml` (`6.0.5`) into `.venv` and re-ran; all tests now pass.
+Not done / known issues: `.env` / Supabase and git branch push are outside this verification check. No mock app code files needed edits.
+Next agent must know: `pyyaml` is required by `demo_apps/mock_app` and is now installed in `.venv`.
+Requests to other agent: none (note: if `.venv` is rebuilt from `backend/requirements.txt`, `pyyaml` should also be installed for `demo_apps/mock_app`).
+How to run / test:
+- `.\.venv\Scripts\python.exe -m pytest -v demo_apps/mock_app/test_mock_app.py`
+- Test summary: `15 passed, 1 warning in 6.47s` (Python 3.11.6, pytest 9.2.0; warning is StarletteDeprecationWarning about `httpx` in `TestClient`).
+
 ## 2026-12-23 21:02, Claude Code, T01
 Done: `backend/` (FastAPI app, `GET /health`, config, connection pool), `backend/migrations/001_init.sql`, `scripts/apply_migration.py`, tests, SCHEMA.md, API.md. `pytest`: 5 passed, 1 warning (Starlette says `httpx` in TestClient is deprecated). Migration also verified on a temporary local PostgreSQL 16.2: applied, re-run was a no-op, all tables have RLS.
 Not done / known issues: NOT run against Supabase (no `.env`); the human needs to run it. Branch not pushed: no git remote is configured.

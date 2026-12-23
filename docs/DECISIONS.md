@@ -10,3 +10,5 @@ Newest first.
 | 2026-12-23 | Python 3.11, virtualenv in `.venv/`, `requirements.txt` | Default 3.8 on this machine is end-of-life | Python 3.8 or 3.14 |
 | 2026-12-23 | `QE_API_KEY` replaces the `APP_TEST_KEY` placeholder | Name used in the SRS | Keeping `APP_TEST_KEY` |
 | 2026-12-23 | `main` points at a baseline commit holding only docs and root files | Gives `t01-scaffold` a base to review against | Committing T01 to `main`; no `main` |
+| 2026-12-23 | `docs/SRS.md` is the working requirements file; `SRS.docx` kept as the original | Agents can read and diff Markdown | Keeping only the Word file |
+| 2026-12-23 | Reproducibility fields are columns on `runs`, plus `config jsonb` for the rest | NFR-1; queryable | Everything in one jsonb column |
