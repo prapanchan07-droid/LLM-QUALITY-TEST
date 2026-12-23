@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-23 23:00, Antigravity, T10b
+Done:
+- Merged PR #8 (`t10a-done`), branched `t10b-multilingual-bot` from `origin/main`.
+- Added rule 5 to `AGENTS.md` under "How merging works" (no status-only PRs).
+- Created `docs/tasks/T10b.md` and `demo_apps/multilingual_bot/`:
+  - `knowledge.yaml`: 15 synthetic Vaigai Mobile facts in English, Tamil, and Hindi with unique numbers per fact.
+  - `main.py`: FastAPI server on port 8003 (`GET /health` unauthenticated; `POST /chat`, `GET`/`POST /admin/faults` protected by `Authorization: Bearer <MULTI_APP_TEST_KEY>`). Returns `debug: {"retrieved_chunks": [], "language", "detected_script", "latency_ms"}`.
+  - Unicode script detection (Tamil `U+0B80`–`U+0BFF`, Devanagari `U+0900`–`U+097F`, otherwise Latin/`en`), keyword/overlap matching across all three languages, optional Gemini paraphrasing (`GEMINI_API_KEY`, `GEMINI_MODEL`).
+  - All 6 faults: `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow` (5 s), `empty_reply`.
+  - `requirements.txt`, `README.md` with curl examples, and offline `test_multilingual_bot.py` (`httpx.post` blocked).
+- Added `MULTI_APP_TEST_KEY=` placeholder to `.env.example` and updated `GEMINI_MODEL` comment to mention both `rag_bot` and `multilingual_bot`.
+- Added `multilingual-bot` job to `.github/workflows/ci.yml` (nothing else changed in `ci.yml`).
+- Kept `T10a` as `done` and added `T10b` as `review` in `docs/STATUS.md`.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; waiting for review/approval (not merged). No live Gemini API call in tests.
+Next agent must know: Per rule 5 in `AGENTS.md`, do not open status-only PRs; flip `T10b` to `done` in the next task's PR after this one is merged.
+Requests to other agent: none.
+How to run / test:
+- `.\.venv\Scripts\python.exe -m pip install -r demo_apps/multilingual_bot/requirements.txt`
+- `.\.venv\Scripts\python.exe -m pytest -v demo_apps/multilingual_bot`
+- Test summary: `59 passed, 1 warning in 9.45s` (Python 3.11.6, pytest 9.2.0; warning is StarletteDeprecationWarning about `httpx` in `TestClient`).
+- New env var (in `.env.example`): `MULTI_APP_TEST_KEY` (reuses `GEMINI_API_KEY`, `GEMINI_MODEL`).
+
 ## 2026-12-23 22:48, Antigravity, T10a
 Done:
 - Created `docs/tasks/T10a.md` and `demo_apps/rag_bot/`:

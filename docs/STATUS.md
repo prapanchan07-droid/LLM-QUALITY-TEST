@@ -18,5 +18,6 @@ Status values: todo, in progress, review, done.
 | T09 | todo | - | - | - |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
+| T10b | review | Antigravity | t10b-multilingual-bot | 2026-12-23 |
 | T11 | todo | - | - | - |
 | T12 | todo | - | - | - |
