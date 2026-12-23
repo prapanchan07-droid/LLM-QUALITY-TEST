@@ -67,6 +67,7 @@ The manager reviews each branch against the task's "Done when" test, the SRS, an
 2. Do not merge until the human says "approved".
 3. On approval, merge: `gh pr merge --squash --delete-branch`.
 4. If the PR conflicts, run `git fetch` and `git merge origin/main`, resolve by keeping both sets of lines in `docs/HANDOFF.md` and `docs/STATUS.md`, push, then merge.
+5. Do not open status-only PRs. A task's own PR sets its STATUS.md row to review; the next task's PR flips the previous row to done.
 
 ## First action for the first agent
 Create the `docs/` files above with empty templates, `.env.example`, `.gitignore` (include `.env`), `CLAUDE.md` and `GEMINI.md`, and set up `docs/STATUS.md` with tasks T01 to T12 as "todo".
