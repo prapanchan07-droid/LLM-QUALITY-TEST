@@ -5,7 +5,7 @@ import App from "../App";
 import { ApiClient, createMockApiClient } from "../api";
 
 describe("LLM QE Dashboard", () => {
-  it("renders the runs table with status badges and counts in mock mode", async () => {
+  it("renders the runs table with status badges, model, created_at, and {results, errors} counts", async () => {
     const client = createMockApiClient();
     render(<App client={client} mockMode />);
 
@@ -25,10 +25,13 @@ describe("LLM QE Dashboard", () => {
     expect(cells.getByTestId("status-badge")).toHaveTextContent("completed");
     expect(cells.getByText("acme-bot-v1.2.0")).toBeInTheDocument();
     expect(cells.getByText("smoke-pack-v1")).toBeInTheDocument();
+    expect(cells.getByText("gemini-3.8-flash")).toBeInTheDocument();
+    expect(cells.getByText("10")).toBeInTheDocument();
     expect(cells.getByText("3")).toBeInTheDocument();
+    expect(cells.getByText("2026-12-23 10:00:00")).toBeInTheDocument();
   });
 
-  it("shows summary bars, excluded note, metric badges, rationale on expand, and failed-only filter", async () => {
+  it("shows summary bars, unjudged note, excluded note, metric badges, rationale on expand, and failed-only filter", async () => {
     const user = userEvent.setup();
     const client = createMockApiClient();
     render(<App client={client} mockMode />);
@@ -36,14 +39,16 @@ describe("LLM QE Dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "run-001" }));
 
     await screen.findByRole("heading", { name: "Run run-001" });
-    expect(screen.getByText("Total: 10")).toBeInTheDocument();
-    expect(screen.getByText("Completed: 10")).toBeInTheDocument();
+    expect(screen.getByText("Results: 10")).toBeInTheDocument();
     expect(screen.getByText("Errors: 3")).toBeInTheDocument();
 
-    // Summary header with pass-rate bars and excluded note.
+    // Summary header with pass-rate bars, unjudged note, and excluded note.
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("91%");
     expect(screen.getByTestId("excluded-note")).toHaveTextContent(
       "Excluded: 0 config_error, 1 infra_error"
+    );
+    expect(screen.getByTestId("unjudged-note")).toHaveTextContent(
+      "2 results awaiting a judge verdict"
     );
     expect(screen.getByTestId("metric-bar-language")).toBeInTheDocument();
     expect(screen.getByTestId("metric-bar-faithfulness")).toBeInTheDocument();
@@ -94,7 +99,7 @@ describe("LLM QE Dashboard", () => {
     );
   });
 
-  it("renders errors-only run with excluded counts", async () => {
+  it("renders errors-only run with null pass_rate and excluded counts", async () => {
     const user = userEvent.setup();
     render(<App client={createMockApiClient()} mockMode />);
 
@@ -102,6 +107,7 @@ describe("LLM QE Dashboard", () => {
       await screen.findByRole("button", { name: "run-errors-only" })
     );
     await screen.findByRole("heading", { name: "Run run-errors-only" });
+    expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
     expect(screen.getByTestId("excluded-note")).toHaveTextContent(
       "Excluded: 2 config_error, 1 infra_error"
     );
@@ -110,16 +116,27 @@ describe("LLM QE Dashboard", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders empty run with 0 results", async () => {
+  it("renders empty run with evaluated=false showing 'not evaluated yet'", async () => {
     const user = userEvent.setup();
     render(<App client={createMockApiClient()} mockMode />);
 
     await user.click(await screen.findByRole("button", { name: "run-empty" }));
     await screen.findByRole("heading", { name: "Run run-empty" });
+    expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
+    expect(screen.getByTestId("not-evaluated-note")).toHaveTextContent(
+      "not evaluated yet"
+    );
     expect(screen.getByText("No matching results.")).toBeInTheDocument();
-    expect(
-      screen.getByText("No metric scores available yet.")
-    ).toBeInTheDocument();
+  });
+
+  it("createRun returns {id, status: 'pending'} in mock client", async () => {
+    const client = createMockApiClient();
+    const created = await client.createRun({
+      app_version_id: "v1",
+      suite_id: "s1",
+    });
+    expect(created.status).toBe("pending");
+    expect(typeof created.id).toBe("string");
   });
 
   it("shows empty state when no runs exist", async () => {

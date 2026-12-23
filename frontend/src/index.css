@@ -329,7 +329,8 @@ th {
   color: #1e40af;
 }
 
-.badge-queued {
+.badge-queued,
+.badge-pending {
   background: #f3f4f6;
   color: #374151;
 }

@@ -10,7 +10,9 @@ interface RunsPageProps {
 function formatDate(value: string | null): string {
   if (!value) return "—";
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toISOString().replace("T", " ").slice(0, 19);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toISOString().replace("T", " ").slice(0, 19);
 }
 
 export function RunsPage({ client, onSelectRun }: RunsPageProps) {
@@ -67,10 +69,10 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                 <th>Status</th>
                 <th>App Version</th>
                 <th>Suite</th>
-                <th>Total</th>
-                <th>Completed</th>
+                <th>Model</th>
+                <th>Results</th>
                 <th>Errors</th>
-                <th>Started</th>
+                <th>Created</th>
               </tr>
             </thead>
             <tbody>
@@ -79,7 +81,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                   <td>
                     <button
                       type="button"
-                      className="link-btn"
+                      className="link-btn mono"
                       onClick={() => onSelectRun(run.id)}
                     >
                       {run.id}
@@ -88,14 +90,14 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                   <td>
                     <StatusBadge status={run.status} />
                   </td>
-                  <td>{run.app_version_id}</td>
-                  <td>{run.suite_id}</td>
-                  <td>{run.counts.total}</td>
-                  <td>{run.counts.completed}</td>
+                  <td className="mono">{run.app_version_id}</td>
+                  <td className="mono">{run.suite_id}</td>
+                  <td className="mono">{run.model ?? "—"}</td>
+                  <td>{run.counts.results}</td>
                   <td className={run.counts.errors > 0 ? "text-error" : ""}>
                     {run.counts.errors}
                   </td>
-                  <td className="mono">{formatDate(run.started_at)}</td>
+                  <td className="mono">{formatDate(run.created_at)}</td>
                 </tr>
               ))}
             </tbody>

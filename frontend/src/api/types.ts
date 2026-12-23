@@ -1,4 +1,4 @@
-export type RunStatus = "queued" | "running" | "completed" | "failed";
+export type RunStatus = "pending" | "running" | "completed" | "failed";
 
 export type ScoreMetric =
   | "non_empty"
@@ -22,8 +22,7 @@ export const ALL_METRICS: ScoreMetric[] = [
 ];
 
 export interface RunCounts {
-  total: number;
-  completed: number;
+  results: number;
   errors: number;
 }
 
@@ -32,13 +31,14 @@ export interface Run {
   status: RunStatus;
   app_version_id: string;
   suite_id: string;
-  started_at: string | null;
-  finished_at: string | null;
+  model: string | null;
+  created_at: string;
   counts: RunCounts;
 }
 
 export interface ResultResponse {
   text: string;
+  raw?: unknown;
   debug: Record<string, unknown>;
 }
 
@@ -63,7 +63,7 @@ export interface ScoreRow {
 export interface MetricSummary {
   passed: number;
   failed: number;
-  pass_rate: number;
+  pass_rate: number | null;
 }
 
 export interface ExcludedCounts {
@@ -72,9 +72,21 @@ export interface ExcludedCounts {
 }
 
 export interface RunSummary {
+  run_id: string;
+  evaluated: boolean;
   metrics: Record<string, MetricSummary>;
+  overall: MetricSummary;
   excluded: ExcludedCounts;
-  overall_pass_rate: number;
+  unjudged: number;
+}
+
+export interface IdResponse {
+  id: string;
+}
+
+export interface CreateRunResponse {
+  id: string;
+  status: RunStatus;
 }
 
 export interface EvaluateRunResponse {
@@ -82,44 +94,34 @@ export interface EvaluateRunResponse {
   run_id: string;
 }
 
-export interface AppRecord {
-  id: string;
-  name: string;
-  endpoint_url?: string;
-  auth_env_var?: string;
-}
-
 export interface CreateAppRequest {
   name: string;
-  endpoint_url?: string;
-  auth_env_var?: string;
-}
-
-export interface AppVersionRecord {
-  id: string;
-  app_id: string;
-  label: string;
-  metadata?: Record<string, unknown>;
+  endpoint_url: string;
+  auth_env_var: string;
+  profile?: Record<string, unknown>;
 }
 
 export interface CreateAppVersionRequest {
   label: string;
-  metadata?: Record<string, unknown>;
+  notes?: string | null;
 }
 
 export interface CreateRunRequest {
   app_version_id: string;
   suite_id: string;
   repeats?: number;
+  seed?: number | null;
+  temperature?: number | null;
+  config?: Record<string, unknown>;
 }
 
 export interface ApiClient {
-  createApp(payload: CreateAppRequest): Promise<AppRecord>;
+  createApp(payload: CreateAppRequest): Promise<IdResponse>;
   createAppVersion(
     appId: string,
     payload: CreateAppVersionRequest
-  ): Promise<AppVersionRecord>;
-  createRun(payload: CreateRunRequest): Promise<Run>;
+  ): Promise<IdResponse>;
+  createRun(payload: CreateRunRequest): Promise<CreateRunResponse>;
   listRuns(): Promise<Run[]>;
   getRun(runId: string): Promise<Run>;
   getRunResults(runId: string): Promise<RunResult[]>;

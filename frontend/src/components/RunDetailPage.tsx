@@ -10,7 +10,8 @@ interface RunDetailPageProps {
 
 type ResultFilter = "all" | "failed" | "errors" | "ok";
 
-function formatPct(rate: number): string {
+function formatPct(rate: number | null): string {
+  if (rate === null || Number.isNaN(rate)) return "—";
   return `${Math.round(rate * 100)}%`;
 }
 
@@ -140,8 +141,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
           {run && (
             <div className="summary-strip">
               <StatusBadge status={run.status} />
-              <span>Total: {run.counts.total}</span>
-              <span>Completed: {run.counts.completed}</span>
+              <span>Results: {run.counts.results}</span>
               <span className={run.counts.errors > 0 ? "text-error" : ""}>
                 Errors: {run.counts.errors}
               </span>
@@ -189,8 +189,14 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                     className="overall-rate"
                     data-testid="overall-pass-rate"
                   >
-                    {formatPct(summary.overall_pass_rate)}
+                    {formatPct(summary.overall.pass_rate)}
                   </strong>
+                  {summary.overall.pass_rate !== null && (
+                    <span className="muted mono" style={{ marginLeft: "0.5rem" }}>
+                      ({summary.overall.passed}/
+                      {summary.overall.passed + summary.overall.failed})
+                    </span>
+                  )}
                 </div>
                 <p className="excluded-note" data-testid="excluded-note">
                   Excluded: {summary.excluded.config_error} config_error,{" "}
@@ -198,35 +204,53 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                 </p>
               </div>
 
-              {metricEntries.length === 0 ? (
+              {!summary.evaluated && (
+                <p className="muted" data-testid="not-evaluated-note">
+                  not evaluated yet
+                </p>
+              )}
+
+              {summary.unjudged > 0 && (
+                <p className="muted" data-testid="unjudged-note">
+                  {summary.unjudged} results awaiting a judge verdict
+                </p>
+              )}
+
+              {summary.evaluated && metricEntries.length === 0 ? (
                 <p className="muted">No metric scores available yet.</p>
               ) : (
-                <div className="metric-bars">
-                  {metricEntries.map(([metric, stats]) => (
-                    <div
-                      key={metric}
-                      className="metric-bar-row"
-                      data-testid={`metric-bar-${metric}`}
-                    >
-                      <span className="metric-name mono">{metric}</span>
-                      <div className="bar-track" aria-hidden="true">
-                        <div
-                          className="bar-fill"
-                          style={{
-                            width: `${Math.max(
+                metricEntries.length > 0 && (
+                  <div className="metric-bars">
+                    {metricEntries.map(([metric, stats]) => {
+                      const pct =
+                        stats.pass_rate === null
+                          ? 0
+                          : Math.max(
                               0,
                               Math.min(100, Math.round(stats.pass_rate * 100))
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                      <span className="metric-stat mono">
-                        {formatPct(stats.pass_rate)} ({stats.passed}/
-                        {stats.passed + stats.failed})
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                            );
+                      return (
+                        <div
+                          key={metric}
+                          className="metric-bar-row"
+                          data-testid={`metric-bar-${metric}`}
+                        >
+                          <span className="metric-name mono">{metric}</span>
+                          <div className="bar-track" aria-hidden="true">
+                            <div
+                              className="bar-fill"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="metric-stat mono">
+                            {formatPct(stats.pass_rate)} ({stats.passed}/
+                            {stats.passed + stats.failed})
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
               )}
             </div>
           )}
