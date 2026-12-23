@@ -133,7 +133,7 @@ def test_key_never_appears_in_rows_or_logs(repo, ids, mock_app, caplog):
     run(repo, ids, mock_app)
 
     tables = [repo.apps, repo.versions, repo.suites, repo.cases, repo.runs, repo.results]
-    assert KEY not in json.dumps(tables)
+    assert KEY not in json.dumps(tables, default=str)
     assert KEY not in caplog.text
 
 
@@ -179,5 +179,30 @@ def test_api_flow(repo, mock_app):
         assert (status["status"], status["counts"]) == ("completed", {"results": 10, "errors": 0})
         assert len(client.get(f"/runs/{run_id}/results").json()) == 10
         assert client.get("/runs/00000000-0000-0000-0000-000000000000").status_code == 404
+    finally:
+        platform_app.dependency_overrides.clear()
+
+
+def test_list_runs_newest_first_with_counts_and_limit(repo, ids, mock_app):
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        client = TestClient(platform_app)
+        assert client.get("/runs").json() == []
+        older, _ = run(repo, ids, mock_app)
+        newer, _ = run(repo, ids, mock_app, repeats=2, config={"model": "m2"})
+
+        listed = client.get("/runs").json()
+
+        assert [r["id"] for r in listed] == [newer["id"], older["id"]]
+        assert set(listed[0]) == {
+            "id", "status", "app_version_id", "suite_id", "model", "created_at", "counts"}
+        assert (listed[0]["model"], listed[0]["status"]) == ("m2", "completed")
+        for row in listed:
+            assert row["counts"] == client.get(f"/runs/{row['id']}").json()["counts"]
+        assert listed[0]["counts"] == {"results": 20, "errors": 0}
+        assert [r["id"] for r in client.get("/runs?limit=1").json()] == [newer["id"]]
+        assert client.get("/runs?limit=200").status_code == 200
+        assert client.get("/runs?limit=201").status_code == 422
+        assert client.get("/runs?limit=0").status_code == 422
     finally:
         platform_app.dependency_overrides.clear()

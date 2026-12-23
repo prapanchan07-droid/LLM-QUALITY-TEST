@@ -22,3 +22,9 @@ Newest first.
 | 2026-12-23 | `endpoint_url` is the full chat URL; field mapping lives in `apps.profile.http` | No schema change; works for any path | Appending `/chat`; new columns |
 | 2026-12-23 | Timeouts and 429 are recorded as errors without retry | T04 brief: retry only 5xx and connection errors | Retrying as FR-30 describes (see QUESTIONS 6) |
 | 2026-12-23 | Runs execute as FastAPI background tasks; storage behind a `Repository` interface | Smallest option; tests use an in-memory fake | A job queue |
+| 2026-12-23 | Q6 resolved: timeouts count as availability and latency failures and are not retried; HTTP 401, 403 and 404 are platform or config errors and not scored; 5xx and connection errors are infrastructure errors, excluded from scoring and reported separately; the FR-30 warm-up and 429 retry is a later task T04b | Human decision | Retrying timeouts |
+| 2026-12-23 | Q7 resolved: one admin key QE_ADMIN_KEY as a Bearer token is added with T08; until then the API runs on 127.0.0.1 only | Human decision | Authentication in T04 or T05 |
+| 2026-12-23 | 408 and 429 are `infra_error`; other 4xx, a missing key variable and a missing reply field are `config_error`; unknown errors are `infra_error` | Q6 did not list them; none should count against the app's quality (FR-30) | Scoring them as failures |
+| 2026-12-23 | An answered result also gets `availability` passed=true | Without it the availability pass rate could only be 0 | Rows for timeouts only |
+| 2026-12-23 | Overall pass rate is per result (all its scores pass); results awaiting a verdict count on their rules and are reported as `unjudged` | Keeps the number meaningful without an LLM; consumers can block on `unjudged` | Dropping unjudged results |
+| 2026-12-23 | Judge model is Gemini `gemini-3.6-flash`; request timeout 120 s | 3.8-flash returned 503 or timed out; 3.6-flash judged 5 results in 24 s | Waiting for 3.8-flash |

@@ -30,6 +30,11 @@ class Repository(Protocol):
     def get_run(self, run_id: str) -> dict | None: ...
     def add_result(self, fields: dict) -> str: ...
     def list_results(self, run_id: str) -> list[dict]: ...
+    def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
+    def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
+    def set_case_expected(self, case_id: str, expected: dict) -> None: ...
+    def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
+    def list_scores(self, run_id: str) -> list[dict]: ...
 
 
 def _plain(row: dict | None) -> dict | None:
@@ -141,5 +146,51 @@ class PostgresRepository:
         return self._all(
             "select * from results where run_id = %s "
             "order by test_case_id, repeat_index",
+            (run_id,),
+        )
+
+    def list_runs(self, suite_id=None, limit=None):
+        """Newest first. `limit null` in Postgres means no limit."""
+        where, params = ("where suite_id = %s", (suite_id,)) if suite_id else ("", ())
+        return self._all(
+            f"select * from runs {where} order by created_at desc, id desc limit %s",
+            (*params, limit),
+        )
+
+    def count_results(self, run_ids):
+        """{"results", "errors"} per run id, in one query."""
+        counts = {run_id: {"results": 0, "errors": 0} for run_id in run_ids}
+        for row in self._all(
+            "select run_id, count(*) as results, "
+            "count(*) filter (where error <> '') as errors "
+            "from results where run_id = any(%s::uuid[]) group by run_id",
+            (list(run_ids),),
+        ):
+            counts[row["run_id"]] = {"results": row["results"], "errors": row["errors"]}
+        return counts
+
+    def set_case_expected(self, case_id, expected):
+        with get_pool().connection() as conn:
+            conn.execute(
+                "update test_cases set expected = %s where id = %s",
+                (Jsonb(expected), case_id),
+            )
+
+    def replace_scores(self, run_id, rows):
+        """One transaction. The run row is locked so two evaluations cannot mix."""
+        with get_pool().connection() as conn:
+            conn.execute("select 1 from runs where id = %s for update", (run_id,))
+            conn.execute(
+                "delete from scores where result_id in "
+                "(select id from results where run_id = %s)",
+                (run_id,),
+            )
+            for row in rows:
+                self._insert("scores", row, conn)
+
+    def list_scores(self, run_id):
+        return self._all(
+            "select s.* from scores s join results r on r.id = s.result_id "
+            "where r.run_id = %s order by r.test_case_id, r.repeat_index, s.metric",
             (run_id,),
         )
