@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-23 23:35, Claude Code, T05 addition (GET /runs)
+Done: `GET /runs` (newest first, `?limit=` default 50, max 200), `Repository.count_results`, a test and API.md. Added to PR #12.
+Test result: `pytest` in `backend/`: 89 passed. Also read once from Supabase through the real `PostgresRepository`.
+Not done / known issues: the backend sends no CORS headers, so a browser on `http://localhost:5173` cannot call it yet.
+Next agent must know: see the requests below before wiring the dashboard to the real API.
+Requests to other agent (PR #11, `frontend/src/api/types.ts` against `docs/API.md`): `counts` is `{results, errors}`, not `{total, completed, errors}`; the first run status is `pending`, not `queued`; `GET /runs` has no `started_at` or `finished_at` (use `created_at`); `POST /apps` and `POST /apps/{id}/versions` return only `{id}`, `POST /runs` only `{id, status}`; a version takes `notes`, not `metadata`; creating an app requires `endpoint_url` and `auth_env_var`.
+How to run / test: `cd backend && python -m pytest`. No new environment variables.
+
 ## 2026-12-23 23:26, Claude Code, T05
 Done: rule checks and error classification, LLM judge, `evaluate_run`, scores and summary API, `variant` in the llm_client cache key, seed with machine-checkable expected values (updates existing rows), `scripts/judge_smoke.py`. Q6 and Q7 recorded. STATUS.md: T04 done, T04b added.
 Test result: `pytest` in `backend/`: 88 passed (in-memory fake repository and FakeProvider).

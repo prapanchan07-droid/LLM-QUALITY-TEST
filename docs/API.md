@@ -25,6 +25,10 @@ No authentication yet: serve on 127.0.0.1 only. All ids are UUIDs. `503` if `DAT
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
 - Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, or suite of another app.
 
+### GET /runs
+- Query: `limit` (default 50, 1 to 200; outside that is `422`)
+- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "counts": {"results", "errors"}}`. `counts` is the same as in `GET /runs/{id}`.
+
 ### GET /runs/{id}
 - Response: the `runs` row plus `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
 

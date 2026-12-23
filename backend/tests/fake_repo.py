@@ -1,6 +1,7 @@
 """In-memory Repository for tests."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from app.core.repository import DuplicateError
 
@@ -63,7 +64,8 @@ class FakeRepository:
         return [c for c in self.cases.values() if c["suite_id"] == suite_id]
 
     def create_run(self, fields):
-        return self._add(self.runs, dict(fields))
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.runs))
+        return self._add(self.runs, {**fields, "created_at": created})
 
     def set_run_status(self, run_id, status):
         self.status_history.append(status)
@@ -78,8 +80,21 @@ class FakeRepository:
     def list_results(self, run_id):
         return [r for r in self.results.values() if r["run_id"] == run_id]
 
-    def list_runs(self, suite_id):
-        return [r for r in reversed(self.runs.values()) if r["suite_id"] == suite_id]
+    def list_runs(self, suite_id=None, limit=None):
+        runs = [
+            r for r in reversed(self.runs.values())
+            if suite_id is None or r["suite_id"] == suite_id
+        ]
+        return runs[:limit]
+
+    def count_results(self, run_ids):
+        return {
+            run_id: {
+                "results": len(self.list_results(run_id)),
+                "errors": sum(1 for r in self.list_results(run_id) if r["error"]),
+            }
+            for run_id in run_ids
+        }
 
     def set_case_expected(self, case_id, expected):
         self.cases[case_id]["expected"] = expected

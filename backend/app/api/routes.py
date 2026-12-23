@@ -3,7 +3,7 @@ serve it on 127.0.0.1 only."""
 
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from app.adapters.http_chat import check_auth_env_var
@@ -96,12 +96,22 @@ def _require_run(repo: Repository, run_id: UUID) -> dict:
     return run
 
 
+LIST_FIELDS = ("id", "status", "app_version_id", "suite_id", "model", "created_at")
+
+
+@router.get("/runs")
+def get_runs(
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+) -> list[dict]:
+    runs = repo.list_runs(limit=limit)
+    counts = repo.count_results([r["id"] for r in runs])
+    return [{**{f: r[f] for f in LIST_FIELDS}, "counts": counts[r["id"]]} for r in runs]
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     run = _require_run(repo, run_id)
-    results = repo.list_results(str(run_id))
-    errors = sum(1 for r in results if r["error"])
-    return {**run, "counts": {"results": len(results), "errors": errors}}
+    return {**run, "counts": repo.count_results([str(run_id)])[str(run_id)]}
 
 
 @router.get("/runs/{run_id}/results")
