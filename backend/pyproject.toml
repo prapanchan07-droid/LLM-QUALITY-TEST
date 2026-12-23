@@ -1,3 +1,4 @@
 [tool.pytest.ini_options]
-pythonpath = ["."]
+# ".." lets the tests import demo_apps.mock_app.
+pythonpath = [".", ".."]
 testpaths = ["tests"]

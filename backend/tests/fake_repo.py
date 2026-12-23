@@ -1,0 +1,78 @@
+"""In-memory Repository for tests."""
+
+import uuid
+
+from app.core.repository import DuplicateError
+
+
+class FakeRepository:
+    def __init__(self):
+        self.apps, self.versions, self.suites = {}, {}, {}
+        self.cases, self.runs, self.results = {}, {}, {}
+        self.status_history: list[str] = []
+
+    @staticmethod
+    def _add(table: dict, row: dict) -> str:
+        row_id = str(uuid.uuid4())
+        table[row_id] = {"id": row_id, **row}
+        return row_id
+
+    @staticmethod
+    def _find(table: dict, **match) -> dict | None:
+        return next(
+            (r for r in table.values() if all(r[k] == v for k, v in match.items())), None
+        )
+
+    def create_app(self, name, endpoint_url, auth_env_var, profile):
+        return self._add(self.apps, dict(
+            name=name, endpoint_url=endpoint_url,
+            auth_env_var=auth_env_var, profile=profile,
+        ))
+
+    def get_app(self, app_id):
+        return self.apps.get(app_id)
+
+    def find_app(self, name):
+        return self._find(self.apps, name=name)
+
+    def create_version(self, app_id, label, notes):
+        if self.find_version(app_id, label):
+            raise DuplicateError("app_versions")
+        return self._add(self.versions, dict(app_id=app_id, label=label, notes=notes))
+
+    def get_version(self, version_id):
+        return self.versions.get(version_id)
+
+    def find_version(self, app_id, label):
+        return self._find(self.versions, app_id=app_id, label=label)
+
+    def create_suite(self, app_id, name, pack, cases):
+        suite_id = self._add(self.suites, dict(app_id=app_id, name=name, pack=pack))
+        for case in cases:
+            self._add(self.cases, {"suite_id": suite_id, **case})
+        return suite_id
+
+    def get_suite(self, suite_id):
+        return self.suites.get(suite_id)
+
+    def find_suite(self, app_id, name):
+        return self._find(self.suites, app_id=app_id, name=name)
+
+    def list_cases(self, suite_id):
+        return [c for c in self.cases.values() if c["suite_id"] == suite_id]
+
+    def create_run(self, fields):
+        return self._add(self.runs, dict(fields))
+
+    def set_run_status(self, run_id, status):
+        self.status_history.append(status)
+        self.runs[run_id]["status"] = status
+
+    def get_run(self, run_id):
+        return self.runs.get(run_id)
+
+    def add_result(self, fields):
+        return self._add(self.results, dict(fields))
+
+    def list_results(self, run_id):
+        return [r for r in self.results.values() if r["run_id"] == run_id]

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.routes import router
 from app.db import close_pool, open_pool
 
 
@@ -16,6 +17,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="LLM Quality Engineering Platform", lifespan=lifespan)
+app.include_router(router)
 
 
 @app.get("/health")
