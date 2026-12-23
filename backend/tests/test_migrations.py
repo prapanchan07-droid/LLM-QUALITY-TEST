@@ -1,0 +1,51 @@
+import importlib.util
+import re
+from contextlib import nullcontext
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SQL = (ROOT / "backend" / "migrations" / "001_init.sql").read_text(encoding="utf-8")
+
+spec = importlib.util.spec_from_file_location(
+    "apply_migration", ROOT / "scripts" / "apply_migration.py"
+)
+apply_migration = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(apply_migration)
+
+TABLES = {
+    "apps", "app_versions", "test_suites", "test_cases", "runs",
+    "results", "scores", "comparisons", "gate_verdicts",
+}
+
+
+class FakeConn:
+    def __init__(self, done=()):
+        self.done = [(name,) for name in done]
+        self.executed = []
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
+        return self.done if sql.startswith("select filename") else []
+
+    def transaction(self):
+        return nullcontext()
+
+
+def test_schema_has_all_tables_with_rls():
+    assert set(re.findall(r"create table (\w+)", SQL)) == TABLES
+    assert set(re.findall(r"alter table (\w+)\s+enable row level", SQL)) == TABLES
+
+
+def test_apps_stores_variable_name_not_key():
+    apps = SQL.split("create table apps (")[1].split(");")[0]
+    assert "auth_env_var" in apps
+    assert not re.search(r"^\s*(test_key|auth_key|api_key|token)\b", apps, re.M)
+
+
+def test_applies_in_order_and_skips_applied(tmp_path):
+    for name in ("002_b.sql", "001_a.sql", "003_c.sql"):
+        (tmp_path / name).write_text(f"-- {name}")
+
+    conn = FakeConn(done=["001_a.sql"])
+
+    assert apply_migration.apply_migrations(conn, tmp_path) == ["002_b.sql", "003_c.sql"]
