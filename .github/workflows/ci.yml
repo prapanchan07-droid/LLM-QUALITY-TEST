@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# No secrets are passed in. Tests use fakes and the mock app, never a real service.
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m pytest
+        working-directory: backend
+
+  mock-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r demo_apps/mock_app/requirements.txt
+      # Run from the repo root: the tests import demo_apps.mock_app.
+      - run: python -m pytest demo_apps/mock_app
