@@ -4,3 +4,9 @@ Newest first.
 
 | Date | Decision | Reason | Alternatives rejected |
 |------|----------|--------|-----------------------|
+| 2026-12-23 | `psycopg` 3 with `psycopg-pool`, plain SQL | Small, direct, and migrations are already SQL; prepared statements off for Supabase's transaction pooler | SQLAlchemy, asyncpg |
+| 2026-12-23 | Migration runner records applied files in `schema_migrations` | Re-running is safe | Re-running every file; Alembic |
+| 2026-12-23 | RLS enabled with no policies on all tables | Supabase exposes `public` over REST; this closes it | Leaving RLS off; a separate schema |
+| 2026-12-23 | Python 3.11, virtualenv in `.venv/`, `requirements.txt` | Default 3.8 on this machine is end-of-life | Python 3.8 or 3.14 |
+| 2026-12-23 | `QE_API_KEY` replaces the `APP_TEST_KEY` placeholder | Name used in the SRS | Keeping `APP_TEST_KEY` |
+| 2026-12-23 | `main` points at a baseline commit holding only docs and root files | Gives `t01-scaffold` a base to review against | Committing T01 to `main`; no `main` |
