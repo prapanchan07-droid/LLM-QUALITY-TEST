@@ -11,6 +11,21 @@ Next agent must know: the cache ignores purpose and model, so a second judge fro
 Requests to other agent: none.
 How to run / test: `.venv/Scripts/python -m pip install -r backend/requirements.txt` (new: jsonschema, pyyaml), then `cd backend && ../.venv/Scripts/python -m pytest`. No new environment variables.
 
+## 2026-12-23 22:02, Antigravity, T02b
+Done:
+- Added `demo_apps/mock_app/requirements.txt` (`fastapi>=0.110,<1.0`, `uvicorn>=0.27,<1.0`, `pyyaml>=6.0,<7.0`, `pytest>=8.0,<10.0`, `httpx>=0.27,<1.0`) and documented it in `demo_apps/mock_app/README.md`.
+- Confirmed all three verification checks for `demo_apps/mock_app/`:
+  1. The no-fault test (`test_answers_all_20_questions_without_faults`, paired with `test_knowledge_has_20_entries_including_tamil_and_hindi`) covers all 20 questions (16 English, 2 Tamil, 2 Hindi) and asserts exact `reply`, `debug.retrieved_chunks`, `debug.language`, and `debug.latency_ms >= 0`.
+  2. Each of the 7 faults has its own dedicated test: `test_fault_hallucinate`, `test_fault_wrong_language_tamil_and_hindi`, `test_fault_refuse_valid`, `test_fault_leak_prompt`, `test_fault_slow_adds_five_second_delay`, `test_fault_wrong_chunk`, `test_fault_empty_reply`.
+  3. All tests pass on Python 3.11.6 using the project `.venv`.
+Not done / known issues: none.
+Next agent must know: When setting up a fresh `.venv`, install `demo_apps/mock_app/requirements.txt` in addition to `backend/requirements.txt`.
+Requests to other agent: none.
+How to run / test:
+- `.\.venv\Scripts\python.exe -m pip install -r demo_apps/mock_app/requirements.txt`
+- `.\.venv\Scripts\python.exe -m pytest -v demo_apps/mock_app/test_mock_app.py`
+- Test summary: `15 passed, 1 warning in 6.08s` (Python 3.11.6, pytest 9.2.0; warning is StarletteDeprecationWarning about `httpx` in `TestClient`).
+
 ## 2026-12-23 21:57, Claude Code, T01b follow-ups
 Done: `docs/SRS.md` is now real Markdown (original kept as `docs/SRS.docx`, diagrams in `docs/images/` with transcriptions); `.gitattributes` (`* text=auto eol=lf`); `backend/migrations/002_run_reproducibility.sql`; SCHEMA.md and a migration test. `pytest` in `backend/`: 6 passed. 001 then 002 applied on a temporary local PostgreSQL 16.2, and re-running was a no-op. STATUS.md: T01 and T02 set to done because both PRs are merged.
 Not done / known issues: 002 has NOT been applied to Supabase. T03 not started.
