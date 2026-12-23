@@ -1,0 +1,38 @@
+# Free tiers only. Model names and limits change often: edit them here.
+# Checked against provider docs on 2026-12-23. Gemini and Groq free-plan
+# per-minute limits could not be confirmed, so these values are deliberately low.
+
+# Tried in this order.
+providers:
+  - name: gemini
+    requests_per_minute: 5
+    # requests_per_day: optional per-provider daily cap; skip the provider when reached
+    models:
+      judge: gemini-3.8-flash
+      generate: gemini-3.8-flash
+  - name: groq
+    requests_per_minute: 10
+    requests_per_day: 100
+    models:
+      judge: openai/gpt-oss-120b
+      generate: openai/gpt-oss-120b
+  - name: openrouter
+    requests_per_minute: 20
+    requests_per_day: 50
+    models:
+      # Only "openrouter/free" or ids ending ":free" are accepted.
+      judge: openrouter/free
+      generate: openrouter/free
+
+temperature:
+  judge: 0.0
+  generate: 0.7
+
+budget:
+  max_calls_per_run: 200
+  max_calls_per_day: 500
+
+retry:
+  max_retries: 2        # retries per provider before falling through
+  base_delay_s: 1.0     # doubles each retry
+  max_delay_s: 30.0     # a longer Retry-After falls through immediately
