@@ -2,7 +2,15 @@
 # Checked against provider docs on 2026-12-23. Gemini and Groq free-plan
 # per-minute limits could not be confirmed, so these values are deliberately low.
 
-# Tried in this order.
+# Which providers serve each purpose, in this order. Send them synthetic or
+# public data only.
+order:
+  # A verdict from a fallback is stored with that model's name (scores.judge).
+  judge: [gemini, groq, openrouter]
+  # Without gemini on purpose: its free tier has 20 requests a day for this
+  # model, and the judge needs them. If both fail, templates fill the suite.
+  generate: [groq, openrouter]
+
 providers:
   - name: gemini
     requests_per_minute: 5

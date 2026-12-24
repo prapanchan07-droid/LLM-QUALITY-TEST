@@ -70,6 +70,7 @@ Same rules as the runs API, `404` for an unknown run.
 
 ### GET /runs/{id}/scores
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
+- `judge` names the model that really gave the verdict. If Gemini refuses and Groq answers, those scores say `groq:openai/gpt-oss-120b`, also when they are read from the cache later. One run can hold verdicts of several models.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
@@ -103,6 +104,7 @@ Same rules as the runs API.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run.
+- **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
 
@@ -190,7 +192,7 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 | Field | Default | Meaning |
 |---|---|---|
 | `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
-| `allow_external_llm` | false | Required without `seed_text`. Discovery mode sends the app's replies to a free-tier LLM provider. Never use it with real user data |
+| `allow_external_llm` | false | Required without `seed_text`. Discovery mode sends the app's replies to a free-tier LLM provider (Groq, then OpenRouter). Never use it with real user data |
 | `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
 | `size` | 240 | Cases to aim for, 20 to 1000 |
 | `seed` | 7 | Random seed |
@@ -219,7 +221,8 @@ from app.core.llm_client import complete
 result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=None, variant=None)
 ```
 
-- `purpose` is `"judge"` or `"generate"`; it picks the model and temperature from `models.yaml`.
+- `purpose` is `"judge"` or `"generate"`; it picks the providers, model and temperature from `models.yaml`.
+- `order` in `models.yaml` lists the providers of each purpose. `judge`: Gemini, Groq, OpenRouter. `generate` (suite generation and discovery): Groq, OpenRouter. Gemini is left out there, so that generation cannot use up its 20 requests a day; if both fail, templates fill the suite. To allow it again, add `gemini` to the list.
 - Returns `LLMResult(text, data, provider, model, temperature, input_tokens, output_tokens, cached)`. `data` is the parsed, schema-checked JSON when `json_schema` is given.
 - Raises `BudgetExceeded`, `InvalidJSON` (invalid twice) or `AllProvidersFailed`, all subclasses of `LLMError`.
 - Cache: `backend/.llm_cache/`, keyed on prompt, system, schema, seed and, when given, `variant`. NOT on purpose, provider or model: delete the folder after changing models.

@@ -13,7 +13,7 @@ import time
 import numpy as np
 from scipy.stats import norm
 
-from app.core.evaluator import summarize_loaded
+from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
 from app.core.root_cause import label_run, roll_up
 from app.judge.rules import classify_error, version_conflict
@@ -290,8 +290,15 @@ def compare_runs(
         warnings.append("dataset_version differs: the suite changed between the runs")
     if base["cases"] != cand["cases"]:
         warnings.append(f"only the {len(shared)} cases present in both runs are compared")
-    if base["judges"] and cand["judges"] and base["judges"] != cand["judges"]:
-        warnings.append("the judge model differs between the runs")
+    if base["judges"] and cand["judges"] and len({*base["judges"], *cand["judges"]}) > 1:
+        # Two judges differ in strictness, which would look like a change in the
+        # app. Also when both runs mix the same two (a fallback in mid-run).
+        used = "; ".join(f"{name}: {', '.join(d['judges'])}" for name, d in data.items())
+        warnings.append(f"the runs were not judged by one and the same model ({used}), so "
+                        "the judge metrics are inconclusive")
+        for name in JUDGE_METRICS:
+            if name in metrics:
+                metrics[name].update(verdict="inconclusive", note="judged by different models")
     elif bool(base["judges"]) != bool(cand["judges"]):
         warnings.append("only one run has judge verdicts")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}

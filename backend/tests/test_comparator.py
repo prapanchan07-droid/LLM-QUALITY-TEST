@@ -15,6 +15,7 @@ from app.core.comparator import (
 )
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
+from app.gate.gate import evaluate as evaluate_gate
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -209,8 +210,49 @@ def test_warnings_for_dataset_judge_and_missing_cases(repo, ids):
     report = compare_runs(repo, baseline, candidate)
 
     text = " ".join(report["warnings"])
-    assert "dataset_version differs" in text and "judge model differs" in text
+    assert "dataset_version differs" in text and "not judged by one and the same model" in text
     assert report["cases_compared"] == 37
+
+
+def judged(repo, run_id, passes, judge):
+    """Add a verdict to every result; `judge` maps its position to a model."""
+    rows = [{**s} for s in repo.list_scores(run_id)]
+    for i, result in enumerate(repo.list_results(run_id)):
+        rows.append({"result_id": result["id"], "metric": "correctness", "value": 1.0,
+                     "passed": i < passes, "judge": judge(i), "rationale": "", "rule_version": 2})
+    repo.replace_scores(run_id, rows)
+
+
+GEMINI, GROQ = "gemini:gemini-3.6-flash", "groq:openai/gpt-oss-120b"
+MIXED = lambda i: GROQ if i % 2 else GEMINI
+
+
+@pytest.mark.parametrize("base_judge, cand_judge, verdict", [
+    (lambda i: GEMINI, lambda i: GEMINI, "regression"),
+    (lambda i: GROQ, lambda i: GROQ, "regression"),
+    (lambda i: GEMINI, lambda i: GROQ, "inconclusive"),
+    (lambda i: GEMINI, MIXED, "inconclusive"),  # a fallback in mid-run
+    (MIXED, MIXED, "inconclusive"),
+])
+def test_judge_metrics_need_one_and_the_same_judge(repo, ids, base_judge, cand_judge, verdict):
+    baseline, candidate = run(repo, ids), run(repo, ids)
+    judged(repo, baseline, 38, base_judge)
+    judged(repo, candidate, 10, cand_judge)
+
+    report = compare_runs(repo, baseline, candidate)
+
+    metric = report["metrics"]["correctness"]
+    assert metric["verdict"] == verdict and metric["delta"] < 0
+    # Rules do not depend on the judge.
+    assert report["metrics"]["contains"]["verdict"] == "no_change"
+    gate = evaluate_gate(report)
+    if verdict == "regression":
+        assert [r["code"] for r in gate["reasons"]] == ["judge_regression"]
+    else:
+        assert metric["note"] == "judged by different models"
+        assert gate["verdict"] == "pass"
+        assert any("one and the same model" in w and GEMINI in w and GROQ in w
+                   for w in gate["warnings"])
 
 
 def test_runs_that_cannot_be_compared(repo, ids):

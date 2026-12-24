@@ -182,7 +182,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 ## Honest limitations
 
 - **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
-- **Free-tier LLM limits:** `llm_client` uses free tiers (Gemini first, then Groq and OpenRouter). Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
+- **Free-tier LLM limits:** `llm_client` uses free tiers: the judge tries Gemini (20 requests a day), then Groq and OpenRouter; suite generation uses only Groq and OpenRouter. If the judge model differs between two runs, their judge metrics are `inconclusive`. Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).

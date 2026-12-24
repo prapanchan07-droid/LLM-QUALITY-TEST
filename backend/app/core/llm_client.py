@@ -3,8 +3,9 @@
     from app.core.llm_client import complete
     result = complete("...", json_schema={...}, purpose="judge")
 
-Order of work: cache, then each provider in turn (budget check, rate limit,
-request, backoff on failure). Only synthetic data may be sent (NFR-11).
+Order of work: cache, then each provider of the purpose in turn (budget check,
+rate limit, request, backoff on failure). `order` in models.yaml says which
+providers serve a purpose. Only synthetic or public data may be sent (NFR-11).
 """
 
 import hashlib
@@ -165,8 +166,12 @@ class LLMClient:
         max_delay_s: float = 30.0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        order: dict[str, list[str]] | None = None,
     ):
+        """`order` names the providers of a purpose; without it, all of
+        `providers` serve it, in their own order."""
         self.providers = providers
+        self.order = order or {}
         self.budget = budget
         self.cache_dir = cache_dir
         self.temperature = temperature or {"judge": 0.0, "generate": 0.7}
@@ -176,6 +181,12 @@ class LLMClient:
         self._limiters = {
             p.name: RateLimiter(p.requests_per_minute, clock, sleep) for p in providers
         }
+
+    def _providers_for(self, purpose: str) -> list[Provider]:
+        if purpose not in self.order:
+            return self.providers
+        by_name = {p.name: p for p in self.providers}
+        return [by_name[name] for name in self.order[purpose] if name in by_name]
 
     def complete(
         self,
@@ -200,7 +211,7 @@ class LLMClient:
             return cached
 
         failures = []
-        for provider in self.providers:
+        for provider in self._providers_for(purpose):
             if not provider.available:
                 failures.append(f"{provider.name}: no API key")
                 continue
@@ -302,6 +313,10 @@ def build_client(config_path: Path = CONFIG_PATH, cache_dir: Path = CACHE_DIR) -
         providers.append(
             PROVIDERS[name](api_key=key.get_secret_value() if key else None, **entry)
         )
+    unknown = {n for names in config["order"].values() for n in names} - {
+        p.name for p in providers}
+    if unknown:
+        raise ValueError(f"models.yaml: order names unknown provider(s) {sorted(unknown)}")
     budget = Budget(
         cache_dir / "budget.sqlite",
         per_run=config["budget"]["max_calls_per_run"],
@@ -312,6 +327,7 @@ def build_client(config_path: Path = CONFIG_PATH, cache_dir: Path = CACHE_DIR) -
         budget,
         cache_dir,
         temperature=config["temperature"],
+        order=config["order"],
         **config["retry"],
     )
 
