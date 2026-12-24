@@ -27,9 +27,10 @@ Status values: todo, in progress, review, done.
 | T09e | done | Antigravity | t09e-gate-loading-demo (merged, PR #19) | 2026-12-24 |
 | T09f | done | Antigravity | t09f-readme (merged, PR #21) | 2026-12-24 |
 | T09g | done | Antigravity | t09g-generate-suite (merged, PR #25) | 2026-12-24 |
-| T09h | review | Antigravity | t09h-dropdowns | 2026-12-24 |
+| T09h | done | Antigravity | t09h-dropdowns (merged, PR #27) | 2026-12-24 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
 | T11 | in progress | Claude Code | t11-judge-calibration | 2026-12-24 |
 | T12 | todo | - | - | - |
+| T12a | review | Claude Code | t12a-root-causes | 2026-12-24 |

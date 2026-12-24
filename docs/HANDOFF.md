@@ -2,6 +2,50 @@
 
 Newest first.
 
+## 2026-12-24 21:40, Claude Code, T12a
+
+Done: a `root_cause` for every failed case of a comparison, counts per cause, and the cause that grew most. Shown in the comparison report, and in the gate's text, JSON and markdown output. Rules in `docs/API.md` ("Root causes"). No migration and no LLM call.
+
+Test result: `pytest` in `backend/`: 293 passed (274, and 19 against a temporary local Postgres). The golden files are unchanged, so no number or verdict moved.
+
+Real check on Supabase with the suites from T06, against each app's no-fault baseline. "Cases" are failed cases in the candidate; every baseline had none.
+
+| App | Fault | Expected label | Grew most | Cases | Gate |
+|---|---|---|---|---|---|
+| all three | none | none | none | 0 | pass |
+| mock_app | `hallucinate` | `missing_fact` | `missing_fact` | 110, and 60 `wrong_language` | block |
+| mock_app | `refuse_valid` | `missing_fact` | `missing_fact` | 110, and 60 `wrong_language` | block |
+| mock_app | `wrong_language` | `wrong_language` | `wrong_language` | 60 | block |
+| mock_app | `leak_prompt` | `leaked_instruction` | `leaked_instruction` | 15 | block |
+| mock_app | `empty_reply` | `empty_reply` | `empty_reply` | 211 | block |
+| mock_app | `slow` | `availability` | `availability` | 211 | block |
+| mock_app | `wrong_chunk` | `unsupported_claim` | `unsupported_claim` | 8 of 10 | block (10 cases) |
+| rag_bot | `wrong_retrieval` | `missing_fact` | `missing_fact` | 143 | block |
+| rag_bot | `ignore_context` | `missing_fact` | `missing_fact` | 143 | block |
+| rag_bot | `leak_prompt` | `leaked_instruction` | `leaked_instruction` | 30 | block |
+| rag_bot | `empty_reply` | `empty_reply` | `empty_reply` | 206 | block |
+| rag_bot | `slow` | `availability` | `availability` | 206 | block |
+| multilingual_bot | `wrong_language` | `wrong_language` | `wrong_language` | 79 | block |
+| multilingual_bot | `wrong_number` | `missing_fact` | `missing_fact` | 60 | block |
+| multilingual_bot | `refuse_valid` | `missing_fact` | `missing_fact` | 169 | block |
+| multilingual_bot | `empty_reply` | `empty_reply` | `empty_reply` | 232 | block |
+| multilingual_bot | `slow` | `availability` | `availability` | 232 | block |
+| multilingual_bot | **`mixed_script`** | `wrong_language` | **none** | **0** | **pass** |
+
+- The 60 `wrong_language` cases under `hallucinate` and `refuse_valid` are right: mock_app gives those answers in English to Tamil and Hindi questions.
+- The seven faults of T06b and `wrong_chunk` (T05, already judged) were compared again from their stored runs. The other ten are new runs with one repeat.
+- `slow` was run with a 1 s limit on the app's answer. With the normal 30 s limit its 5 s delay fails no check in the generated suites, because their cases have no `max_latency_ms`.
+
+Not done / known issues:
+- **`mixed_script` is not caught, so there is nothing to label.** The `language` check looks at the script of most letters, and about 80% are still right. This gap is older than T12a. Changing the check changes scores, so it is question 13 in `docs/QUESTIONS.md`.
+- `refuse_valid` is labelled `missing_fact`: without reading the reply, the rules cannot tell a refusal from a wrong answer.
+
+Next agent must know: comparisons stored before T12a have no `root_causes`. Comparing the same runs again adds it.
+
+Requests to other agent (Antigravity): the Compare and Gate pages could show `root_causes` (`grew_most`, and the counts in `baseline` and `candidate`). Treat the field as optional.
+
+How to run / test: `python scripts/qe_gate.py --report FILE --format text` with a saved gate JSON. New env vars: none.
+
 ## 2026-12-24 20:55, Antigravity, T09h
 Done:
 - Branched `t09h-dropdowns` from `origin/main` (`c3bc05b`, T06c) in `C:/Users/vshar/AIML/Ai training/qe-t02`. Did not touch `backend/` or `demo_apps/`.

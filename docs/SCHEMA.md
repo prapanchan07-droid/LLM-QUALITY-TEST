@@ -14,9 +14,11 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 | `results` | run_id uuid, test_case_id uuid, response jsonb, latency_ms int, error text; from 002: repeat_index int not null default 0; from 005: tries int not null default 1, unique (run_id, test_case_id, repeat_index) | -> runs, test_cases; several rows per (run, case) are expected ; one per repeat |
 | `scores` | result_id uuid, metric text, value float8, passed boolean, judge text, rationale text | result_id -> results |
 | `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean; from 003: report_id uuid | both -> runs (run_a baseline, run_b candidate); report_id -> comparison_reports. No row for a metric with no comparable case |
-| `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result |
+| `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result; from T12a it holds `root_causes` |
 | `gate_verdicts` | comparison_set jsonb, verdict text, reasons jsonb | verdict is `pass` or `block` |
 
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
+
+`comparison_reports.report.root_causes` (T12a) holds `baseline`, `candidate` and `change` (failed cases per label), `grew_most`, and `cases` with a `root_cause` for every failed case. Labels: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`, `config_or_infra`. The rules are in `docs/API.md`. They are computed from `scores`, `results.error` and `test_cases.category`, so no migration was needed. Older reports do not have the key; comparing the same runs again adds it.
 
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
