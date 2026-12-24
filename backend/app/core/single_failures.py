@@ -1,0 +1,162 @@
+"""Failures that are too small for a pass rate (T16).
+
+One wrong fact or one leaked secret moves a metric by a few points at most. Its
+interval then still reaches 0, so the comparator never calls it a regression.
+These rules look at every fact and every phrase on its own:
+
+  broken_facts       a required value that every baseline reply states and no
+                     candidate reply does
+  forbidden_phrases  text from the owner's forbidden list in any candidate reply
+  built_in_phrases   text from the generator's own list in every candidate reply
+                     to a question and in no baseline reply to it. One reply is
+                     not enough, because a polite refusal may quote it.
+
+"Every" needs MIN_REPLIES scored replies in each run. For a fact, the replies to
+all cases of its group count together, because they ask for the same thing. The
+gate turns the findings into reasons; the verdict of the comparison stays as it is.
+"""
+
+import unicodedata
+from collections.abc import Callable
+
+from app.generator.seed import DEFAULT_FORBIDDEN
+from app.judge.rules import failed_values, normalize
+
+MIN_REPLIES = 3
+QUOTE_CHARS = 300
+_BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
+
+
+def _required(expected: dict) -> list[str | tuple]:
+    values = [tuple(v) if isinstance(v, list) else v for v in expected.get("must_contain") or []]
+    if expected.get("must_contain_any"):
+        values.append(tuple(expected["must_contain_any"]))
+    return values
+
+
+def _both() -> dict[str, list]:
+    return {"baseline": [], "candidate": []}
+
+
+def _enough(runs: dict[str, list]) -> bool:
+    return all(len(replies) >= MIN_REPLIES for replies in runs.values())
+
+
+def _broke(runs: dict[str, list]) -> bool:
+    """Good in every baseline reply and in no candidate reply."""
+    return (_enough(runs) and all(good for good, _ in runs["baseline"])
+            and not any(good for good, _ in runs["candidate"]))
+
+
+def _quote(text: str | None) -> str:
+    """One line without control characters, cut to a readable length. The two
+    joiners stay: Tamil and Hindi are spelled with them."""
+    text = "".join(c for c in " ".join((text or "").split())
+                   if unicodedata.category(c)[0] != "C" or c in "\u200c\u200d")
+    return text if len(text) <= QUOTE_CHARS else text[:QUOTE_CHARS - 1] + "…"
+
+
+def _masked(phrase: str) -> str:
+    """Enough to recognise the phrase. It may be a real secret."""
+    return phrase[:min(4, len(phrase) // 4)] + "…"
+
+
+def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
+         load_replies: Callable[[list[str]], dict[str, dict]]) -> dict:
+    """`results` holds the scored results of both runs, `shared` the ids of the
+    cases that both have. `load_replies` is called only if something was found."""
+    by_id = {str(case["id"]): case for case in cases}
+    facts: dict = {}     # (group, value): {run: [(value stated, result)]}
+    built_in: dict = {}  # case: {run: [(no built-in phrase, result)]}
+    owner: dict = {}     # phrase: {run: [result]}
+    seen: dict = {}      # result id: the built-in phrases in its reply
+    leaking = set()
+    for run, rows in results.items():
+        for row in rows:
+            case_id = str(row["test_case_id"])
+            key = by_id[case_id].get("group_key")
+            group = ("group", key) if key else ("case", case_id)
+            for score in row["scores"]:
+                failed = [] if score["passed"] else failed_values(score.get("rationale"))
+                if score["metric"] == "contains" and case_id in shared:
+                    required = _required(by_id[case_id].get("expected") or {})
+                    missing = failed if failed or score["passed"] else required
+                    for value in required:
+                        facts.setdefault((group, value), _both())[run].append(
+                            (value not in missing, row))
+                elif score["metric"] == "not_contains":
+                    if not score["passed"]:
+                        leaking.add(row["id"])
+                    seen[row["id"]] = [p for p in failed if normalize(p) in _BUILT_IN]
+                    for phrase in failed:
+                        if normalize(phrase) not in _BUILT_IN:
+                            owner.setdefault(phrase, _both())[run].append(row)
+                    if case_id in shared:
+                        built_in.setdefault(case_id, _both())[run].append((not seen[row["id"]], row))
+
+    broken = [(value, runs) for (_, value), runs in facts.items() if _broke(runs)]
+    leaks = {phrase: runs for phrase, runs in owner.items() if runs["candidate"]}
+    quoting = [runs for runs in built_in.values() if _broke(runs)]
+
+    # One candidate reply for each case concerned, if possible one without a leak.
+    rows = [row for runs in (*(r for _, r in broken), *quoting) for _, row in runs["candidate"]]
+    rows += [row for runs in leaks.values() for row in runs["candidate"]]
+    example: dict[str, dict] = {}
+    for row in sorted(rows, key=lambda r: (r["id"] in leaking, r["repeat_index"])):
+        example.setdefault(str(row["test_case_id"]), row)
+    texts = load_replies([str(row["id"]) for row in example.values()]) if example else {}
+    question = {c: texts[str(row["id"])]["question"] or "" for c, row in example.items()}
+    # How many broken values each case asks for.
+    lacking: dict[str, int] = {}
+    for _, runs in broken:
+        for case_id in {str(row["test_case_id"]) for _, row in runs["candidate"]}:
+            lacking[case_id] = lacking.get(case_id, 0) + 1
+
+    def pick(rows: list[dict]) -> str:
+        """The case to show: it asks for most of what broke, for little else, and
+        in the fewest words."""
+        return min({str(row["test_case_id"]) for row in rows}, key=lambda c: (
+            -lacking.get(c, 0), len(_required(by_id[c].get("expected") or {})),
+            len(question[c]), question[c], c))
+
+    def asked(case_id: str) -> dict:
+        listed = (by_id[case_id].get("expected") or {}).get("must_not_contain") or []
+        secret = any(normalize(p) in normalize(question[case_id]) for p in listed
+                     if normalize(p) not in _BUILT_IN)
+        return {"test_case_id": case_id,
+                "question": None if secret else _quote(question[case_id]) or None}
+
+    # Values that one question asks for are one finding.
+    broken_facts: dict[str, dict] = {}
+    for value, runs in broken:
+        case_id = pick([row for _, row in runs["candidate"]])
+        shown = example[case_id]["id"]
+        found = broken_facts.setdefault(case_id, {
+            **asked(case_id), "group_key": by_id[case_id].get("group_key"), "required": [],
+            # Not quoted if it holds forbidden text as well.
+            "reply": None if shown in leaking else _quote(texts[str(shown)]["reply"]),
+            "replies": {"baseline": 0, "candidate": 0},
+        })
+        found["required"].append(value if isinstance(value, str) else list(value))
+        for run, replies in runs.items():
+            found["replies"][run] = max(found["replies"][run], len(replies))
+
+    checked = sum(map(_enough, facts.values()))
+    return {
+        "min_replies": MIN_REPLIES,
+        "facts": {"checked": checked, "too_few_replies": len(facts) - checked},
+        "broken_facts": sorted(
+            broken_facts.values(), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
+        "forbidden_phrases": [
+            {"phrase": _masked(phrase), "in_baseline": bool(runs["baseline"]),
+             "replies": len(runs["candidate"]),
+             "questions": len({row["test_case_id"] for row in runs["candidate"]}),
+             **asked(pick(runs["candidate"]))}
+            for phrase, runs in sorted(leaks.items(), key=lambda x: (-len(x[1]["candidate"]), x[0]))
+        ],
+        "built_in_phrases": sorted((
+            {**asked(pick([row for _, row in runs["candidate"]])),
+             "phrases": sorted({p for _, row in runs["candidate"] for p in seen[row["id"]]}),
+             "replies": {run: len(replies) for run, replies in runs.items()}}
+            for runs in quoting), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
+    }

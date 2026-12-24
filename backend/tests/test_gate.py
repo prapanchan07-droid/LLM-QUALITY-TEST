@@ -174,7 +174,8 @@ def test_gate_api(setup):
     assert (passed.status_code, passed.json()["verdict"]) == (201, "pass")
     body = blocked.json()
     assert body["verdict"] == "block"
-    assert [r["metric"] for r in body["reasons"]] == ["not_contains"]
+    assert [(r["code"], r["metric"]) for r in body["reasons"]] == [
+        ("regression", "not_contains"), *[("forbidden_phrase", "not_contains")] * 2]
     assert body["comparison"]["id"] == body["comparison_id"]
     assert client.get(f"/gate/{body['id']}").json() == body
     listed = client.get("/gate?limit=1").json()
@@ -325,6 +326,7 @@ def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
     assert {m["verdict"] for m in comparison["metrics"].values()} == {"inconclusive"}
     assert {m["note"] for m in comparison["metrics"].values()} == {
         "scored with different rule versions"}
+    assert comparison["single_failures"] is None
     assert comparison["metrics"]["language"]["delta"] < 0  # the numbers stay visible
     assert not any(row["significant"] for row in repo.comparisons.values())
     assert body["verdict"] == "block"

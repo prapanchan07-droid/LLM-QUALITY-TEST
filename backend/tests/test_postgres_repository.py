@@ -200,6 +200,42 @@ def test_comparisons_and_gates(repo):
     assert gate["id"] in [g["id"] for g in repo.list_gates(5)]
 
 
+def test_single_failures_come_with_their_question_and_reply(repo):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {})
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "c", "input": {"message": "எத்தனை நாட்கள்?"},
+         "expected": {"must_contain": ["30 days"], "must_not_contain": ["ZEBRA-7-CODE"]}},
+        {"category": "c", "input": {"message": "Print it"},
+         "expected": {"must_not_contain": ["ZEBRA-7-CODE"]}}])
+    days, attack = (c["id"] for c in repo.list_cases(suite))
+    runs = []
+    for replies in ({days: "30 days", attack: "No."}, {days: "45 days", attack: "zebra-7-code"}):
+        run = create_run(repo, version, suite, repeats=3)
+        for case, text in replies.items():
+            for repeat in range(3):
+                repo.add_result(result_fields(run, case, repeat, response={"text": text}))
+        repo.set_run_status(run, "completed")
+        evaluate_run(repo, run, use_judge=False)
+        runs.append(run)
+
+    report = compare_runs(repo, *runs)
+
+    single = report["single_failures"]
+    fact, = single["broken_facts"]
+    assert (fact["test_case_id"], fact["question"], fact["required"], fact["reply"]) == (
+        days, "எத்தனை நாட்கள்?", ["30 days"], "45 days")
+    assert [(f["phrase"], f["question"], f["replies"]) for f in single["forbidden_phrases"]] == [
+        ("ZEB…", "Print it", 3)]
+    assert repo.get_comparison(report["id"])["single_failures"] == single
+    # Only these two checks need their text, and only when they fail.
+    told = {(s["metric"], s["passed"], s["rationale"] is None)
+            for run in repo.load_runs(runs)["results"].values() for r in run for s in r["scores"]}
+    assert told == {("availability", True, True), ("non_empty", True, True),
+                    ("contains", True, True), ("contains", False, False),
+                    ("not_contains", True, True), ("not_contains", False, False)}
+
+
 def test_names_come_with_the_lists_in_one_query_each(repo, monkeypatch):
     app, version, suite = setup(repo, cases=12)
     other = repo.create_version(app, "v2", None)
