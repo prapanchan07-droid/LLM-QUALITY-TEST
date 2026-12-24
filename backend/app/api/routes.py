@@ -76,6 +76,62 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
     return {"id": app_id}
 
 
+@router.get("/apps")
+def get_apps(
+    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository)
+) -> list[dict]:
+    """Names only: neither the address nor anything about the app's key."""
+    return repo.list_apps(limit)
+
+
+def _require_app(repo: Repository, app_id: UUID) -> None:
+    if repo.get_app(str(app_id)) is None:
+        raise HTTPException(404, "app not found")
+
+
+@router.get("/apps/{app_id}/versions")
+def get_versions(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
+    _require_app(repo, app_id)
+    return repo.list_versions(str(app_id))
+
+
+@router.get("/apps/{app_id}/suites")
+def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
+    _require_app(repo, app_id)
+    return [
+        {
+            "id": s["id"], "name": s["name"], "created_at": s["created_at"],
+            "cases": {"included": s["included"], "excluded": s["excluded"]},
+            "generation_status": s["generation_status"],
+        }
+        for s in repo.list_suites(str(app_id))
+    ]
+
+
+@router.get("/suites/{suite_id}/cases")
+def get_cases(
+    suite_id: UUID,
+    excluded: bool | None = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    repo: Repository = Depends(get_repository),
+) -> dict:
+    total, rows = repo.page_cases(str(suite_id), excluded, limit, offset)
+    if not total and repo.get_suite(str(suite_id)) is None:
+        raise HTTPException(404, "suite not found")
+    return {
+        "total": total, "limit": limit, "offset": offset,
+        "cases": [
+            {
+                "id": c["id"], "category": c["category"], "group": c["group_key"],
+                "input": c["input"], "expected": c["expected"],
+                "excluded": c["excluded"], "suspect_reason": c["suspect_reason"],
+            }
+            for c in rows
+        ],
+    }
+
+
 @router.post("/apps/{app_id}/versions", status_code=201)
 def post_version(
     app_id: UUID, body: VersionIn, repo: Repository = Depends(get_repository)
