@@ -39,3 +39,9 @@ Newest first.
 | 2026-12-24 | A `failed` run keeps its partial results; it can be evaluated and compared, marked `incomplete` and warned about | The results are real; hiding them loses information | 409 on evaluate; deleting partial results |
 | 2026-12-24 | `expected_results` is stored when the run is created | The suite can change later | Counting the suite's cases at read time (still the fallback for old runs) |
 | 2026-12-24 | `evaluation_status` and the exception type only are stored and logged | Messages can contain URLs or keys | Storing the message |
+| 2026-12-24 | `gate_verdicts.comparison_set` links the comparison and holds the applied policy and warnings | The existing columns are enough | A migration with a foreign key |
+| 2026-12-24 | "Inconclusive" is decided over the gated metrics only | A judge metric with 1 case, or latency, would otherwise block every release | Using the comparison's overall verdict |
+| 2026-12-24 | The rule metric `latency` is reported, never gated | T08 brief; T07 showed latency is noise | Gating on `max_latency_ms` failures (timeouts still fail `availability`) |
+| 2026-12-24 | Admin key is checked in ASGI middleware, inside CORS | Covers `/docs` and unknown paths; a 401 stays readable in the browser | A per-route dependency |
+| 2026-12-24 | `gate.py` uses the standard library only; the CLI needs `httpx` | `--report` and the GitHub Action need no server packages | Importing the comparator (NumPy, SciPy) |
+| 2026-12-24 | The comparison report records `runs.{side}.attempts` and `incomplete` | The gate must work from a saved report | Querying the runs again |

@@ -6,11 +6,15 @@
 - Response: `200 {"status":"ok"}`
 - Error codes: none. It does not check the database.
 
+## Authentication (T08)
+
+Every path except `/health` needs `Authorization: Bearer <QE_ADMIN_KEY>`; a missing or wrong key gets `401`. When `QE_ADMIN_KEY` is empty, only loopback clients are served and startup logs a warning. Behind a reverse proxy on the same machine every client looks like loopback, so set the key first. CORS allows the `Authorization` header from the dashboard's dev origins.
+
 ## Runs API (T04)
 
 CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials.
 
-No authentication yet: serve on 127.0.0.1 only. All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
+Every request needs the admin key (see Authentication). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
 ### POST /apps
 - Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}}`
@@ -40,7 +44,7 @@ No authentication yet: serve on 127.0.0.1 only. All ids are UUIDs. `503` if `DAT
 
 ## Scores API (T05)
 
-Same rules as the runs API: no authentication yet, `404` for an unknown run.
+Same rules as the runs API, `404` for an unknown run.
 
 ### POST /runs/{id}/evaluate
 - Query: `judge` (default `true`); `false` scores with rules only and makes no LLM call.
@@ -62,11 +66,11 @@ Same rules as the runs API: no authentication yet, `404` for an unknown run.
 
 ## Comparisons API (T07)
 
-Same rules as the runs API: no authentication yet.
+Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired bootstrap, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run.
@@ -84,6 +88,37 @@ Same rules as the runs API: no authentication yet.
 - Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
 - Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.
 - Judge metrics only cover replies that passed every rule.
+
+## Release gate API (T08)
+
+### POST /gate
+- Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
+- Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, `comparison` (the full comparison).
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`.
+- `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
+
+### GET /gate
+- Query: `limit` (default 50, 1 to 200). Newest first: `id`, `created_at`, `verdict`, `comparison_id`, `baseline_run_id`, `candidate_run_id`.
+
+### GET /gate/{id}
+- Response: as returned by `POST /gate`. `404` if unknown.
+
+### Default policy
+
+| Key | Default | Meaning |
+|---|---|---|
+| `gated_metrics` | availability, non_empty, contains, not_contains, language | a regression blocks. `latency` cannot be listed |
+| `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
+| `on_inconclusive` | `block` | the gated metrics, taken together, are inconclusive |
+| `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
+| `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
+| `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | share of cases flaky only in the candidate |
+| `min_effect`, `confidence` | 0.05, 0.95 | passed to the comparison |
+
+Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
+
+### Command line
+`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run.
 
 ## Internal: llm_client
 
