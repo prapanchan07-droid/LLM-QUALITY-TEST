@@ -226,6 +226,10 @@ export interface ComparisonReport {
     baseline: string[];
     candidate: string[];
   };
+  rule_versions?: {
+    baseline: number[];
+    candidate: number[];
+  };
   warnings: string[];
   metrics: Record<string, ComparisonMetric>;
   root_causes?: RootCausesReport;

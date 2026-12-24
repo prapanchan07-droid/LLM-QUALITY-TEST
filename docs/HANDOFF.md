@@ -2,6 +2,38 @@
 
 Newest first.
 
+## 2026-12-24 22:11, Claude Code, T13
+
+Done: `.github/workflows/gate-demo.yml`, which runs the release gate live inside one GitHub runner: Postgres, the migrations, the API with a random admin key, `mock_app`, a template-only suite, a baseline, and two candidates through the composite action `.github/actions/qe-gate`. No secrets, no LLM, no external service.
+
+Live runs (both succeeded, about a minute each):
+- By hand (`gh workflow run gate-demo.yml --ref t13-gate-demo`): https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626748838
+- From the pull request: https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626488296
+
+Job summary (208 cases, 3 repeats, 0 LLM calls):
+
+| Candidate | Expected | Got | `contains` | `language` | Root causes |
+|---|---|---|---|---|---|
+| 1, no fault | pass | pass | 100% to 100% | 100% to 100% | none |
+| 2, `hallucinate` | block | block | 100% to 0%, regression | 100% to 76%, inconclusive | 113 `missing_fact`, 49 `wrong_language` |
+
+The job succeeds only if candidate 1 passes, candidate 2 is blocked, and the block names `contains`. I ran that last step locally with five wrong outcomes, and it failed each time.
+
+Changed in the action:
+- New output `verdict`: `pass`, `block` or `error`.
+- **A crash no longer counts as a block.** Python exits with 1 when it crashes, which is also the exit code for "block". The report must now agree with the exit code; otherwise the verdict is `error`.
+
+Not done / known issues:
+- The action has not been run against a deployed server, over https or with a repository secret. The README limit says so.
+- GitHub accepts a manual start of a new workflow only after it knows it, here from the pull request's own run.
+- The summary text above is from the job log, where the action prints the same report.
+
+Next agent must know: the demo runs on every pull request that touches `backend/` or `.github/`. A change that breaks the gate fails there.
+
+Requests to other agent: none.
+
+How to run / test: `gh workflow run gate-demo.yml --ref BRANCH`. New env vars: none.
+
 ## 2026-12-24 22:07, Claude Code, T06d
 
 Done: providers per purpose in `models.yaml`, so suite generation and discovery no longer use Gemini. Judge metrics are inconclusive when more than one judge model is involved (before, there was only a warning). T12b flipped to done.
@@ -20,6 +52,30 @@ Next agent must know: the Groq and OpenRouter keys are now set in the `.env` of 
 Requests to other agent: none.
 
 How to run / test: `cd backend && python -m pytest`. New env vars: none (`GROQ_API_KEY` and `OPENROUTER_API_KEY` existed).
+
+## 2026-12-24 22:04, Antigravity, T12d
+Done:
+- Resolved PR #29 merge conflict in `docs/HANDOFF.md` and `docs/STATUS.md` (keeping both T12b and T12c entries), pushed, waited for CI (all 5 checks passed), and merged PR #29 (`55699ce`). Branched `t12d-polish` from `origin/main`.
+- **Frontend (`ComparisonReportView.tsx`, shared by Compare and Gate pages):**
+  - Added optional `rule_versions?: { baseline: number[]; candidate: number[] }` to `ComparisonReport` in `frontend/src/api/types.ts`.
+  - Rendered a plain-language `rule-version-warning` alert when baseline and candidate rule versions differ, prompting the user to evaluate both runs again.
+  - Rendered `judge-models-diff` note listing baseline and candidate judge model names when they differ (hidden when identical).
+  - Added `data-testid="metric-note-<metric>"` for each metric's `note`.
+  - Added Vitest coverage in `ComparePage.test.tsx` and `GateAndAuth.test.tsx`.
+- **Docs:**
+  - Refreshed the dashboard section of root `README.md` (Header/errors, Dropdowns, Runs, Run detail, Compare, Gate, Generate suite, Cases, root causes, retry buttons).
+  - Created `docs/BROWSER_CHECK.md` (19 lines, numbered checklist for a ~10-minute manual browser check).
+- **Live check (ONE API server on `127.0.0.1:8010`, graceful stop, 17s, no LLM calls):**
+  - `GET /comparisons?limit=10` confirmed `4d02c3ca-be87-4b90-8ff1-757c6122c810` (`verdict=inconclusive`, `rule_versions={'baseline': [1], 'candidate': [2]}`, `judges={'baseline': ['gemini:gemini-3.6-flash'], 'candidate': []}`, all metric notes `'scored with different rule versions'`).
+  - `GET /gate?limit=3` confirmed `fddc8151-875f-43c7-84ce-48ac629230ab` (`verdict=block`, `has_rule_versions=True`, `rule_versions={'baseline': [2], 'candidate': [2]}`).
+- Updated `docs/STATUS.md` (`T12b` -> `done`, `T12c` -> `done`, `T12d` -> `review`).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged. Manual browser check remains for the human (`docs/BROWSER_CHECK.md`).
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 6 passed (6), Tests 35 passed (35)` (6.56s)
+- `cd frontend && npm run build` -> `dist/assets/index-DhtDVtEp.js 217.95 kB | built in 1.20s`
+- New env vars: none.
 
 ## 2026-12-24 21:54, Claude Code, T12b
 

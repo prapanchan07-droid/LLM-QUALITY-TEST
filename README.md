@@ -64,7 +64,15 @@ All three demo apps run locally with synthetic data only and expose `GET /health
 Also working on `main`:
 - **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
 - Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
-- React + Vite + TypeScript dashboard (`frontend/`): **Runs** list, **Run detail** (summary bars, `Evaluate` with optional LLM judge toggle, per-result badges, expandable rationales, `Failed only` filter, `incomplete` / `evaluation_status` health display, 5 s polling while active), **Compare** page (Wilson CIs, paired-bootstrap interval bars around zero with `±min_effect`), **Gate** page (`pass`/`block` banner, plain-word reason codes, past gates list), and header **Admin key** field (`sessionStorage` only).
+- React + Vite + TypeScript dashboard (`frontend/`):
+  - **Header & errors:** **Admin key** field (`sessionStorage` only; `401` prompts to enter the key) and plain-language `503` database timeout/unavailable errors with **Retry** buttons.
+  - **Dropdowns:** App, version, and suite pickers populated from `GET /apps`, `GET /apps/{id}/versions`, and `GET /apps/{id}/suites` (showing included/excluded counts and generation status).
+  - **Runs:** List of runs with status badges, counts, incomplete flags, and `expected_results`.
+  - **Run detail:** Summary pass-rate bars, **Evaluate** button (with optional LLM judge toggle), per-result metric badges, expandable rationales, `Failed only` filter, `evaluation_status`/`evaluation_error`, and 5 s polling while active.
+  - **Compare:** Baseline/candidate run selectors, Wilson CIs, paired-bootstrap interval bars around zero with `±min_effect`, metric notes, plain-language warning when `rule_versions` differ (prompting to re-evaluate both runs), judge model diff note when models differ, flaky cases, and **root causes** (counts per cause, `grew most` highlight, and failed-case tags).
+  - **Gate:** `pass`/`block` verdict banner, plain-word reason codes, warnings, past gates list, and the same comparison table, `rule_versions` warning, judge model diff note, and **root causes** view.
+  - **Generate suite:** App picker, seed-file upload/paste, category checkboxes, size, offline template option, external-LLM warning checkbox, 5 s polling, and review summary.
+  - **Cases:** Suite case viewer (`GET /suites/{id}/cases`) with paging, an `excluded` filter, and the `suspect_reason` for held-back cases.
 
 ---
 
@@ -150,7 +158,7 @@ frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
 scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
 docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
-.github/        workflows/ci.yml and composite gate action
+.github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
 ---
@@ -165,6 +173,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs five jobs on every pull request
 4. **`multilingual-bot`** (Python 3.11): runs `pytest demo_apps/multilingual_bot` offline (`httpx.post` blocked).
 5. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
 
+`.github/workflows/gate-demo.yml` (**Gate demo**) shows the release gate at work. It runs on pull requests that touch `backend/` or `.github/`, or by hand from the Actions tab. In one runner it starts Postgres, the API and `mock_app` with random keys, generates a suite from templates (no LLM), and gates two candidates with the composite action: one without a fault, which must **pass**, and one with `hallucinate`, which must be **blocked** for missing facts. The job fails if either outcome is different. The gate reports are in the job summary.
+
 No secrets are passed to CI. All tests use fakes, offline fallbacks, and the throwaway Postgres service.
 
 ---
@@ -175,7 +185,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **Free-tier LLM limits:** `llm_client` uses free tiers: the judge tries Gemini (20 requests a day), then Groq and OpenRouter; suite generation uses only Groq and OpenRouter. If the judge model differs between two runs, their judge metrics are `inconclusive`. Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
-- **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.
+- **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).
 - **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
 - **Language check looks at scripts, not languages:** It tells English, Tamil and Hindi apart by their letters. French counts as English, Marathi counts as Hindi, and Tamil written in Latin letters fails. One word in another script fails the reply, even if it is a quotation.
 - **Rule changes need a re-evaluation:** Runs scored with different versions of the rules give `inconclusive` until both are evaluated again (`POST /runs/{id}/evaluate`; no app calls).

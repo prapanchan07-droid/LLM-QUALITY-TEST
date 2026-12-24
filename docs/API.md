@@ -179,6 +179,9 @@ Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves 
 ### Command line
 `python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes; the JSON has them in `comparison.root_causes`.
 
+### GitHub Action
+`.github/actions/qe-gate` runs the command line for a candidate version and writes the markdown to the job summary. Pass the key as the environment variable `QE_ADMIN_KEY`. Output `verdict`: `pass`, `block` or `error` (the gate could not run). The step fails on `block` and `error`. See `gate-demo.yml` for a live example and `gate-example.yml` for a template.
+
 ## Suite generator API (T06)
 
 ### POST /apps/{id}/generate-suite

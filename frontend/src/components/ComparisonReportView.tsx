@@ -108,6 +108,29 @@ interface ComparisonReportViewProps {
   showWarnings?: boolean;
 }
 
+function hasRuleVersionConflict(
+  ruleVersions?: ComparisonReport["rule_versions"]
+): boolean {
+  if (!ruleVersions) return false;
+  const all = new Set([...ruleVersions.baseline, ...ruleVersions.candidate]);
+  return all.size >= 2;
+}
+
+function formatRuleVersions(versions: number[]): string {
+  return versions.length > 0 ? versions.join(" and ") : "none";
+}
+
+function judgesDiffer(judges: ComparisonReport["judges"]): boolean {
+  const base = Array.from(new Set(judges.baseline)).sort();
+  const cand = Array.from(new Set(judges.candidate)).sort();
+  if (base.length !== cand.length) return true;
+  return base.some((value, idx) => value !== cand[idx]);
+}
+
+function formatJudges(list: string[]): string {
+  return list.length > 0 ? list.join(", ") : "none";
+}
+
 export function ComparisonReportView({
   report,
   showVerdictBanner = true,
@@ -126,6 +149,9 @@ export function ComparisonReportView({
   const metricRows = useMemo((): Array<[string, ComparisonMetric]> => {
     return Object.entries(report.metrics);
   }, [report]);
+
+  const ruleConflict = hasRuleVersionConflict(report.rule_versions);
+  const differentJudges = judgesDiffer(report.judges);
 
   return (
     <div className="compare-report" data-testid="comparison-report">
@@ -148,6 +174,22 @@ export function ComparisonReportView({
               {explainInconclusive(report)}
             </p>
           )}
+        </div>
+      )}
+
+      {ruleConflict && report.rule_versions && (
+        <div
+          className="warnings-box"
+          role="alert"
+          data-testid="rule-version-warning"
+        >
+          <strong>Different rule versions</strong>
+          <p>
+            These runs were scored with different versions of the rules
+            (baseline: {formatRuleVersions(report.rule_versions.baseline)},
+            candidate: {formatRuleVersions(report.rule_versions.candidate)}), so
+            they cannot be compared reliably. Please evaluate both runs again.
+          </p>
         </div>
       )}
 
@@ -174,6 +216,15 @@ export function ComparisonReportView({
           <strong>Unjudged:</strong> baseline {report.unjudged.baseline},
           candidate {report.unjudged.candidate}.
         </p>
+        {differentJudges && (
+          <p data-testid="judge-models-diff">
+            <strong>Judge models differ:</strong> baseline{" "}
+            <span className="mono">{formatJudges(report.judges.baseline)}</span>
+            , candidate{" "}
+            <span className="mono">{formatJudges(report.judges.candidate)}</span>
+            .
+          </p>
+        )}
       </div>
 
       <div className="table-wrap">
@@ -203,7 +254,14 @@ export function ComparisonReportView({
                       (&lt;10 cases)
                     </span>
                   )}
-                  {m.note && <div className="muted small-note">{m.note}</div>}
+                  {m.note && (
+                    <div
+                      className="muted small-note"
+                      data-testid={`metric-note-${name}`}
+                    >
+                      {m.note}
+                    </div>
+                  )}
                 </td>
                 <td className="mono">
                   {m.cases_scored}
