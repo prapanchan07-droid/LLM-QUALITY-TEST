@@ -163,7 +163,8 @@ def _evaluate(report: dict, policy: dict) -> dict:
         excluded = report["excluded"][side]
         if runs[side]["incomplete"]:
             apply(policy["on_incomplete"], "incomplete_run", "high",
-                  f"the {side} run is incomplete: some attempts have no stored result")
+                  f"the {side} run is incomplete: "
+                  f"{runs[side].get('error') or 'some attempts have no stored result'}")
         if excluded["config_error"]:
             apply(policy["on_config_errors"], "config_errors", "high",
                   f"{excluded['config_error']} attempt(s) in the {side} run got HTTP 401, 403 or "

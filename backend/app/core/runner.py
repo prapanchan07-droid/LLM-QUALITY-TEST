@@ -11,8 +11,10 @@ from collections.abc import Callable
 
 from psycopg_pool import PoolTimeout
 
-from app.adapters.base import Adapter, AdapterResponse
+from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
+from app.adapters.settings import connection
+from app.core.allowance import counted
 from app.core.jobs import working_on
 from app.core.repository import PostgresRepository, Repository
 
@@ -25,14 +27,20 @@ STATUS_WAITS_S = (0, 1, 5, 15)
 
 
 def build_adapter(app: dict) -> Adapter:
-    """`apps.profile["http"]` may override the request and response mapping."""
-    mapping = (app.get("profile") or {}).get("http") or {}
+    """With the app's own connection settings."""
+    own = connection(app)
     return HttpChatAdapter(
         app["endpoint_url"],
         app["auth_env_var"],
-        request_map=mapping.get("request"),
-        response_map=mapping.get("response"),
-        health_url=mapping.get("health_url"),
+        request_map=own.request,
+        response_map=own.response,
+        timeout_s=own.timeout_s,
+        max_concurrency=own.max_parallel,
+        health_url=str(own.health_url) if own.health_url else None,
+        body=own.body,
+        key_header=own.key_header,
+        key_prefix=own.key_prefix,
+        headers=own.headers,
     )
 
 
@@ -116,7 +124,7 @@ async def execute_run(
 
 
 async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFactory) -> str:
-    adapter = error = None
+    error = None
     try:
         run = await asyncio.to_thread(repo.get_run, run_id)
         version = await asyncio.to_thread(repo.get_version, run["app_version_id"])
@@ -125,11 +133,12 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         await asyncio.to_thread(repo.set_run_status, run_id, "running")
         if not cases:
             raise ValueError("test suite has no cases")
-        adapter = adapter_factory(app)
 
-        async def attempt(case: dict, repeat_index: int) -> None:
+        async def attempt(adapter: Adapter, case: dict, repeat_index: int) -> None:
             try:
                 reply = await adapter.send(case["input"])
+            except NotSent:  # no result: an unsent question is not a failure
+                raise
             except Exception as exc:  # one bad case never stops the run
                 reply = AdapterResponse(error=f"adapter error: {type(exc).__name__}")
             await asyncio.to_thread(_retry_once, repo.add_result, {
@@ -142,20 +151,21 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
                 "tries": reply.tries,
             })
 
-        outcomes = await asyncio.gather(
-            *(attempt(c, i) for c in cases for i in range(run["config"]["repeats"])),
-            return_exceptions=True,
-        )
+        async with counted(repo, app, adapter_factory) as adapter:
+            outcomes = await asyncio.gather(
+                *(attempt(adapter, c, i) for c in cases for i in range(run["config"]["repeats"])),
+                return_exceptions=True,
+            )
         for outcome in outcomes:
             if isinstance(outcome, BaseException):
-                raise outcome  # a result could not be stored
+                raise outcome  # not sent, or its result could not be stored
         status = "completed"
+    except NotSent as exc:
+        logger.warning("run %s ends early: %s", run_id, exc)
+        status, error = "failed", str(exc)
     except Exception as exc:
         logger.error("run %s failed: %s", run_id, type(exc).__name__)
         status, error = "failed", f"{type(exc).__name__} during the run"
-    finally:
-        if adapter is not None:
-            await adapter.aclose()
     for wait in STATUS_WAITS_S:
         await asyncio.sleep(wait)
         try:

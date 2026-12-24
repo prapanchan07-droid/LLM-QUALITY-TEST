@@ -327,7 +327,8 @@ def compare_runs(
         "confidence": confidence,
         "cases_compared": len(shared),
         "runs": {
-            name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"]}
+            name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"],
+                   **({"error": runs[name]["error"]} if runs[name].get("error") else {})}
             for name, d in data.items()
         },
         "excluded": {name: d["summary"]["excluded"] for name, d in data.items()},

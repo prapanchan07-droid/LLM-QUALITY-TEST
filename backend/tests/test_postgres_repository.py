@@ -15,7 +15,9 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -622,3 +624,108 @@ def test_silence_during_a_statement_ends_the_wait(repo, proxied, monkeypatch, bl
     assert time.monotonic() - started < 5
     assert conn.closed
     assert repo._all("select 1 as n") == [{"n": 1}]  # the pool replaced it
+
+
+# --- messages to an app (T17)
+
+def an_app(repo, limit=None):
+    return repo.create_app(
+        f"it-{uuid.uuid4()}", "https://bot.example/chat", "MOCK_APP_TEST_KEY", {}, limit)
+
+
+def test_an_app_can_be_changed(repo):
+    app = an_app(repo, 5)
+    assert repo.get_app(app)["daily_limit"] == 5
+    repo.update_app(app, {"daily_limit": None, "endpoint_url": "http://localhost/x",
+                          "profile": {"http": {"body": {"q": "{{question}} தமிழ்"}}}})
+    changed = repo.get_app(app)
+    assert (changed["daily_limit"], changed["endpoint_url"]) == (None, "http://localhost/x")
+    assert changed["profile"]["http"]["body"]["q"] == "{{question}} தமிழ்"
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.update_app(app, {"daily_limit": -1})
+
+
+def test_which_limit_counts(repo):
+    app = an_app(repo)
+    claim = lambda wanted, default: repo.claim_messages(app, wanted, default, 0.0)
+    assert repo.messages_today(app) == 0
+    assert claim(5, 3) == {"granted": 3, "sent": 3, "limit": 3, "wait_s": 0}
+    repo.update_app(app, {"daily_limit": 10})
+    assert claim(5, 3) == {"granted": 5, "sent": 8, "limit": 10, "wait_s": 0}
+    repo.update_app(app, {"daily_limit": 2})  # lower than what was sent
+    assert claim(5, 3) == {"granted": 0, "sent": 8, "limit": 2, "wait_s": 0}
+    repo.update_app(app, {"daily_limit": None})
+    assert claim(5, None) == {"granted": 5, "sent": 13, "limit": None, "wait_s": 0}
+    repo.add_messages(app, 4)
+    assert repo.messages_today(app) == 17
+    assert repo.claim_messages(str(uuid.uuid4()), 1, 1, 0.0) is None
+
+
+def test_a_first_claim_over_the_limit(repo):
+    assert repo.claim_messages(an_app(repo, 0), 4, 100, 0.0)["granted"] == 0
+    assert repo.claim_messages(an_app(repo, 3), 4, 100, 0.0)["granted"] == 3
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_claims_at_the_same_time_never_pass_the_limit(repo, first):
+    """`first`: there is no row for the app yet, so all try to insert it."""
+    app = an_app(repo, 50)
+    if not first:
+        repo.add_messages(app, 0)
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda n: repo.claim_messages(app, n % 4 + 1, 100, 0.0), range(40)))
+    assert sum(g["granted"] for g in got) == repo.messages_today(app) == 50
+    assert max(g["sent"] for g in got) == 50
+
+
+def test_a_new_utc_day_starts_at_zero(repo, admin):
+    app = an_app(repo, 5)
+    yesterday = lambda: admin.execute(
+        "update app_usage set day = day - 1 where app_id = %s returning sent", (app,)).fetchone()[0]
+    assert repo.claim_messages(app, 9, None, 0.0)["granted"] == 5
+    day, = admin.execute("select day from app_usage where app_id = %s", (app,)).fetchone()
+    assert abs((day - datetime.now(timezone.utc).date()).days) == 0
+
+    assert yesterday() == 5 and repo.messages_today(app) == 0
+    assert repo.claim_messages(app, 2, None, 0.0)["sent"] == 2 == repo.messages_today(app)
+    assert yesterday() == 2
+    repo.add_messages(app, 1)
+    assert repo.messages_today(app) == 1
+
+
+def test_the_pace_holds_across_claims(repo, admin):
+    app = an_app(repo)
+    waits = [repo.claim_messages(app, wanted, 100, 10.0)["wait_s"] for wanted in (3, 1, 2)]
+    assert waits == pytest.approx([0, 30, 40], abs=2)
+    refused = repo.claim_messages(app, 5, 6, 10.0)
+    assert refused["granted"] == 0
+    assert repo.claim_messages(app, 1, 100, 10.0)["wait_s"] == pytest.approx(60, abs=2)
+    # After a break the next one may go at once.
+    admin.execute("update app_usage set next_at = now() - interval '1 hour' where app_id = %s", (app,))
+    assert repo.claim_messages(app, 1, 100, 10.0)["wait_s"] == 0
+
+
+def test_two_runs_at_once_share_the_limit(repo):
+    app = an_app(repo, 9)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "s", "base", [
+        {"category": "c", "input": {"message": f"q{i}", "language": "en"}, "expected": {}} for i in range(8)])
+    got = []
+
+    def answer(request):
+        got.append(1)
+        return httpx.Response(200, json={"reply": "Hello there"})
+
+    runs = [create_run(repo, version, suite) for _ in range(2)]
+
+    async def both():
+        await asyncio.gather(*(execute_run(repo, run, lambda a: HttpChatAdapter(
+            a["endpoint_url"], a["auth_env_var"], transport=httpx.MockTransport(answer))) for run in runs))
+
+    asyncio.run(both())
+    stored = [repo.list_results(run) for run in runs]
+    assert len(got) == sum(map(len, stored)) == repo.messages_today(app) == 9
+    assert not any(r["error"] for results in stored for r in results)
+    ended = [repo.get_run(run) for run in runs]
+    assert "failed" in {r["status"] for r in ended}
+    assert all("daily message limit reached: 9 of 9" in r["error"] for r in ended if r["status"] == "failed")

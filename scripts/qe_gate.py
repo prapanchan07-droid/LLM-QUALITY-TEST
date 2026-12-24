@@ -87,7 +87,8 @@ def run_candidate(api: Api, args, sleep=time.sleep, clock=time.monotonic) -> str
     })["id"]
     progress(f"started candidate run {run_id}")
     run = wait(f"/runs/{run_id}", lambda r: r["status"] in ("completed", "failed"), "run")
-    progress(f"run {run['status']}: {run['counts']['results']} of {run['expected_results']} results")
+    progress(f"run {run['status']}: {run['counts']['results']} of {run['expected_results']} results"
+             + (f" ({run['error']})" if run.get("error") else ""))
     api.call("POST", f"/runs/{run_id}/evaluate", params={"judge": str(args.judge).lower()})
     progress("evaluating")
     summary = wait(f"/runs/{run_id}/summary",

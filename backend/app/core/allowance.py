@@ -1,0 +1,150 @@
+"""How many messages an app still gets today, and how fast (T17).
+
+The count is kept in the database, so that all servers and the command line
+share it. Every request to an app is claimed before it is sent: questions,
+retries, the warm-up, the checks while a suite is made, the connection test. A
+day is a UTC day.
+"""
+
+import asyncio
+import ipaddress
+import logging
+import time
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
+
+from psycopg_pool import PoolTimeout
+
+from app.adapters.base import Adapter, NotSent
+from app.adapters.settings import connection
+from app.core.repository import Repository
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_DAILY_LIMIT = 100
+# The requests of a minute are spread over a little more than one, because the
+# app sees them with varying delays.
+PACE_SECONDS = 62.0
+
+
+def is_local(url: str) -> bool:
+    """On this machine: localhost or a loopback address."""
+    host = urlsplit(url).hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+
+
+def default_limit(app: dict) -> int | None:
+    return None if is_local(app["endpoint_url"]) else DEFAULT_DAILY_LIMIT
+
+
+def limits(repo: Repository, app: dict) -> dict:
+    """`daily_limit` None: there is none."""
+    limit = app.get("daily_limit")
+    limit = default_limit(app) if limit is None else limit
+    sent = repo.messages_today(str(app["id"]))
+    return {"daily_limit": limit, "sent_today": sent,
+            "left_today": None if limit is None else max(0, limit - sent)}
+
+
+def seconds_between(app: dict) -> float:
+    per_minute = connection(app).requests_per_minute
+    return PACE_SECONDS / per_minute if per_minute else 0.0
+
+
+def estimate(repo: Repository, app: dict, messages: int) -> dict:
+    """What sending so many messages would mean today. Nothing is sent."""
+    own, gap = limits(repo, app), seconds_between(app)
+    return {
+        "messages": messages, **own,
+        "fits_today": own["left_today"] is None or messages <= own["left_today"],
+        "minutes_at_least": round(messages * gap / 60, 1) if gap else None,
+    }
+
+
+class Allowance:
+    """The requests of one job."""
+
+    def __init__(self, repo: Repository, app: dict,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        self.repo, self.app_id = repo, str(app["id"])
+        self._default, self._gap = default_limit(app), seconds_between(app)
+        # Nothing to ask the database for: such an app is counted when the job ends.
+        self._free = self._default is None and app.get("daily_limit") is None and not self._gap
+        self._uncounted = 0
+        self._sleep, self._clock = sleep, clock
+        self._lock, self._waiting = asyncio.Lock(), 0
+        self._turns: deque[float] = deque()  # when each claimed request may be sent
+        self._stopped: str | None = None
+
+    async def take(self) -> None:
+        """Wait until one more request may be sent. Raises NotSent if none may."""
+        if self._free:
+            self._uncounted += 1
+            return
+        self._waiting += 1
+        try:
+            async with self._lock:
+                if not self._turns and not self._stopped:
+                    await self._claim(self._waiting)  # one statement for all who wait
+                if not self._turns:
+                    raise NotSent(self._stopped)
+                turn = self._turns.popleft()
+        finally:
+            self._waiting -= 1
+        wait = turn - self._clock()
+        if wait > 0:
+            await self._sleep(wait)
+
+    async def _claim(self, wanted: int) -> None:
+        try:
+            got = await asyncio.to_thread(self._ask, wanted)
+        except Exception as exc:  # not counted, so not sent
+            logger.error("app %s: could not count its messages: %s", self.app_id, type(exc).__name__)
+            self._stopped = (f"stopped: the database could not count the messages "
+                             f"({type(exc).__name__}), so the rest was not sent")
+            return
+        if got is None:
+            self._stopped = "stopped: the app was deleted"
+            return
+        first = self._clock() + got["wait_s"]
+        self._turns.extend(first + i * self._gap for i in range(got["granted"]))
+        if got["granted"] < wanted:
+            self._stopped = (
+                f"daily message limit reached: {got['sent']} of {got['limit']} messages to this app "
+                "were sent today, and the rest was not sent. The next day begins at 00:00 UTC. The "
+                "limit is daily_limit in the app's connection settings")
+
+    def _ask(self, wanted: int) -> dict | None:
+        try:
+            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap)
+        except PoolTimeout:  # no connection, so nothing was claimed
+            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap)
+
+    async def close(self) -> None:
+        if not self._uncounted:
+            return
+        try:
+            await asyncio.to_thread(self.repo.add_messages, self.app_id, self._uncounted)
+        except Exception as exc:  # there is no limit that could be missed
+            logger.warning("app %s: %d messages not counted: %s",
+                           self.app_id, self._uncounted, type(exc).__name__)
+
+
+@asynccontextmanager
+async def counted(repo: Repository, app: dict,
+                  factory: Callable[[dict], Adapter]) -> AsyncIterator[Adapter]:
+    """An adapter whose requests are counted, spaced and limited."""
+    adapter = factory(app)
+    allowance = Allowance(repo, app)
+    adapter.before_request = allowance.take
+    try:
+        yield adapter
+    finally:
+        await adapter.aclose()
+        await allowance.close()
