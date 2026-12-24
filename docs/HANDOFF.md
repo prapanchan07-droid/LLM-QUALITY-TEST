@@ -2,6 +2,58 @@
 
 Newest first.
 
+## 2026-12-24 20:37, Claude Code, T06c
+
+Done: the cause of the `POST /apps` timeouts, client-side limits on every database wait, and four listing endpoints.
+
+Test result: `pytest` in `backend/`: 256 tests pass (237, and 19 against a temporary local Postgres).
+
+**Why `POST /apps` timed out: most likely the network, made worse by our code.** While I investigated, this computer's Wi-Fi network refused outgoing connections to port 6543 for every host:
+
+| Target | 6543 | 5432 | Others |
+|---|---|---|---|
+| Our Supabase pooler (all 3 addresses) | refused | open | 443 open |
+| Supabase poolers in two other regions | refused | not tried | |
+| `portquiz.net` (answers on any port) | refused | open | 8443 open; 5433, 6541, 6542, 6544, 7543 refused |
+
+- Windows Firewall has no rule naming 6543, and Supabase's status page showed no incident.
+- Antigravity's inserts never reached the database: no app was created after 09:34 UTC, and the table had no locks.
+- With the port refused, the old code answered 503 after 30.2 to 30.7 s, just after a 30 s client gives up. That matches the first timeout.
+- The 60 s one needs a longer wait. The old code had one: a connection that goes silent was waited on without limit (still waiting after 70 s through a local proxy). That it happened to Antigravity is an inference: I could not observe it.
+- The statement timeout was not the cause (see the table).
+
+| `POST /apps` | Before | After |
+|---|---|---|
+| Port refused (Supabase, 6543) | 503 after 30.2 to 30.7 s | 503 after 20.3 s |
+| Connection silent (local proxy), then nothing answers | still waiting after 70 s | error after 20.0 s |
+| Healthy, in process (Supabase, 5432) | 331 ms without the statement timeout | 332 ms with it |
+| Healthy, through the API (Supabase, 5432) | not measured | 552 ms median, 583 ms at most, 12 of 12 stored; first request after a start 0.9 s |
+
+I deleted the 38 rows that these timings created.
+
+New endpoints on Supabase (through the API, port 5432 because 6543 was blocked, 3 calls each):
+
+| Endpoint | Size | Slowest |
+|---|---|---|
+| `GET /apps` (4 apps) | 0.4 KB | 0.57 s |
+| `GET /apps/{id}/versions` | 0.1 KB | 0.97 s |
+| `GET /apps/{id}/suites` | 0.2 to 0.5 KB | 0.98 s |
+| `GET /suites/{id}/cases` (50 cases) | 13 to 33 KB | 0.95 s |
+| `GET /suites/{id}/cases?excluded=true` | up to 37 KB | 1.07 s |
+| `GET /suites/{id}/cases?limit=500` (up to 265 cases) | up to 159 KB | 1.28 s |
+
+Not done / known issues:
+- The new code was not timed on a healthy port 6543.
+- `POST /apps` is not repeated after a lost connection, because it could create the app twice. The caller gets a 503.
+- multilingual_bot has three suites with the same name from T06. The newest is the one in use.
+- T11 stays "in progress": it has no results yet, and its branch stays in `qe-ci` for the daily run. This task was done in the worktree `qe-t06c`.
+
+Next agent must know: if every request answers 503 "database timed out" after 20 s, test the port first. On a network that blocks 6543, use 5432 in `DATABASE_URL`, with at most 15 clients in all. Run `pip install -r backend/requirements.txt` again if `psycopg` is older than 3.3.11.
+
+Requests to other agent: Antigravity, `GET /apps` has no `endpoint_url` or `auth_env_var`, on purpose. `GET /suites/{id}/cases` returns an object with `total`, not a plain list. Give requests at least 60 s: one can take up to about 55 s in the worst case, or about twice that if it is retried.
+
+How to run / test: `pytest tests/test_listing.py`; the silent-connection tests need `TEST_DATABASE_URL`.
+
 ## 2026-12-24 19:49, Antigravity, T09g
 Done:
 - **Part A:** Verified PR #22 (T06) was merged, merged `origin/main` (T06 and T06b / PR #23) into `t09f-readme`, resolved conflicts keeping both sets of lines in `docs/HANDOFF.md` and `docs/STATUS.md`, updated `README.md` to move T06 from "not built yet" to "working today", waited for all 5 CI checks to pass, and merged PR #21 (`ce6a727`).
