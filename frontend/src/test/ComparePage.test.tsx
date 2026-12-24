@@ -50,6 +50,43 @@ describe("ComparePage", () => {
     expect(screen.getByTestId("latency-section")).toHaveTextContent(
       "informational only, not part of the verdict"
     );
+
+    // Root causes section with plain-language names, counts, grew most badge, and failed cases table.
+    expect(screen.getByTestId("root-cause-grew-most")).toHaveTextContent(
+      "Grew most: Missing fact"
+    );
+    expect(screen.getByTestId("root-cause-row-missing_fact")).toHaveTextContent(
+      "Missing fact"
+    );
+    expect(screen.getByTestId("root-cause-row-missing_fact")).toHaveTextContent(
+      "+5"
+    );
+    expect(
+      screen.getByTestId("root-cause-row-wrong_language")
+    ).toHaveTextContent("Wrong language");
+    expect(screen.getByTestId("root-causes-cases-table")).toHaveTextContent(
+      "Leaked instruction"
+    );
+    expect(screen.getByTestId("root-causes-cases-table")).toHaveTextContent(
+      "(not_contains)"
+    );
+  });
+
+  it("handles older comparisons without root_causes cleanly", async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockApiClient()} mockMode />);
+
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    await user.click(
+      await screen.findByRole("button", { name: "cmp-inconclusive" })
+    );
+
+    expect(await screen.findByTestId("verdict-banner")).toHaveTextContent(
+      "Verdict: inconclusive"
+    );
+    expect(
+      screen.queryByTestId("root-causes-section")
+    ).not.toBeInTheDocument();
   });
 
   it("renders no_change verdict banner", async () => {
