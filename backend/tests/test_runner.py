@@ -195,7 +195,8 @@ def test_list_runs_newest_first_with_counts_and_limit(repo, ids, mock_app):
 
         assert [r["id"] for r in listed] == [newer["id"], older["id"]]
         assert set(listed[0]) == {
-            "id", "status", "app_version_id", "suite_id", "model", "created_at", "counts"}
+            "id", "status", "app_version_id", "suite_id", "model", "created_at", "counts",
+            "app_name", "version_label", "suite_name"}
         assert (listed[0]["model"], listed[0]["status"]) == ("m2", "completed")
         for row in listed:
             assert row["counts"] == client.get(f"/runs/{row['id']}").json()["counts"]

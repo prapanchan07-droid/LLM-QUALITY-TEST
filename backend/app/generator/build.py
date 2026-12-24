@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from jsonschema import Draft202012Validator
 
+from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
@@ -111,7 +112,8 @@ async def fill_suite(repo: Repository, suite_id: str, options: Options,
                      adapter_factory: AdapterFactory = build_adapter) -> dict:
     """Generate into the suite and record the outcome. Returns the metadata."""
     try:
-        metadata = await _generate(repo, suite_id, options, client, adapter_factory)
+        with working_on(repo, "generation", suite_id):
+            metadata = await _generate(repo, suite_id, options, client, adapter_factory)
     except Exception as exc:
         # Only our own messages are stored: others could hold a URL or a key.
         reason = str(exc) if isinstance(exc, GeneratorError) else f"{type(exc).__name__} during generation"

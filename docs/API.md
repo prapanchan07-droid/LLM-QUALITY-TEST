@@ -50,11 +50,12 @@ Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_s
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
-- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "counts": {"results", "errors"}}`. `counts` is the same as in `GET /runs/{id}`.
+- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "app_name", "version_label", "suite_name", "counts": {"results", "errors"}}`. `counts` is the same as in `GET /runs/{id}`.
 
 ### GET /runs/{id}
-- Response: the `runs` row plus `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
+- Response: the `runs` row plus `app_name`, `version_label`, `suite_name` and `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
 - `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result; what was stored is kept, and can be evaluated and compared.
+- `error` (T14): why a run `failed`, otherwise `null`. Either the exception type (`ConnectionError during the run`) or `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14).
 
 ### GET /runs/{id}/results
 - Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`. `404` unknown run.
@@ -78,7 +79,7 @@ Same rules as the runs API, `404` for an unknown run.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
-- `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. It stays `running` if the server stops mid-evaluation: evaluate again.
+- `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
 
@@ -102,7 +103,7 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run, and the number of unjudged replies in each run.
@@ -111,7 +112,7 @@ Same rules as the runs API.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
 
 ### GET /comparisons
-- Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}`.
+- Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}` and the five names.
 
 ### GET /comparisons/{id}
 - Response: the full result as returned by `POST`. `404` if unknown.
@@ -154,12 +155,12 @@ Each failed attempt gets the first label that fits, from top to bottom:
 
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
-- Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, `comparison` (the full comparison, with `root_causes`).
+- Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
 - Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
 
 ### GET /gate
-- Query: `limit` (default 50, 1 to 200). Newest first: `id`, `created_at`, `verdict`, `comparison_id`, `baseline_run_id`, `candidate_run_id`.
+- Query: `limit` (default 50, 1 to 200). Newest first: `id`, `created_at`, `verdict`, `comparison_id`, `baseline_run_id`, `candidate_run_id` and the names. A gate result outlives its runs: when they have been deleted, its names are `null`.
 
 ### GET /gate/{id}
 - Response: as returned by `POST /gate`. `404` if unknown.
@@ -206,13 +207,22 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 `404` unknown app; `422` no seed and no flag, a bad seed file or unknown category.
 
 ### GET /suites/{id}/generation
-`{"suite_id", "status": "running"|"done"|"failed"|null, "error", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, counts per metric, warnings and `review` (the text of `suite-review.md`). `null` status: the suite was not generated.
+`{"suite_id", "status": "running"|"done"|"failed"|null, "error", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, counts per metric, warnings and `review` (the text of `suite-review.md`). `null` status: the suite was not generated. If the server stops during the generation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 
 ### Command line
 `python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--review suite-review.md]`. Exit 0 on success, 1 on failure. It prints `suite_id=...`.
 
 ### Seed file
 Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
+
+## Interrupted jobs (T14)
+
+When a server stops while it works on a run, an evaluation or a suite generation, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation. Results that were stored are kept, so a partial run can be evaluated and compared. An evaluation or a generation has to be started again.
+
+- Every API server looks for such jobs, whichever server started them. A restart is enough. Nothing is marked while no API server runs.
+- Several servers can share the database. The one that works on a job renews its row in `jobs` every 10 seconds, however long the job takes. Another server marks a job only after 6 checks in a row, 20 seconds apart, without a renewal.
+- A server that lost the database or was asleep for that long looks the same as a stopped one. If it finishes the job after all, its outcome replaces the failure.
+- Servers from before T14 do not renew anything. Their new jobs are never marked.
 
 ## Internal: llm_client
 

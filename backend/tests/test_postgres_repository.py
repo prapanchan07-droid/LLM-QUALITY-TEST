@@ -10,6 +10,8 @@ import asyncio
 import importlib.util
 import os
 import socket
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -26,9 +28,10 @@ from app import db
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_repository
 from app.config import get_settings
+from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
-from app.core.repository import DuplicateError, PostgresRepository
+from app.core.repository import NAMES, DuplicateError, PostgresRepository
 from app.core.runner import create_run, execute_run
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
@@ -189,12 +192,182 @@ def test_comparisons_and_gates(repo):
         c["category"] for c in repo.list_cases(suite)} != {None}
     for run in runs:
         keys = lambda rows: sorted((s["metric"], s["passed"], s["judge"]) for s in rows)
-        assert loaded["runs"][run] == repo.get_run(run)
+        assert loaded["runs"][run].items() <= repo.get_run(run).items()  # that one has names too
         assert keys(s for r in loaded["results"][run] for s in r["scores"]) == keys(
             repo.list_scores(run))
     assert report["id"] in [c["id"] for c in repo.list_comparisons(5)]
     assert repo.get_gate(gate["id"])["reasons"] == [{"code": "x"}]
     assert gate["id"] in [g["id"] for g in repo.list_gates(5)]
+
+
+def test_names_come_with_the_lists_in_one_query_each(repo, monkeypatch):
+    app, version, suite = setup(repo, cases=12)
+    other = repo.create_version(app, "v2", None)
+    runs = [run_suite_with_mock(repo, v, suite) for v in (version, other)]
+    for run in runs:
+        evaluate_run(repo, run, use_judge=False)
+    for _ in range(2):
+        report = compare_runs(repo, *runs)
+        gate = repo.create_gate({
+            "comparison_id": report["id"], "baseline_run_id": runs[0], "candidate_run_id": runs[1],
+        }, "pass", [])
+    selects, execute = [], psycopg.Cursor.execute
+
+    def counting(self, query, *args, **kwargs):
+        if " from " in str(query):  # not the time limit of each transaction
+            selects.append(query)
+        return execute(self, query, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Cursor, "execute", counting)
+    listed = {r["id"]: r for r in repo.list_runs(limit=50)}
+    comparisons, gates = repo.list_comparisons(50), repo.list_gates(50)
+    monkeypatch.undo()
+
+    assert len(selects) == 3 and min(len(listed), len(comparisons), len(gates)) >= 2
+    name = repo.get_app(app)["name"]
+    for run, label in zip(runs, ("v1", "v2")):
+        for row in (listed[run], repo.get_run(run)):
+            assert (row["app_name"], row["version_label"], row["suite_name"]) == (name, label, "suite")
+    names = dict(zip(NAMES, (name, "suite", suite, "v1", "v2")))
+    ids = {"baseline_run_id": runs[0], "candidate_run_id": runs[1]}
+    assert comparisons[0] == {"id": report["id"], "created_at": report["created_at"],
+                              "verdict": report["verdict"], **ids, **names}
+    assert gates[0] == {"id": gate["id"], "created_at": gate["created_at"], "verdict": "pass",
+                        "comparison_id": report["id"], **ids, **names}
+    assert names.items() <= repo.get_comparison(report["id"]).items()
+    for private in ("app.test", "MOCK_APP_TEST_KEY"):
+        assert private not in str([listed, comparisons, gates, report])
+
+    # A gate result stays when its app is deleted, without names.
+    with db.connection() as conn:
+        conn.execute("delete from apps where id = %s", (app,))
+    left = next(g for g in repo.list_gates(50) if g["id"] == gate["id"])
+    assert {left[n] for n in NAMES} == {None} and left["candidate_run_id"] == runs[1]
+
+
+def test_a_job_row_lives_as_long_as_its_job(repo):
+    app, version, suite = setup(repo)
+    mine = lambda: {j["kind"]: j["beat_at"] for j in repo.list_jobs()
+                    if j["target_id"] in (run, suite)}
+    run = create_run(repo, version, suite)
+    first = mine()["run"]
+    repo.set_run_status(run, "running")
+    second = mine()["run"]
+    repo.renew_job("run", run)
+    assert first < second < mine()["run"]
+    # Marked only with the latest sign of life, so a live job always wins.
+    assert not repo.fail_job("run", run, second, "why")
+    assert repo.get_run(run)["status"] == "running"
+    last = mine()["run"]
+    assert repo.fail_job("run", run, last, "why")
+    row = repo.get_run(run)
+    assert (row["status"], row["error"], row["finished_at"]) == ("failed", "why", last)
+    assert mine() == {} and not repo.fail_job("run", run, last, "why")
+    repo.set_run_status(run, "completed")  # its server was alive after all
+    assert (repo.get_run(run)["status"], repo.get_run(run)["error"]) == ("completed", None)
+
+    repo.set_evaluation(run, "running")
+    repo.set_suite_generation(suite, "running")
+    assert set(mine()) == {"evaluation", "generation"}
+    repo.set_evaluation(run, "done")
+    assert set(mine()) == {"generation"}
+    assert repo.fail_job("generation", suite, mine()["generation"], "why")
+    stored = repo.get_suite(suite)
+    assert (stored["generation_status"], stored["generation_error"]) == ("failed", "why")
+    assert mine() == {}
+
+    # A server from before T14 finishes a job without removing its row.
+    with db.connection() as conn:
+        conn.execute("insert into jobs (kind, target_id) values ('run', %s)", (run,))
+    assert not repo.fail_job("run", run, mine()["run"], "why")
+    assert repo.get_run(run)["status"] == "completed" and mine() == {}
+
+
+def test_jobs_that_stopped_before_the_migration_are_found(repo, admin):
+    app, version, suite = setup(repo)
+    case = repo.list_cases(suite)[0]["id"]
+    hours_ago = "now() - make_interval(hours => %s)"
+    jobs_before = {}
+    for name, status, created, last_result in (
+        ("stuck", "running", 9, 8), ("never started", "pending", 9, None),
+        ("slow", "running", 9, 1), ("new", "running", 1, None), ("finished", "completed", 9, 8),
+    ):
+        run = jobs_before[name] = create_run(repo, version, suite)
+        if last_result:
+            repo.add_result(result_fields(run, case))
+        admin.execute(f"update results set created_at = {hours_ago} where run_id = %s", (last_result, run))
+        admin.execute(f"update runs set status = %s, created_at = {hours_ago} where id = %s",
+                      (status, created, run))
+    for name, created in (("stuck suite", 9), ("new suite", 1)):
+        made = jobs_before[name] = repo.create_suite(app, name, "base", [])
+        repo.set_suite_generation(made, "running")
+        admin.execute(f"update test_suites set created_at = {hours_ago} where id = %s", (created, made))
+    admin.execute("delete from jobs")
+
+    admin.execute((SCRIPTS.parent / "backend/migrations/009_jobs.sql").read_text(encoding="utf-8"))
+
+    found = {job["target_id"] for job in repo.list_jobs()}
+    assert {name for name, target in jobs_before.items() if target in found} == {
+        "stuck", "never started", "stuck suite"}
+
+
+WORKER = '''
+import asyncio, sys
+from app.adapters.base import AdapterResponse
+from app.core import jobs
+from app.core.repository import PostgresRepository
+from app.core.runner import create_run, execute_run
+
+class OneReply:
+    sent = 0
+    async def send(self, case_input):
+        self.sent += 1
+        if self.sent > 1:
+            await asyncio.sleep(120)
+        return AdapterResponse(text="hello", latency_ms=1)
+
+jobs.BEAT_S = 0.1
+repo = PostgresRepository()
+run = create_run(repo, *sys.argv[1:])
+print(run, flush=True)
+asyncio.run(execute_run(repo, run, lambda app: OneReply()))
+'''
+
+
+def test_the_run_of_a_killed_server_fails_and_that_of_a_live_one_does_not(repo, monkeypatch):
+    _, version, suite = setup(repo)
+    servers = [
+        subprocess.Popen([sys.executable, "-c", WORKER, version, suite], text=True,
+                         stdout=subprocess.PIPE, cwd=SCRIPTS.parent / "backend",
+                         env={**os.environ, "DATABASE_URL": URL})
+        for _ in range(2)
+    ]
+    try:
+        killed, alive = (server.stdout.readline().strip() for server in servers)
+        deadline = time.monotonic() + 20
+        while any(repo.count_results([r])[r]["results"] < 1 for r in (killed, alive)):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        servers[0].kill()
+        servers[0].wait()
+        assert repo.get_run(killed)["status"] == "running"  # as before T14, for good
+
+        monkeypatch.setattr(jobs, "CHECK_S", 0.3)
+        with TestClient(platform_app):  # an API server, with its own watcher
+            while repo.get_run(killed)["status"] == "running":
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+            time.sleep(1)
+
+        row = repo.get_run(killed)
+        assert row["status"] == "failed" and row["error"].startswith("interrupted")
+        assert row["started_at"] <= row["finished_at"]  # its last sign of life
+        assert repo.get_run(alive)["status"] == "running"
+        evaluate_run(repo, killed, use_judge=False)  # what it stored is kept
+        assert summarize(repo, killed)["incomplete"]
+    finally:
+        for server in servers:
+            server.kill()
 
 
 def test_dead_pooled_connections_are_replaced_without_delay(repo, admin):

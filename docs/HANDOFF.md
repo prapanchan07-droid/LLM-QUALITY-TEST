@@ -2,6 +2,72 @@
 
 Newest first.
 
+## 2026-12-24 23:13, Claude Code, T14
+
+Done:
+- **Names.** Runs carry `app_name`, `version_label` and `suite_name`. Comparisons and gates carry `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label`. Lists and details, one query per list, existing fields unchanged. No address and no key variable.
+- **Stuck jobs.** Runs and evaluations had the same problem as suite generations. Three runs had been `running` on Supabase for 6 to 8 hours. An interrupted job now ends as `failed` with a reason about two and a half minutes after its server stopped. The server that works on a job renews a row in the new table `jobs` every 10 seconds, and every API server watches all rows, so the job of another live server is never failed. Rules in `docs/API.md`, "Interrupted jobs".
+- A failed run now says why (`error`).
+- T06d, T12d and T13 flipped to done.
+
+Changed on Supabase:
+- Migration `009_jobs.sql` applied. It only adds a table and a column; older servers keep working.
+- Deleted, with approval: the app `t09h-live-check-app` and its empty suite. Checked first that there was one such app, without versions or runs. Nothing else was deleted.
+- The three stuck runs (`b12a6eab`, `3e85b012`, `bb82ac35`) are now `failed`; their results are kept.
+- Three new runs of `t06-rag_bot` from the check below.
+
+Test result: 375 passed, 23 of them on a real local Postgres. One of those kills a separate process in the middle of a run while another goes on. I broke 18 of the new rules on purpose, one at a time. The tests noticed 17; the last one has a test now.
+
+Real check on Supabase with two API servers (8021 and 8022) and the real time limits, no LLM:
+
+| Job | Server | Result |
+|---|---|---|
+| Run, 16 of 206 results | killed | `failed` after 126 s, `interrupted: ...`; can be evaluated, `incomplete` |
+| Evaluation | killed | `failed` after 145 s; evaluated again, all 206 pass |
+| Run | alive | stayed `running` all the time, `completed` with 206 results |
+
+Times on Supabase, median of 3 in seconds:
+
+| Endpoint | Before | After |
+|---|---|---|
+| `GET /comparisons` | 11.77 | 0.39 |
+| `GET /comparisons?limit=200` | 17.42 | 0.56 |
+| `GET /runs`, also with `limit=200` | 0.93 | 0.94 |
+| `GET /gate` | 0.56 | 0.38 |
+| `GET /gate?limit=200` | 0.56 | 0.55 |
+| `GET /runs/{id}` | 0.74 | 0.73 |
+| `GET /comparisons/{id}` | 0.55 | 0.56 |
+| `GET /gate/{id}` | 1.46 | 1.30 |
+
+`GET /comparisons` was slow because it loaded every full report.
+
+Check of `contains` (no rule changed):
+- **Part of a longer number: no.** Required 2, 5 and 9 are not found in "12 hours", "25 days", "2024" or "2.5", in English, Tamil and Hindi, also in Tamil and Hindi digits. Exceptions: a thousands comma with a word right after it ("2,500க்கு" passes a required 2, and fails a required 2500), and clock times ("9:30" passes a required 9). Neither occurs in a stored reply of the three suites.
+- **The number elsewhere in a wrong reply: yes.** "Can I cancel my order?" requires 2 (hours); "Yes, express shipping delivers in 1 to 2 business days" passes.
+
+| Suite | Included cases | With required values | Only numbers of 1 or 2 digits | Of these, passed by the app's own answer to another question |
+|---|---|---|---|---|
+| mock_app | 211 | 166 | 123 | 30 |
+| multilingual_bot | 232 | 169 | 94 | 0 |
+| rag_bot | 206 | 143 | 41 | 13 |
+
+The gate still catches broad faults: 97% of the 19,779 wrong answers I tried fail, and no stored fault run passed with a wrong fact. A mistake in a single fact can slip through. The proposed fix is question 15.
+
+Not done / known issues:
+- An interrupted suite generation was tested with the fake repository and on local Postgres, not on Supabase, because that would leave an empty suite there.
+- Nothing is marked while no API server runs. It happens after the next start.
+- Question 15 is open.
+
+Next agent must know:
+- Apply migration 009 before starting this code on another database. Without the table, no run can be started.
+- A new kind of background job needs a row in `_JOB_COLUMNS` (`app/core/repository.py`), its name in the check of the `jobs` table, and `working_on(...)` around the work.
+
+Requests to other agent (Antigravity):
+- Show the names instead of ids in the lists and headers. No extra request is needed. The names of a gate can be `null` when its runs were deleted.
+- Show `error` of a failed run, as you do for `evaluation_error` and the generation's `error`.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-24 22:36, Claude Code, T06e
 
 Done: the judge uses Gemini only (Q14). Suite generation still uses Groq, then OpenRouter.

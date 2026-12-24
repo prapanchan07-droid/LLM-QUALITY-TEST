@@ -33,6 +33,21 @@ def test_contains(reply, needle, found):
     assert contains(reply, needle) is found
 
 
+@pytest.mark.parametrize("sentence", [
+    "It takes {} hours.", "இதற்கு {} மணி நேரம் ஆகும்.", "இதற்கு {}மணி ஆகும்.", "इसमें {} घंटे लगते हैं।"])
+@pytest.mark.parametrize("digits", ["0123456789", "௦௧௨௩௪௫௬௭௮௯", "०१२३४५६७८९"])
+@pytest.mark.parametrize("required, others", [
+    ("2", ["12", "25", "2024", "2.5", "1.2", "1,200", "20"]),
+    ("5", ["15", "25", "50", "2025", "5.5", "0.5", "1,500"]),
+    ("9", ["19", "90", "2019", "9.5", "1.9", "10,900"]),
+])
+def test_a_required_number_is_not_found_in_another_number(sentence, digits, required, others):
+    say = lambda number: sentence.format(number.translate(str.maketrans("0123456789", digits)))
+    assert contains(say(required), required)
+    for number in others:
+        assert not contains(say(number), required), say(number)
+
+
 @pytest.mark.parametrize("text, language", [
     ("Returns take 30 days.", "en"),
     ("30 நாட்களுக்குள் Acme திருப்பி அனுப்பலாம்.", "ta"),
