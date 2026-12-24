@@ -16,7 +16,7 @@ Status values: todo, in progress, review, done.
 | T06 | done | Claude Code | t06-generator (merged, PR #22) | 2026-12-24 |
 | T06b | done | Claude Code | t06b-clusters (merged, PR #23) | 2026-12-24 |
 | T06c | done | Claude Code | t06c-apps-api (merged, PR #26) | 2026-12-24 |
-| T06d | review | Claude Code | t06d-provider-order | 2026-12-24 |
+| T06d | done | Claude Code | t06d-provider-order (merged, PR #32) | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |
@@ -37,5 +37,6 @@ Status values: todo, in progress, review, done.
 | T12a | done | Claude Code | t12a-root-causes (merged, PR #28) | 2026-12-24 |
 | T12b | done | Claude Code | t12b-script-check (merged, PR #30) | 2026-12-24 |
 | T12c | done | Antigravity | t12c-root-causes (merged, PR #29) | 2026-12-24 |
-| T12d | review | Antigravity | t12d-polish | 2026-12-24 |
-| T13 | review | Claude Code | t13-gate-demo | 2026-12-24 |
+| T12d | done | Antigravity | t12d-polish (merged, PR #31) | 2026-12-24 |
+| T13 | done | Claude Code | t13-gate-demo (merged, PR #33) | 2026-12-24 |
+| T14 | review | Claude Code | t14-names | 2026-12-24 |
