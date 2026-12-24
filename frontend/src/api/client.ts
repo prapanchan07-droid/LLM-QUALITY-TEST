@@ -1,4 +1,6 @@
 import {
+  MOCK_COMPARISONS_BY_ID,
+  MOCK_COMPARISON_LIST,
   MOCK_RESULTS_BY_RUN,
   MOCK_RUNS,
   MOCK_SCORES_BY_RUN,
@@ -6,8 +8,11 @@ import {
 } from "../mocks/data";
 import {
   ApiClient,
+  ComparisonListItem,
+  ComparisonReport,
   CreateAppRequest,
   CreateAppVersionRequest,
+  CreateComparisonRequest,
   CreateRunRequest,
   CreateRunResponse,
   EvaluateRunResponse,
@@ -160,6 +165,26 @@ export function createHttpApiClient(
         `/runs/${encodeURIComponent(runId)}/summary`
       );
     },
+    createComparison(
+      payload: CreateComparisonRequest
+    ): Promise<ComparisonReport> {
+      return requestJson<ComparisonReport>(baseUrl, "/comparisons", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+    listComparisons(limit = 50): Promise<ComparisonListItem[]> {
+      return requestJson<ComparisonListItem[]>(
+        baseUrl,
+        `/comparisons?limit=${encodeURIComponent(String(limit))}`
+      );
+    },
+    getComparison(comparisonId: string): Promise<ComparisonReport> {
+      return requestJson<ComparisonReport>(
+        baseUrl,
+        `/comparisons/${encodeURIComponent(comparisonId)}`
+      );
+    },
   };
 }
 
@@ -171,6 +196,10 @@ export function createMockApiClient(): ApiClient {
   const scoresByRun: Record<string, ScoreRow[]> = { ...MOCK_SCORES_BY_RUN };
   const summariesByRun: Record<string, RunSummary> = {
     ...MOCK_SUMMARIES_BY_RUN,
+  };
+  const comparisonList: ComparisonListItem[] = [...MOCK_COMPARISON_LIST];
+  const comparisonsById: Record<string, ComparisonReport> = {
+    ...MOCK_COMPARISONS_BY_ID,
   };
 
   return {
@@ -259,6 +288,40 @@ export function createMockApiClient(): ApiClient {
         excluded: { ...found.excluded },
         unjudged: found.unjudged,
       };
+    },
+    async createComparison(
+      payload: CreateComparisonRequest
+    ): Promise<ComparisonReport> {
+      const id = `cmp-${String(comparisonList.length + 1).padStart(3, "0")}`;
+      const template = MOCK_COMPARISONS_BY_ID["cmp-regression"];
+      const report: ComparisonReport = {
+        ...template,
+        id,
+        created_at: new Date().toISOString(),
+        baseline_run_id: payload.baseline_run_id,
+        candidate_run_id: payload.candidate_run_id,
+        min_effect: payload.min_effect ?? 0.05,
+        confidence: payload.confidence ?? 0.95,
+      };
+      comparisonList.unshift({
+        id: report.id,
+        created_at: report.created_at,
+        baseline_run_id: report.baseline_run_id,
+        candidate_run_id: report.candidate_run_id,
+        verdict: report.verdict,
+      });
+      comparisonsById[id] = report;
+      return report;
+    },
+    async listComparisons(_limit = 50): Promise<ComparisonListItem[]> {
+      return [...comparisonList];
+    },
+    async getComparison(comparisonId: string): Promise<ComparisonReport> {
+      const found = comparisonsById[comparisonId];
+      if (!found) {
+        throw new ApiError(`Comparison not found: ${comparisonId}`, 404);
+      }
+      return found;
     },
   };
 }

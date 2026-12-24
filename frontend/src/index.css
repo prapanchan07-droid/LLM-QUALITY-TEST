@@ -400,3 +400,158 @@ th {
 .muted {
   color: #6b7280;
 }
+
+.small-note {
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+
+.compare-controls {
+  align-items: flex-end;
+}
+
+.compare-btn {
+  height: 38px;
+}
+
+.compare-section {
+  margin-top: 1.25rem;
+}
+
+.compare-section h3 {
+  margin: 0 0 0.65rem;
+  font-size: 1rem;
+}
+
+.compare-report {
+  margin-top: 1.25rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.verdict-banner {
+  padding: 0.9rem 1rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.verdict-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.verdict-banner-regression,
+.verdict-badge-regression {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+
+.verdict-banner-improvement,
+.verdict-badge-improvement {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #86efac;
+}
+
+.verdict-banner-no_change,
+.verdict-badge-no_change {
+  background: #f3f4f6;
+  color: #374151;
+  border-color: #d1d5db;
+}
+
+.verdict-banner-inconclusive,
+.verdict-badge-inconclusive {
+  background: #fef3c7;
+  color: #92400e;
+  border-color: #fcd34d;
+}
+
+.verdict-explain {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+}
+
+.warnings-box {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  color: #92400e;
+  font-size: 0.88rem;
+}
+
+.warnings-box ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.meta-notes {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.88rem;
+  color: #374151;
+}
+
+.meta-notes p {
+  margin: 0;
+}
+
+.flag-low-n {
+  color: #b45309;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.ci-bar {
+  position: relative;
+  width: 140px;
+  height: 16px;
+  background: #f3f4f6;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid #e5e7eb;
+}
+
+.ci-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(107, 114, 128, 0.22);
+}
+
+.ci-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: #374151;
+}
+
+.ci-range {
+  position: absolute;
+  top: 6px;
+  height: 4px;
+  background: #2563eb;
+  border-radius: 999px;
+}
+
+.ci-dot {
+  position: absolute;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #111827;
+}
+
+.flaky-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.85rem;
+}
