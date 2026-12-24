@@ -25,6 +25,8 @@ from app.core.runner import (
     is_incomplete,
 )
 from app.db import open_pool
+from app.generator.build import Options, create_suite_shell, fill_in_background
+from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
 
 router = APIRouter()
@@ -262,3 +264,48 @@ def get_gate(gate_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     if found is None:
         raise HTTPException(404, "gate result not found")
     return _with_comparison(repo, found)
+
+
+class GenerateIn(BaseModel):
+    seed_text: str | None = Field(None, max_length=200_000)
+    categories: list[str] | None = None
+    size: int = 240
+    seed: int = Field(7, ge=0, lt=2**31)
+    keep_suspect: bool = False
+    allow_external_llm: bool = False
+    use_llm: bool = True
+    max_llm_calls: int = Field(10, ge=0, le=50)
+    name: str | None = Field(None, min_length=1)
+
+
+@router.post("/apps/{app_id}/generate-suite", status_code=202)
+def post_generate(
+    app_id: UUID,
+    body: GenerateIn,
+    background: BackgroundTasks,
+    repo: Repository = Depends(get_repository),
+    factory: AdapterFactory = Depends(get_adapter_factory),
+) -> dict:
+    fields = body.model_dump(exclude={"name"}, exclude_none=True)
+    options = Options(**fields)
+    if repo.get_app(str(app_id)) is None:
+        raise HTTPException(404, "app not found")
+    try:
+        suite_id = create_suite_shell(repo, str(app_id), body.name, options)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    background.add_task(fill_in_background, repo, suite_id, options, adapter_factory=factory)
+    return {"suite_id": suite_id, "status": "running"}
+
+
+@router.get("/suites/{suite_id}/generation")
+def get_generation(suite_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    suite = repo.get_suite(str(suite_id))
+    if suite is None:
+        raise HTTPException(404, "suite not found")
+    return {
+        "suite_id": str(suite_id),
+        "status": suite.get("generation_status"),
+        "error": suite.get("generation_error"),
+        "metadata": suite.get("metadata"),
+    }

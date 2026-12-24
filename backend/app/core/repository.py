@@ -29,9 +29,9 @@ def _retry_dropped(method):
     replacement, which is one delete-and-insert transaction."""
 
     @functools.wraps(method)
-    def wrapper(self, *args):
+    def wrapper(self, *args, **kwargs):
         try:
-            return method(self, *args)
+            return method(self, *args, **kwargs)
         except PoolTimeout:  # no connection at all: the caller decides
             raise
         except OperationalError as exc:
@@ -41,7 +41,7 @@ def _retry_dropped(method):
                 run_id = first
             logger.warning("%s after %s, retrying once (run %s)",
                            method.__name__, type(exc).__name__, run_id or "-")
-            return method(self, *args)
+            return method(self, *args, **kwargs)
 
     return wrapper
 
@@ -66,6 +66,9 @@ class Repository(Protocol):
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
     def load_runs(self, run_ids: list[str]) -> dict: ...
+    def add_cases(self, suite_id: str, cases: list[dict]) -> None: ...
+    def set_suite_generation(self, suite_id: str, status: str, error: str | None = None,
+                             metadata: dict | None = None) -> None: ...
     def set_case_expected(self, case_id: str, expected: dict) -> None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
@@ -283,6 +286,30 @@ class PostgresRepository:
             ]
             loaded["results"][result["run_id"]].append(result)
         return loaded
+
+    def add_cases(self, suite_id, cases):
+        """One statement, so a suite gets all its cases or none."""
+        if not cases:
+            return
+        with connection() as conn:
+            conn.execute(
+                "insert into test_cases "
+                "(suite_id, category, input, expected, tags, excluded, suspect_reason) "
+                "select %s, x.category, x.input, x.expected, "
+                "array(select jsonb_array_elements_text(x.tags)), x.excluded, x.suspect_reason "
+                "from jsonb_to_recordset(%s) as x(category text, input jsonb, expected jsonb, "
+                "tags jsonb, excluded boolean, suspect_reason text)",
+                (suite_id, Jsonb(cases)),
+            )
+
+    @_retry_dropped
+    def set_suite_generation(self, suite_id, status, error=None, metadata=None):
+        with connection() as conn:
+            conn.execute(
+                "update test_suites set generation_status = %s, generation_error = %s, "
+                "metadata = coalesce(%s, metadata) where id = %s",
+                (status, error, None if metadata is None else Jsonb(metadata), suite_id),
+            )
 
     @_retry_dropped
     def set_case_expected(self, case_id, expected):

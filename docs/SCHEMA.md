@@ -8,8 +8,8 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 |-------|---------|---------------------------|
 | `apps` | name text, endpoint_url text, auth_type text (default `bearer`), auth_env_var text, profile jsonb | `auth_env_var` holds the NAME of the environment variable with the test key (uppercase identifier), never the key |
 | `app_versions` | app_id uuid, label text, notes text | app_id -> apps; unique (app_id, label) |
-| `test_suites` | app_id uuid, name text, pack text | app_id -> apps |
-| `test_cases` | suite_id uuid, category text, input jsonb, expected jsonb, tags text[] | suite_id -> test_suites |
+| `test_suites` | app_id uuid, name text, pack text; from 006: metadata jsonb, generation_status text (`running`, `done`, `failed`), generation_error text | app_id -> apps |
+| `test_cases` | suite_id uuid, category text, input jsonb, expected jsonb, tags text[]; from 006: excluded boolean not null default false, suspect_reason text | suite_id -> test_suites |
 | `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb; from 004: evaluation_status text (`running`, `done`, `failed`), evaluation_error text, expected_results integer | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
 | `results` | run_id uuid, test_case_id uuid, response jsonb, latency_ms int, error text; from 002: repeat_index int not null default 0; from 005: tries int not null default 1, unique (run_id, test_case_id, repeat_index) | -> runs, test_cases; several rows per (run, case) are expected ; one per repeat |
 | `scores` | result_id uuid, metric text, value float8, passed boolean, judge text, rationale text | result_id -> results |

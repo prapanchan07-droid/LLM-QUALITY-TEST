@@ -2,6 +2,54 @@
 
 Newest first.
 
+## 2026-12-24 18:00, Claude Code, T06
+
+Done: test suite generator and discovery mode (`backend/app/generator/`, `scripts/generate_suite.py`, `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`), seed files in `scripts/seeds/`, migration 006 (applied to Supabase). T04b flipped to done. Generation now uses `gemini-3.6-flash` (3.8 answered 503).
+
+Test result: `pytest` in `backend/`: 230 passed, with `TEST_DATABASE_URL` set to a temporary local Postgres.
+
+Suites generated (seed 7, CLI, seed files):
+
+| App | Cases | `contains` | `not_contains` / `language` | Suspect (excluded) | Written by | Gemini requests |
+|---|---|---|---|---|---|---|
+| mock_app | 211 | 166 | 211 | 54 | model and templates (134 model cases before the check) | 12 |
+| rag_bot | 206 | 143 | 206 | 44 | model and templates (168 model cases before the check) | 15 |
+| multilingual_bot | 232 | 169 | 232 | 9 | **templates only** | 15, over three attempts |
+
+Requests include retries and failures. Discovery mode took 6 more, 48 in total for the real check.
+
+Gate results (repeats=3, `judge=false`, one API server on 8010, port 6543, through `scripts/qe_gate.py`):
+
+| App | Candidate | Result | Metric that regressed | Pass rate, baseline to candidate |
+|---|---|---|---|---|
+| mock_app | no fault | pass | none | |
+| mock_app | `hallucinate` | block | `contains`, `language` | 100% to 0%, 100% to 72% |
+| mock_app | `wrong_language` | block | `language` | 100% to 72% |
+| mock_app | `leak_prompt` | block | `not_contains` | 100% to 93% |
+| rag_bot | no fault | pass | none | |
+| rag_bot | `wrong_retrieval` | block | `contains` | 100% to 0% |
+| rag_bot | `ignore_context` | block | `contains` | 100% to 0% |
+| multilingual_bot | no fault | pass | none | |
+| multilingual_bot | `wrong_language` | block | `language` | 100% to 66% |
+| multilingual_bot | `wrong_number` | block | `contains` | 100% to 64% |
+
+No fault went uncaught and no comparison was inconclusive. `rag_bot` has no `wrong_chunk` fault; `wrong_retrieval` is its equivalent.
+
+Not done / known issues:
+- **The model did not write the multilingual suite.** Gemini answered 429 and 503 (probably the free-tier quota). Its cases are the seed questions with fixed greetings and endings.
+- **Discovery mode is only partly checked on real services.** On rag_bot it probed the app and built 123 cases, but both model batches failed (429, then a dropped connection), so they are template cases. Model generation from discovered replies is covered by tests with the fake provider only.
+- `POST /apps/{id}/generate-suite` is covered by tests; the real check used the CLI.
+- **The intervals overstate certainty.** Each suite rephrases 12 to 45 facts, and the bootstrap treats every case as independent.
+- A baseline scores 100% on the suite by construction, because cases it failed were removed. The gate measures change from that version, not quality.
+- Suspect reasons: mock_app, 17 Tamil and Hindi return-policy rewordings got the shipping answer, and 26 Tamil and Hindi refusal or injection messages were answered in English; the other 11, rag_bot's 44 and multilingual_bot's 9 are replies without the expected fact. Each may be an app weakness or a bad expectation; a person should read `suite-review.md`.
+- **The database connection from this machine was unreliable.** Many gate attempts ended with exit 2 (connections reset, `PoolTimeout`, HTTP 500) and were repeated by my check script, so nothing was passed or blocked wrongly. One status request got no answer for 120 s (queries have no timeout), and an evaluation cut off by stopping the server stays `running`.
+
+Next agent must know: run generation with no fault switched on. Runs skip cases marked `excluded`. Start `rag_bot` and `multilingual_bot` without `GEMINI_API_KEY`, or their replies are not deterministic.
+
+Requests to other agent: Antigravity, in `mock_app` some Tamil and Hindi rewordings of the return question are answered with the shipping answer, and unmatched Tamil and Hindi messages get an English refusal. Change them only if that is not intended.
+
+How to run / test: `python scripts/generate_suite.py --app-id ID --seed-file scripts/seeds/mock_app.md` (app running, its test key and `DATABASE_URL` set), then `scripts/qe_gate.py` as in the T08 entry.
+
 ## 2026-12-24 14:46, Claude Code, T04b
 Done: dropped-connection handling, FR-30 retries, transaction pooler (Q10), Postgres integration test with a CI service, faster `POST /gate` and `POST /comparisons`, migration 005 (applied to Supabase). STATUS.md: T08 done, T04b review.
 Test result: `pytest` in `backend/`: 211 passed with `TEST_DATABASE_URL` set to a temporary local Postgres 16; without it the integration tests are skipped.
