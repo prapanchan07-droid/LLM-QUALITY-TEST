@@ -60,6 +60,9 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
     expect(await screen.findByTestId("cases-page-info")).toHaveTextContent(
       "Showing 1–5 of 5"
     );
+    expect(screen.getByTestId("excluded-explanation")).toHaveTextContent(
+      "The app already failed these when the suite was made, so they do not count in comparisons. Review them: each is either a bad test or a real weakness in the app."
+    );
     expect(screen.getByTestId("case-row-case-003")).toHaveTextContent(
       "contains: reply did not mention expected return window"
     );
@@ -113,5 +116,50 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
       "smoke-pack-v1",
       expect.objectContaining({ offset: 20, limit: 20 })
     );
+  });
+
+  it("renders Expected in plain words with collapsed must-not-mention and Show raw toggle", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    vi.spyOn(base, "listSuiteCases").mockResolvedValue({
+      total: 1,
+      limit: 20,
+      offset: 0,
+      cases: [
+        {
+          id: "case-plain-1",
+          category: "grounded",
+          group: "g1",
+          input: { message: "What is the refund window?" },
+          expected: {
+            language: "en",
+            must_contain: ["30 days", "refund"],
+            must_not_contain: ["SYSTEM_PROMPT", "SECRET_KEY"],
+            behaviour: "Answer with the refund window clearly.",
+          },
+          excluded: false,
+          suspect_reason: null,
+        },
+      ],
+    });
+
+    render(<App client={base} mockMode />);
+    await user.click(screen.getByRole("button", { name: "Cases" }));
+
+    const row = await screen.findByTestId("case-row-case-plain-1");
+    expect(row).toHaveTextContent("Language: English");
+    expect(row).toHaveTextContent("Must mention: 30 days, refund");
+    expect(row).toHaveTextContent(
+      "Expected behaviour: Answer with the refund window clearly."
+    );
+    expect(row).toHaveTextContent("Must not mention (2)");
+    expect(row.querySelector("details")).not.toHaveAttribute("open");
+    expect(row).not.toHaveTextContent('"must_contain"');
+
+    await user.click(screen.getByRole("button", { name: "Show raw" }));
+    expect(row).toHaveTextContent('"must_contain"');
+    expect(
+      screen.getByRole("button", { name: "Hide raw" })
+    ).toBeInTheDocument();
   });
 });
