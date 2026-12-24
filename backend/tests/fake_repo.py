@@ -121,6 +121,16 @@ class FakeRepository:
             ]
         return loaded
 
+    def add_cases(self, suite_id, cases):
+        for case in cases:
+            self._add(self.cases, {"suite_id": suite_id, **case})
+
+    def set_suite_generation(self, suite_id, status, error=None, metadata=None):
+        suite = self.suites[suite_id]
+        suite.update(generation_status=status, generation_error=error)
+        if metadata is not None:
+            suite["metadata"] = metadata
+
     def set_case_expected(self, case_id, expected):
         self.cases[case_id]["expected"] = expected
 

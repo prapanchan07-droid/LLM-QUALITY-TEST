@@ -83,3 +83,10 @@ def test_004_adds_evaluation_status_and_expected_results():
     sql = (Path(__file__).resolve().parents[1] / "migrations" / "004_run_reliability.sql").read_text(encoding="utf-8")
     for column in ("evaluation_status", "evaluation_error", "expected_results"):
         assert f"add column if not exists {column}" in sql
+
+
+def test_suite_generation_columns_are_added_idempotently():
+    sql = (ROOT / "backend" / "migrations" / "006_suite_generation.sql").read_text(encoding="utf-8").lower()
+    assert sql.count("add column if not exists") == 5
+    assert "excluded boolean not null default false" in sql
+    assert "drop " not in sql

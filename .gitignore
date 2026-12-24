@@ -25,5 +25,9 @@ jupyter_runtime/
 .DS_Store
 Thumbs.db
 
+# Written by scripts/generate_suite.py
+suite-review*.md
+!docs/suite-reviews/*.md
+
 # llm_client cache and budget counter
 .llm_cache/

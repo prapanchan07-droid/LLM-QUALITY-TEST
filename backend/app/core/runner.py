@@ -35,13 +35,18 @@ def build_adapter(app: dict) -> Adapter:
     )
 
 
-def _dataset_version(cases: list[dict]) -> str:
+def dataset_version(cases: list[dict]) -> str:
     """Changes whenever a case is added, removed or edited."""
     content = sorted(
         [c["id"], c["category"], c["input"], c.get("expected")] for c in cases
     )
     digest = hashlib.sha256(json.dumps(content, sort_keys=True).encode())
     return digest.hexdigest()[:16]
+
+
+def runnable(cases: list[dict]) -> list[dict]:
+    """Without the cases a generator held back as suspect."""
+    return [c for c in cases if not c.get("excluded")]
 
 
 def _retry_once(write: Callable, *args):
@@ -86,14 +91,14 @@ def create_run(
     if suite["app_id"] != version["app_id"]:
         raise ValueError("test suite belongs to a different app")
     config = dict(config or {})
-    cases = repo.list_cases(suite_id)
+    cases = runnable(repo.list_cases(suite_id))
     return repo.create_run({
         "app_version_id": app_version_id,
         "suite_id": suite_id,
         "status": "pending",
         "model": config.get("model"),
         "prompt_version": config.get("prompt_version"),
-        "dataset_version": _dataset_version(cases),
+        "dataset_version": dataset_version(cases),
         "expected_results": len(cases) * repeats,
         "seed": seed,
         "temperature": temperature,
@@ -110,7 +115,7 @@ async def execute_run(
         run = await asyncio.to_thread(repo.get_run, run_id)
         version = await asyncio.to_thread(repo.get_version, run["app_version_id"])
         app = await asyncio.to_thread(repo.get_app, version["app_id"])
-        cases = await asyncio.to_thread(repo.list_cases, run["suite_id"])
+        cases = runnable(await asyncio.to_thread(repo.list_cases, run["suite_id"]))
         await asyncio.to_thread(repo.set_run_status, run_id, "running")
         if not cases:
             raise ValueError("test suite has no cases")

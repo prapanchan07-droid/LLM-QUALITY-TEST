@@ -62,6 +62,7 @@ All three demo apps run locally with synthetic data only and expose `GET /health
 | `demo_apps/multilingual_bot` | `8003` | Vaigai Mobile (15 numeric facts in EN, TA, HI) | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` | Verified offline with unit tests (59 passed); not yet run through the live gate. |
 
 Also working on `main`:
+- **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
 - Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
 - React + Vite + TypeScript dashboard (`frontend/`): **Runs** list, **Run detail** (summary bars, `Evaluate` with optional LLM judge toggle, per-result badges, expandable rationales, `Failed only` filter, `incomplete` / `evaluation_status` health display, 5 s polling while active), **Compare** page (Wilson CIs, paired-bootstrap interval bars around zero with `±min_effect`), **Gate** page (`pass`/`block` banner, plain-word reason codes, past gates list), and header **Admin key** field (`sessionStorage` only).
 
@@ -70,7 +71,6 @@ Also working on `main`:
 ## What is not built yet
 
 Per `docs/STATUS.md` and `docs/HANDOFF.md`:
-- **Automatic test generator (`T06`):** `todo` on `main`. Suites are currently seeded with `scripts/seed_demo.py`.
 - **Judge calibration (FR-8, FR-29):** Not yet built; the LLM judge has been smoke-tested on synthetic cases, not calibrated against human labels.
 - **Root-cause labels:** Not yet built; the platform shows failing metrics, rationales, and warnings, not automated root-cause classification.
 - **Additional planned tasks (`T09` rollup, `T10` rollup, `T11`, `T12`):** `todo` in `docs/STATUS.md`.
