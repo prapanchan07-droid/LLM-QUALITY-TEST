@@ -19,10 +19,12 @@ from app import db  # noqa: E402
 from app.config import ENV_FILE, get_secret  # noqa: E402
 
 REQUIRED = ("DATABASE_URL", "MOCK_APP_TEST_KEY")
-OPTIONAL = ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "QE_API_KEY",
+OPTIONAL = ("QE_ADMIN_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "QE_API_KEY",
             "RAG_APP_TEST_KEY", "MULTI_APP_TEST_KEY")
 MOCK_RULE = ("MOCK_APP_TEST_KEY is empty: a worktree's .env needs its own random value "
              "(git-ignored, never printed)")
+
+ADMIN_RULE = "QE_ADMIN_KEY is empty: the API accepts requests from this machine only"
 
 Check = tuple[str, str]  # (OK | WARN | FAIL, message)
 
@@ -32,6 +34,8 @@ def check_variables(lookup=get_secret) -> list[Check]:
     for name in REQUIRED + OPTIONAL:
         if lookup(name):
             checks.append(("OK", f"{name} is set"))
+        elif name == "QE_ADMIN_KEY":
+            checks.append(("WARN", ADMIN_RULE))
         elif name == "MOCK_APP_TEST_KEY":
             checks.append(("FAIL", MOCK_RULE))
         else:

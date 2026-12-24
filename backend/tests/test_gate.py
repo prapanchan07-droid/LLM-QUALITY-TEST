@@ -1,0 +1,286 @@
+"""Gate policy, API, CLI and markdown (T08). No network."""
+
+import asyncio
+import copy
+import importlib.util
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.adapters.http_chat import HttpChatAdapter
+from app.api.routes import get_adapter_factory, get_repository
+from app.core.evaluator import evaluate_run
+from app.core.runner import run_suite
+from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy
+from app.main import app as platform_app
+from demo_apps.mock_app.main import create_app
+from fake_repo import FakeRepository
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+KEY = "unit-test-admin-key-1234567890"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+seed_demo, cli = load("seed_demo"), load("qe_gate")
+
+
+# --- synthetic reports -------------------------------------------------------
+
+def metric(verdict="no_change", delta=0.0, cases=20, flaky_in=()):
+    side = {"passed": 20, "total": 20, "pass_rate": 1.0, "ci": [0.8, 1.0]}
+    return {
+        "verdict": verdict, "cases_scored": cases, "delta": delta,
+        "delta_ci": [delta - 0.01, delta + 0.01], "baseline": side, "candidate": side,
+        "cases": [{"test_case_id": f"c{i}", "flaky_in": list(f)} for i, f in enumerate(flaky_in)],
+    }
+
+
+def report(metrics=None, attempts=100, infra=0, config=0, incomplete=False, cases=20):
+    side = lambda i, c, inc: ({"attempts": attempts, "incomplete": inc},
+                              {"infra_error": i, "config_error": c})
+    base, cand = side(0, 0, False), side(infra, config, incomplete)
+    return {
+        "baseline_run_id": "b", "candidate_run_id": "c", "confidence": 0.95,
+        "cases_compared": cases, "warnings": [],
+        "metrics": metrics or {"contains": metric()},
+        "runs": {"baseline": base[0], "candidate": cand[0]},
+        "excluded": {"baseline": base[1], "candidate": cand[1]},
+    }
+
+
+worse = metric("regression", -0.4)
+few = metric("inconclusive", 0.0, cases=4)
+flaky = lambda n: {"contains": metric(flaky_in=[["candidate"]] * n)}
+
+TABLE = [
+    ("healthy", report(), {}, "pass", []),
+    *[(f"{m} regression", report({m: worse}), {}, "block", ["regression"])
+      for m in DEFAULT_POLICY["gated_metrics"]],
+    ("improvement", report({"contains": metric("improvement", 0.4)}), {}, "pass", []),
+    ("latency never gates", report({"contains": metric(), "latency": worse}), {}, "pass", []),
+    ("latency cannot be inconclusive", report({"contains": metric(), "latency": few}), {}, "pass", []),
+    ("judge regression, 10 cases", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=10)}), {}, "block", ["judge_regression"]),
+    ("judge regression, 9 cases", report({"contains": metric(), "faithfulness": metric("regression", -0.4, cases=9)}), {}, "pass", []),
+    ("judge threshold raised", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=15)}), {"min_judged_cases": 20}, "pass", []),
+    ("judge too few is not inconclusive", report({"contains": metric(), "correctness": few}), {}, "pass", []),
+    ("inconclusive", report({"contains": metric(), "language": few}), {}, "block", ["inconclusive"]),
+    ("inconclusive warn", report({"language": few}), {"on_inconclusive": "warn"}, "pass", []),
+    ("inconclusive pass", report({"language": few}), {"on_inconclusive": "pass"}, "pass", []),
+    ("nothing gated was scored", report({"latency": metric()}), {}, "block", ["inconclusive"]),
+    ("incomplete", report(incomplete=True), {}, "block", ["incomplete_run"]),
+    ("incomplete allowed", report(incomplete=True), {"on_incomplete": "warn"}, "pass", []),
+    ("infra at 10%", report(infra=10), {}, "pass", []),
+    ("infra over 10%", report(infra=11), {}, "block", ["infra_errors"]),
+    ("infra threshold raised", report(infra=11), {"max_infra_error_rate": 0.2}, "pass", []),
+    ("config error", report(config=1), {}, "block", ["config_errors"]),
+    ("config error allowed", report(config=1), {"on_config_errors": "pass"}, "pass", []),
+    ("new flaky at 10%", report(flaky(2)), {}, "pass", []),
+    ("new flaky over 10%", report(flaky(3)), {}, "block", ["new_flaky_cases"]),
+    ("flaky in both is not new", report({"contains": metric(flaky_in=[["baseline", "candidate"]] * 9)}), {}, "pass", []),
+    ("metric not gated by override", report({"contains": metric(), "language": worse}), {"gated_metrics": ["contains"]}, "pass", []),
+]
+
+
+@pytest.mark.parametrize("name,data,policy,verdict,codes", TABLE, ids=[t[0] for t in TABLE])
+def test_policy(name, data, policy, verdict, codes):
+    result = evaluate(data, policy)
+
+    assert (result["verdict"], [r["code"] for r in result["reasons"]]) == (verdict, codes)
+    assert evaluate(copy.deepcopy(data), policy) == result
+
+
+def test_reasons_name_metric_change_and_range():
+    reason = evaluate(report({"language": worse}))["reasons"][0]
+
+    assert reason["metric"] == "language" and reason["severity"] == "high"
+    assert "-40 points (95% range -41 to -39)" in reason["message"]
+
+
+def test_ungated_regression_and_inconclusive_are_still_warned():
+    result = evaluate(report({"contains": metric("improvement", 0.4), "language": few, "latency": worse}))
+
+    text = " ".join(result["warnings"])
+    assert result["verdict"] == "pass"
+    assert "Reported, not gated" in text and "inconclusive for language" in text
+
+
+@pytest.mark.parametrize("policy", [
+    {"on_inconclusiv": "warn"}, {"on_inconclusive": "maybe"}, {"gated_metrics": []},
+    {"gated_metrics": ["latency"]}, {"max_infra_error_rate": 2}, {"confidence": True},
+])
+def test_bad_policy_is_rejected(policy):
+    with pytest.raises(GateError):
+        make_policy(policy)
+
+
+def test_a_report_without_run_facts_cannot_be_gated():
+    old = report()
+    del old["runs"]
+    with pytest.raises(GateError):
+        evaluate(old)
+
+
+# --- API and CLI against the mock app ----------------------------------------
+
+@pytest.fixture(autouse=True)
+def keys(monkeypatch):
+    monkeypatch.setenv("MOCK_APP_TEST_KEY", "unit-test-mock-key-0987654321")
+
+
+@pytest.fixture
+def setup():
+    repo, mock = FakeRepository(), create_app()
+    ids = seed_demo.seed(repo)
+    ids["comparison_suite_id"] = seed_demo.seed_comparison_suite(
+        repo, repo.find_app(seed_demo.APP_NAME)["id"])
+    factory = lambda app: HttpChatAdapter(
+        app["endpoint_url"], app["auth_env_var"], transport=httpx.ASGITransport(app=mock))
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    platform_app.dependency_overrides[get_adapter_factory] = lambda: factory
+    yield repo, ids, mock, factory
+    platform_app.dependency_overrides.clear()
+
+
+def make_run(setup, fault=None, suite="comparison_suite_id"):
+    repo, ids, mock, factory = setup
+    mock.state.active_faults.clear()
+    if fault:
+        mock.state.active_faults.add(fault)
+    run_id = asyncio.run(run_suite(
+        ids["app_version_id"], ids[suite], repeats=3, repo=repo, adapter_factory=factory))
+    mock.state.active_faults.clear()
+    evaluate_run(repo, run_id, use_judge=False)
+    return run_id
+
+
+def test_gate_api(setup):
+    client = TestClient(platform_app)
+    base, good, bad = make_run(setup), make_run(setup), make_run(setup, "leak_prompt")
+    post = lambda cand, **extra: client.post(
+        "/gate", json={"baseline_run_id": base, "candidate_run_id": cand, **extra})
+
+    passed, blocked = post(good), post(bad)
+
+    assert (passed.status_code, passed.json()["verdict"]) == (201, "pass")
+    body = blocked.json()
+    assert body["verdict"] == "block"
+    assert [r["metric"] for r in body["reasons"]] == ["not_contains"]
+    assert body["comparison"]["id"] == body["comparison_id"]
+    assert client.get(f"/gate/{body['id']}").json() == body
+    listed = client.get("/gate?limit=1").json()
+    assert [(g["id"], g["verdict"]) for g in listed] == [(body["id"], "block")]
+    assert client.get("/gate?limit=201").status_code == 422
+    assert client.get(f"/gate/{base}").status_code == 404
+    assert post(base[:-1] + ("0" if base[-1] != "0" else "1")).status_code == 404
+    assert post(good, policy={"nope": 1}).status_code == 422
+
+
+def through(client, seen=None):
+    """A CLI transport that forwards to the in-process API."""
+    def handle(request):
+        if seen is not None:
+            seen.append(request)
+        response = client.request(
+            request.method, request.url.raw_path.decode(), content=request.content,
+            headers={k: v for k, v in request.headers.items() if k != "host"})
+        return httpx.Response(response.status_code, content=response.content,
+                              headers={"content-type": "application/json"})
+    return httpx.MockTransport(handle)
+
+
+def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
+    monkeypatch.setenv("QE_ADMIN_KEY", KEY)
+    client = TestClient(platform_app)
+    base, good, bad = make_run(setup), make_run(setup), make_run(setup, "wrong_language")
+    seen = []
+    args = lambda cand: ["--api-url", "http://127.0.0.1:8000", "--baseline-run", base,
+                         "--candidate-run", cand]
+
+    assert cli.main(args(good), transport=through(client, seen)) == 0
+    assert capsys.readouterr().out.startswith("PASS")
+    assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
+    saved = capsys.readouterr().out
+    assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
+    assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen)
+
+    # The saved JSON gates again with no API at all.
+    path = tmp_path / "saved.json"
+    path.write_text(saved, encoding="utf-8")
+    no_api = httpx.MockTransport(lambda request: pytest.fail("no API call expected"))
+    assert cli.main(["--report", str(path), "--format", "markdown"], transport=no_api) == 1
+    markdown = capsys.readouterr().out
+    assert markdown.startswith("## Release gate: BLOCK")
+    assert "| language | 38 |" in markdown and "- **regression**: 'language'" in markdown
+    assert "### Warnings" in markdown and KEY not in markdown + saved
+    path.write_text(json.dumps(json.loads(saved)["comparison"]), encoding="utf-8")
+    assert cli.main(["--report", str(path)], transport=no_api) == 1
+
+
+def test_cli_runs_the_candidate_itself(setup, capsys):
+    repo, ids, mock, _ = setup
+    client = TestClient(platform_app)
+    base = make_run(setup)
+    mock.state.active_faults.add("hallucinate")
+    args = ["--api-url", "http://127.0.0.1:8000", "--baseline-run", base,
+            "--suite", ids["comparison_suite_id"], "--candidate-version", ids["app_version_id"]]
+
+    code = cli.main(args, transport=through(client), sleep=lambda s: None)
+
+    out = capsys.readouterr()
+    assert code == 1 and "'contains'" in out.out
+    assert "started candidate run" in out.err and "114 of 114 results" in out.err
+    assert len(repo.list_runs()) == 2
+
+
+@pytest.mark.parametrize("handler,message", [
+    (lambda r: httpx.Response(401, json={"detail": "no"}), "401"),
+    (lambda r: httpx.Response(422, json={"detail": "runs differ"}), "runs differ"),
+    (lambda r: httpx.Response(500, text="boom"), "HTTP 500"),
+    (lambda r: httpx.Response(201, text="not json"), "did not return JSON"),
+    (lambda r: httpx.Response(201, json={"odd": 1}), "unexpected"),
+])
+def test_cli_errors_exit_2_without_the_key(handler, message, capsys, monkeypatch):
+    monkeypatch.setenv("QE_ADMIN_KEY", KEY)
+    code = cli.main(["--api-url", "http://x.invalid", "--baseline-run", "a", "--candidate-run", "b"],
+                    transport=httpx.MockTransport(handler))
+
+    out = capsys.readouterr()
+    assert code == 2 and message in out.err and out.out == ""
+    assert "plain http" in out.err and KEY not in out.err
+
+
+def test_cli_unreachable_bad_report_and_bad_arguments(capsys, tmp_path):
+    def refuse(request):
+        raise httpx.ConnectError("refused")
+
+    args = ["--api-url", "http://127.0.0.1:1", "--baseline-run", "a", "--candidate-run", "b"]
+    assert cli.main(args, transport=httpx.MockTransport(refuse)) == 2
+    assert cli.main(["--report", str(tmp_path / "missing.json")]) == 2
+    (tmp_path / "bad.json").write_text("[1]", encoding="utf-8")
+    assert cli.main(["--report", str(tmp_path / "bad.json")]) == 2
+    for argv in ([], ["--api-url", "u", "--baseline-run", "a"],
+                 ["--api-url", "u", "--baseline-run", "a", "--suite", "s"]):
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(argv)
+        assert stopped.value.code == 2
+
+
+def test_cli_times_out(capsys):
+    def handle(request):
+        if request.method == "POST":
+            return httpx.Response(202, json={"id": "r"})
+        return httpx.Response(200, json={"status": "running"})
+
+    args = ["--api-url", "http://127.0.0.1:1", "--baseline-run", "a", "--suite", "s",
+            "--candidate-version", "v", "--timeout", "0"]
+    assert cli.main(args, transport=httpx.MockTransport(handle), sleep=lambda s: None) == 2
+    assert "timed out" in capsys.readouterr().err

@@ -39,6 +39,9 @@ class Repository(Protocol):
     def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
     def get_comparison(self, comparison_id: str) -> dict | None: ...
     def list_comparisons(self, limit: int) -> list[dict]: ...
+    def create_gate(self, comparison_set: dict, verdict: str, reasons: list) -> dict: ...
+    def get_gate(self, gate_id: str) -> dict | None: ...
+    def list_gates(self, limit: int) -> list[dict]: ...
 
 
 def _plain(row: dict | None) -> dict | None:
@@ -242,3 +245,31 @@ class PostgresRepository:
             (limit,),
         )
         return [self._comparison(r) for r in rows]
+
+    @staticmethod
+    def _gate(row: dict) -> dict:
+        return {
+            "id": row["id"], "created_at": row["created_at"].isoformat(),
+            "verdict": row["verdict"], "reasons": row["reasons"], **row["comparison_set"],
+        }
+
+    def create_gate(self, comparison_set, verdict, reasons):
+        with connection() as conn:
+            gate_id = conn.execute(
+                "insert into gate_verdicts (comparison_set, verdict, reasons) "
+                "values (%s, %s, %s) returning id",
+                (Jsonb(comparison_set), verdict, Jsonb(reasons)),
+            ).fetchone()[0]
+        return self.get_gate(str(gate_id))
+
+    def get_gate(self, gate_id):
+        row = self._one("select * from gate_verdicts where id = %s", (gate_id,))
+        return self._gate(row) if row else None
+
+    def list_gates(self, limit):
+        """Newest first."""
+        rows = self._all(
+            "select * from gate_verdicts order by created_at desc, id desc limit %s",
+            (limit,),
+        )
+        return [self._gate(r) for r in rows]
