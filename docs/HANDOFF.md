@@ -2,6 +2,36 @@
 
 Newest first.
 
+## 2026-12-25 04:30, Claude Code, T19 (day 1 of 3)
+
+Done: a chatbot on three real AI models was tested, with one prompt. The report is `docs/PILOT.md`. All 180 replies were read.
+
+| | Model 1, `gpt-oss-20b` | Model 2, `gpt-oss-120b` | Model 3, `qwen3.8-27b` |
+|---|---|---|---|
+| Replies that passed all checks | 52 of 60 | 54 of 60 | 55 of 60 |
+| Gate, switch from model 1 | - | pass | pass |
+
+- The checks were right about 178 of 180 replies. One right reply failed, because our Tamil question is unclear. One wrong reply passed, because the rules do not check whether an off-topic question was refused.
+- Both gates decided on exactly 10 facts, which is the minimum. Two of the 12 facts were left out, because model 1 changed its answer. This is question 19 in practice.
+- Questions 20 to 22 are new, each with a proposal. No rule, no code and no existing suite was changed. T17b flipped to done.
+
+Changed on Supabase (no judge, no LLM suite generation, nothing deleted): the app `Acme Store support (pilot)`, one suite with 20 questions, 3 versions, 3 runs with 3 repeats, 2 gate results. 203 messages went through the platform, and 3 went to Groq directly to read the limits. Only invented data was sent.
+
+Test result: not run, because no code changed. The last run was for T17b: 771 passed.
+
+Not done / known issues:
+- Days 2 and 3 follow on 26 and 27 December.
+- With model 1, one more fact with changing answers makes the gate block as `inconclusive`, although nothing changed.
+
+Next agent must know:
+- **Leave the app `Acme Store support (pilot)` alone until 27 December.** Its connection settings and daily limit are changed before every run. Each model has only 100 messages a day at Groq.
+- Its key is `PILOT_TEST_KEY`, which is only in `qe-ci/.env`. It is a copy of the Groq key, so suite generation with Groq uses the same daily messages of `gpt-oss-120b`.
+- Groq counts the whole `max_completion_tokens` against the tokens a minute, not only what a reply uses.
+
+Requests to other agent (Antigravity): none.
+
+How to run / test: the settings are in `docs/PILOT.md`. New env vars: `PILOT_TEST_KEY`, only for the pilot.
+
 ## 2026-12-25 03:25, Claude Code, T17b
 
 Done:

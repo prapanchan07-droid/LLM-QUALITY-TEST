@@ -196,7 +196,7 @@ backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, mi
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
 scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
-docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
 .github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
@@ -223,7 +223,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
 - **Free-tier LLM limits:** The judge uses only Gemini, whose free tier allows 20 requests a day, about 100 replies. Replies over the quota stay `unjudged` and are never failed; the run page, comparisons and the gate show how many. Evaluate the run again the next day to judge the rest. A run of 208 cases with 3 repeats needs 7 days, so demo checks often run with `judge=false`. Suite generation uses only Groq and OpenRouter, which have daily limits too. If the judge model differs between two runs, their judge metrics are `inconclusive`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
-- **Tried with stand-ins, not with a real chatbot:** The connection settings (T17) were checked with local programs that behave like the OpenAI and Anthropic APIs, one that allows 5 messages a minute and one that needs 40 seconds for a reply. No chatbot outside this computer was tested.
+- **Only one real service was tried:** A pilot tests a chatbot on three AI models of Groq through the OpenAI-style settings, see [docs/PILOT.md](docs/PILOT.md). Other cases were only tried with local programs: the Anthropic format with `x-api-key`, a chatbot that allows 5 messages a minute, and one that needs 40 seconds for a reply.
 - **Single messages only:** No conversations of several turns, no streamed replies, and no key inside the address.
 - **Replies from several days:** A run that the daily message limit stopped can be continued the next day. The chatbot may have changed in between. The run, the comparison and the gate say from which days the replies come, but nothing can check whether it changed.
 - **Changes inside the chatbot are invisible:** A comparison lists the connection settings that differ, such as a prompt or model in the message template. What was changed in the chatbot itself is only visible in its answers.
