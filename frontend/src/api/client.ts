@@ -1,6 +1,8 @@
 import {
   MOCK_COMPARISONS_BY_ID,
   MOCK_COMPARISON_LIST,
+  MOCK_GATES_BY_ID,
+  MOCK_GATE_LIST,
   MOCK_RESULTS_BY_RUN,
   MOCK_RUNS,
   MOCK_SCORES_BY_RUN,
@@ -13,9 +15,12 @@ import {
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateComparisonRequest,
+  CreateGateRequest,
   CreateRunRequest,
   CreateRunResponse,
   EvaluateRunResponse,
+  GateListItem,
+  GateReport,
   IdResponse,
   Run,
   RunResult,
@@ -24,6 +29,36 @@ import {
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
+export const ADMIN_KEY_STORAGE_KEY = "qe_admin_key";
+
+let inMemoryAdminKey = "";
+
+export function loadAdminKey(): string {
+  if (inMemoryAdminKey) return inMemoryAdminKey;
+  try {
+    const stored = window.sessionStorage.getItem(ADMIN_KEY_STORAGE_KEY);
+    if (stored) {
+      inMemoryAdminKey = stored;
+      return stored;
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+  return "";
+}
+
+export function saveAdminKey(key: string): void {
+  inMemoryAdminKey = key.trim();
+  try {
+    if (inMemoryAdminKey) {
+      window.sessionStorage.setItem(ADMIN_KEY_STORAGE_KEY, inMemoryAdminKey);
+    } else {
+      window.sessionStorage.removeItem(ADMIN_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // sessionStorage unavailable
+  }
+}
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_URL;
@@ -44,9 +79,23 @@ export class ApiError extends Error {
   }
 }
 
+export function formatApiError(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && err.status === 401) {
+    return "Enter the admin key";
+  }
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
+function buildAuthHeaders(getAdminKey: () => string): Record<string, string> {
+  const key = getAdminKey().trim();
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
 async function requestJson<T>(
   baseUrl: string,
   path: string,
+  getAdminKey: () => string,
   init?: RequestInit
 ): Promise<T> {
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
@@ -54,14 +103,18 @@ async function requestJson<T>(
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...buildAuthHeaders(getAdminKey),
       ...(init?.headers ?? {}),
     },
   });
   if (!response.ok) {
-    let detail = `Request failed with status ${response.status}`;
+    let detail =
+      response.status === 401
+        ? "Enter the admin key"
+        : `Request failed with status ${response.status}`;
     try {
       const data = await response.json();
-      if (data && typeof data.detail === "string") {
+      if (response.status !== 401 && data && typeof data.detail === "string") {
         detail = data.detail;
       }
     } catch {
@@ -73,11 +126,12 @@ async function requestJson<T>(
 }
 
 export function createHttpApiClient(
-  baseUrl: string = getApiBaseUrl()
+  baseUrl: string = getApiBaseUrl(),
+  getAdminKey: () => string = loadAdminKey
 ): ApiClient {
   return {
     createApp(payload: CreateAppRequest): Promise<IdResponse> {
-      return requestJson<IdResponse>(baseUrl, "/apps", {
+      return requestJson<IdResponse>(baseUrl, "/apps", getAdminKey, {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -89,6 +143,7 @@ export function createHttpApiClient(
       return requestJson<IdResponse>(
         baseUrl,
         `/apps/${encodeURIComponent(appId)}/versions`,
+        getAdminKey,
         {
           method: "POST",
           body: JSON.stringify(payload),
@@ -96,21 +151,26 @@ export function createHttpApiClient(
       );
     },
     createRun(payload: CreateRunRequest): Promise<CreateRunResponse> {
-      return requestJson<CreateRunResponse>(baseUrl, "/runs", {
+      return requestJson<CreateRunResponse>(baseUrl, "/runs", getAdminKey, {
         method: "POST",
         body: JSON.stringify(payload),
       });
     },
     listRuns(): Promise<Run[]> {
-      return requestJson<Run[]>(baseUrl, "/runs");
+      return requestJson<Run[]>(baseUrl, "/runs", getAdminKey);
     },
     getRun(runId: string): Promise<Run> {
-      return requestJson<Run>(baseUrl, `/runs/${encodeURIComponent(runId)}`);
+      return requestJson<Run>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}`,
+        getAdminKey
+      );
     },
     getRunResults(runId: string): Promise<RunResult[]> {
       return requestJson<RunResult[]>(
         baseUrl,
-        `/runs/${encodeURIComponent(runId)}/results`
+        `/runs/${encodeURIComponent(runId)}/results`,
+        getAdminKey
       );
     },
     async evaluateRun(
@@ -123,13 +183,19 @@ export function createHttpApiClient(
       )}/evaluate?judge=${judge ? "true" : "false"}`;
       const response = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...buildAuthHeaders(getAdminKey),
+        },
       });
       if (!response.ok) {
-        let detail = `Request failed with status ${response.status}`;
+        let detail =
+          response.status === 401
+            ? "Enter the admin key"
+            : `Request failed with status ${response.status}`;
         try {
           const data = await response.json();
-          if (data && typeof data.detail === "string") {
+          if (response.status !== 401 && data && typeof data.detail === "string") {
             detail = data.detail;
           }
         } catch {
@@ -156,33 +222,62 @@ export function createHttpApiClient(
     getRunScores(runId: string): Promise<ScoreRow[]> {
       return requestJson<ScoreRow[]>(
         baseUrl,
-        `/runs/${encodeURIComponent(runId)}/scores`
+        `/runs/${encodeURIComponent(runId)}/scores`,
+        getAdminKey
       );
     },
     getRunSummary(runId: string): Promise<RunSummary> {
       return requestJson<RunSummary>(
         baseUrl,
-        `/runs/${encodeURIComponent(runId)}/summary`
+        `/runs/${encodeURIComponent(runId)}/summary`,
+        getAdminKey
       );
     },
     createComparison(
       payload: CreateComparisonRequest
     ): Promise<ComparisonReport> {
-      return requestJson<ComparisonReport>(baseUrl, "/comparisons", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      return requestJson<ComparisonReport>(
+        baseUrl,
+        "/comparisons",
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
     },
     listComparisons(limit = 50): Promise<ComparisonListItem[]> {
       return requestJson<ComparisonListItem[]>(
         baseUrl,
-        `/comparisons?limit=${encodeURIComponent(String(limit))}`
+        `/comparisons?limit=${encodeURIComponent(String(limit))}`,
+        getAdminKey
       );
     },
     getComparison(comparisonId: string): Promise<ComparisonReport> {
       return requestJson<ComparisonReport>(
         baseUrl,
-        `/comparisons/${encodeURIComponent(comparisonId)}`
+        `/comparisons/${encodeURIComponent(comparisonId)}`,
+        getAdminKey
+      );
+    },
+    createGate(payload: CreateGateRequest): Promise<GateReport> {
+      return requestJson<GateReport>(baseUrl, "/gate", getAdminKey, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+    listGates(limit = 50): Promise<GateListItem[]> {
+      return requestJson<GateListItem[]>(
+        baseUrl,
+        `/gate?limit=${encodeURIComponent(String(limit))}`,
+        getAdminKey
+      );
+    },
+    getGate(gateId: string): Promise<GateReport> {
+      return requestJson<GateReport>(
+        baseUrl,
+        `/gate/${encodeURIComponent(gateId)}`,
+        getAdminKey
       );
     },
   };
@@ -201,6 +296,8 @@ export function createMockApiClient(): ApiClient {
   const comparisonsById: Record<string, ComparisonReport> = {
     ...MOCK_COMPARISONS_BY_ID,
   };
+  const gateList: GateListItem[] = [...MOCK_GATE_LIST];
+  const gatesById: Record<string, GateReport> = { ...MOCK_GATES_BY_ID };
 
   return {
     async createApp(_payload: CreateAppRequest): Promise<IdResponse> {
@@ -227,6 +324,8 @@ export function createMockApiClient(): ApiClient {
             : null,
         created_at: new Date().toISOString(),
         counts: { results: 0, errors: 0 },
+        expected_results: payload.repeats ?? 1,
+        incomplete: false,
       };
       runs.unshift(run);
       resultsByRun[id] = [];
@@ -238,6 +337,9 @@ export function createMockApiClient(): ApiClient {
         overall: { passed: 0, failed: 0, pass_rate: null },
         excluded: { config_error: 0, infra_error: 0 },
         unjudged: 0,
+        incomplete: false,
+        evaluation_status: null,
+        evaluation_error: null,
       };
       return { id, status: "pending" };
     },
@@ -287,6 +389,9 @@ export function createMockApiClient(): ApiClient {
         overall: { ...found.overall },
         excluded: { ...found.excluded },
         unjudged: found.unjudged,
+        incomplete: found.incomplete,
+        evaluation_status: found.evaluation_status,
+        evaluation_error: found.evaluation_error,
       };
     },
     async createComparison(
@@ -323,9 +428,45 @@ export function createMockApiClient(): ApiClient {
       }
       return found;
     },
+    async createGate(payload: CreateGateRequest): Promise<GateReport> {
+      const id = `gate-${String(gateList.length + 1).padStart(3, "0")}`;
+      const template = MOCK_GATES_BY_ID["gate-block"];
+      const report: GateReport = {
+        ...template,
+        id,
+        created_at: new Date().toISOString(),
+        baseline_run_id: payload.baseline_run_id,
+        candidate_run_id: payload.candidate_run_id,
+        policy: { ...template.policy, ...(payload.policy ?? {}) },
+      };
+      gateList.unshift({
+        id: report.id,
+        created_at: report.created_at,
+        verdict: report.verdict,
+        comparison_id: report.comparison_id,
+        baseline_run_id: report.baseline_run_id,
+        candidate_run_id: report.candidate_run_id,
+      });
+      gatesById[id] = report;
+      return report;
+    },
+    async listGates(_limit = 50): Promise<GateListItem[]> {
+      return [...gateList];
+    },
+    async getGate(gateId: string): Promise<GateReport> {
+      const found = gatesById[gateId];
+      if (!found) {
+        throw new ApiError(`Gate not found: ${gateId}`, 404);
+      }
+      return found;
+    },
   };
 }
 
-export function createApiClient(): ApiClient {
-  return isMockMode() ? createMockApiClient() : createHttpApiClient();
+export function createApiClient(
+  getAdminKey: () => string = loadAdminKey
+): ApiClient {
+  return isMockMode()
+    ? createMockApiClient()
+    : createHttpApiClient(getApiBaseUrl(), getAdminKey);
 }

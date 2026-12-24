@@ -6,6 +6,17 @@ export type ComparisonVerdict =
   | "no_change"
   | "inconclusive";
 
+export type GateVerdict = "pass" | "block";
+
+export type GateReasonCode =
+  | "regression"
+  | "judge_regression"
+  | "inconclusive"
+  | "incomplete_run"
+  | "config_errors"
+  | "infra_errors"
+  | "new_flaky_cases";
+
 export type ScoreMetric =
   | "non_empty"
   | "contains"
@@ -40,6 +51,8 @@ export interface Run {
   model: string | null;
   created_at: string;
   counts: RunCounts;
+  expected_results?: number;
+  incomplete?: boolean;
 }
 
 export interface ResultResponse {
@@ -159,6 +172,10 @@ export interface ComparisonReport {
     baseline: ExcludedCounts;
     candidate: ExcludedCounts;
   };
+  runs?: {
+    baseline: { attempts: number; incomplete: boolean };
+    candidate: { attempts: number; incomplete: boolean };
+  };
   unjudged: {
     baseline: number;
     candidate: number;
@@ -170,6 +187,41 @@ export interface ComparisonReport {
   warnings: string[];
   metrics: Record<string, ComparisonMetric>;
   latency_ms: LatencyComparison | null;
+}
+
+export interface GateReason {
+  code: GateReasonCode | string;
+  severity: "block" | "warn" | string;
+  metric?: string | null;
+  message: string;
+}
+
+export interface GateListItem {
+  id: string;
+  created_at: string;
+  verdict: GateVerdict;
+  comparison_id: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+}
+
+export interface CreateGateRequest {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  policy?: Record<string, unknown>;
+}
+
+export interface GateReport {
+  id: string;
+  created_at: string;
+  verdict: GateVerdict;
+  reasons: GateReason[];
+  warnings: string[];
+  policy: Record<string, unknown>;
+  comparison_id: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  comparison: ComparisonReport;
 }
 
 export interface IdResponse {
@@ -226,4 +278,7 @@ export interface ApiClient {
   createComparison(payload: CreateComparisonRequest): Promise<ComparisonReport>;
   listComparisons(limit?: number): Promise<ComparisonListItem[]>;
   getComparison(comparisonId: string): Promise<ComparisonReport>;
+  createGate(payload: CreateGateRequest): Promise<GateReport>;
+  listGates(limit?: number): Promise<GateListItem[]>;
+  getGate(gateId: string): Promise<GateReport>;
 }

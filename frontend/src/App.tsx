@@ -1,6 +1,13 @@
 import { useMemo, useState } from "react";
-import { ApiClient, createApiClient, isMockMode } from "./api";
+import {
+  ApiClient,
+  createApiClient,
+  isMockMode,
+  loadAdminKey,
+  saveAdminKey,
+} from "./api";
 import { ComparePage } from "./components/ComparePage";
+import { GatePage } from "./components/GatePage";
 import { RunDetailPage } from "./components/RunDetailPage";
 import { RunsPage } from "./components/RunsPage";
 
@@ -12,12 +19,26 @@ interface AppProps {
 type View =
   | { name: "runs" }
   | { name: "detail"; runId: string }
-  | { name: "compare" };
+  | { name: "compare" }
+  | { name: "gate" };
 
 export function App({ client, mockMode }: AppProps) {
-  const apiClient = useMemo(() => client ?? createApiClient(), [client]);
   const usingMock = mockMode ?? isMockMode();
+  const [adminKey, setAdminKey] = useState(() =>
+    usingMock ? "" : loadAdminKey()
+  );
+  const [refreshTick, setRefreshTick] = useState(0);
+  const apiClient = useMemo(
+    () => client ?? createApiClient(() => adminKey),
+    [client, adminKey]
+  );
   const [view, setView] = useState<View>({ name: "runs" });
+
+  function handleAdminKeyChange(value: string) {
+    setAdminKey(value);
+    saveAdminKey(value);
+    setRefreshTick((t) => t + 1);
+  }
 
   return (
     <div className="app-shell">
@@ -27,40 +48,73 @@ export function App({ client, mockMode }: AppProps) {
             <h1>LLM Quality Engineering</h1>
             {usingMock && <span className="pill-mock">Mock mode</span>}
           </div>
-          <nav aria-label="Primary navigation" className="nav">
-            <button
-              type="button"
-              className={view.name === "runs" || view.name === "detail" ? "nav-btn active" : "nav-btn"}
-              onClick={() => setView({ name: "runs" })}
-            >
-              Runs
-            </button>
-            <button
-              type="button"
-              className={view.name === "compare" ? "nav-btn active" : "nav-btn"}
-              onClick={() => setView({ name: "compare" })}
-            >
-              Compare
-            </button>
-          </nav>
+          <div className="topbar-right">
+            {!usingMock && (
+              <label className="admin-key-field">
+                <span>Admin key</span>
+                <input
+                  type="password"
+                  aria-label="Admin key"
+                  placeholder="Bearer key"
+                  autoComplete="off"
+                  value={adminKey}
+                  onChange={(e) => handleAdminKeyChange(e.target.value)}
+                />
+              </label>
+            )}
+            <nav aria-label="Primary navigation" className="nav">
+              <button
+                type="button"
+                className={
+                  view.name === "runs" || view.name === "detail"
+                    ? "nav-btn active"
+                    : "nav-btn"
+                }
+                onClick={() => setView({ name: "runs" })}
+              >
+                Runs
+              </button>
+              <button
+                type="button"
+                className={view.name === "compare" ? "nav-btn active" : "nav-btn"}
+                onClick={() => setView({ name: "compare" })}
+              >
+                Compare
+              </button>
+              <button
+                type="button"
+                className={view.name === "gate" ? "nav-btn active" : "nav-btn"}
+                onClick={() => setView({ name: "gate" })}
+              >
+                Gate
+              </button>
+            </nav>
+          </div>
         </div>
       </header>
 
       <main className="main">
         {view.name === "runs" && (
           <RunsPage
+            key={`runs-${refreshTick}`}
             client={apiClient}
             onSelectRun={(runId) => setView({ name: "detail", runId })}
           />
         )}
         {view.name === "detail" && (
           <RunDetailPage
+            key={`detail-${view.runId}-${refreshTick}`}
             client={apiClient}
             runId={view.runId}
             onBack={() => setView({ name: "runs" })}
           />
         )}
-        {view.name === "compare" && <ComparePage client={apiClient} />}
+        {view.name === "compare" && (
+          <ComparePage key={`compare-${refreshTick}`} client={apiClient} />
+        )}
+        {view.name === "gate" && (
+          <GatePage key={`gate-${refreshTick}`} client={apiClient} />
+        )}
       </main>
     </div>
   );
