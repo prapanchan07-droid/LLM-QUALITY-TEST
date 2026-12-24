@@ -6,6 +6,7 @@ import {
   MOCK_RESULTS_BY_RUN,
   MOCK_RUNS,
   MOCK_SCORES_BY_RUN,
+  MOCK_SUITE_GENERATIONS,
   MOCK_SUMMARIES_BY_RUN,
 } from "../mocks/data";
 import {
@@ -21,11 +22,14 @@ import {
   EvaluateRunResponse,
   GateListItem,
   GateReport,
+  GenerateSuiteRequest,
+  GenerateSuiteResponse,
   IdResponse,
   Run,
   RunResult,
   RunSummary,
   ScoreRow,
+  SuiteGenerationStatus,
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -309,6 +313,28 @@ export function createHttpApiClient(
         getAdminKey
       );
     },
+    generateSuite(
+      appId: string,
+      payload: GenerateSuiteRequest
+    ): Promise<GenerateSuiteResponse> {
+      return requestJson<GenerateSuiteResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/generate-suite`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    getSuiteGeneration(suiteId: string): Promise<SuiteGenerationStatus> {
+      return requestJson<SuiteGenerationStatus>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/generation`,
+        getAdminKey
+      );
+    },
   };
 }
 
@@ -327,6 +353,9 @@ export function createMockApiClient(): ApiClient {
   };
   const gateList: GateListItem[] = [...MOCK_GATE_LIST];
   const gatesById: Record<string, GateReport> = { ...MOCK_GATES_BY_ID };
+  const suiteGenerations: Record<string, SuiteGenerationStatus> = {
+    ...MOCK_SUITE_GENERATIONS,
+  };
 
   return {
     async createApp(_payload: CreateAppRequest): Promise<IdResponse> {
@@ -486,6 +515,60 @@ export function createMockApiClient(): ApiClient {
       const found = gatesById[gateId];
       if (!found) {
         throw new ApiError(`Gate not found: ${gateId}`, 404);
+      }
+      return found;
+    },
+    async generateSuite(
+      _appId: string,
+      payload: GenerateSuiteRequest
+    ): Promise<GenerateSuiteResponse> {
+      const id = `suite-gen-${Object.keys(suiteGenerations).length + 1}`;
+      const path = payload.use_llm === false ? "template" : "llm+template";
+      suiteGenerations[id] = {
+        suite_id: id,
+        status: "done",
+        error: null,
+        metadata: {
+          generator: "app.generator",
+          path,
+          model: payload.use_llm === false ? null : ["gemini:gemini-3.6-flash"],
+          seed: payload.seed ?? 7,
+          prompt_version: "gen-v1",
+          dataset_version: "mockhash1234",
+          generated: payload.size ?? 240,
+          included: Math.max(0, (payload.size ?? 240) - 6),
+          suspect: 6,
+          metric_counts: {
+            availability: Math.max(0, (payload.size ?? 240) - 6),
+            non_empty: Math.max(0, (payload.size ?? 240) - 6),
+            contains: Math.max(0, (payload.size ?? 240) - 46),
+            not_contains: Math.max(0, (payload.size ?? 240) - 6),
+            language: Math.max(0, (payload.size ?? 240) - 6),
+          },
+          group_counts: {
+            availability: 40,
+            non_empty: 40,
+            contains: 17,
+            not_contains: 40,
+            language: 40,
+          },
+          warnings: [
+            "contains has fewer than 30 groups (17): intervals may be wide",
+          ],
+          review: `# Suite review (${id})\n\n- Path: ${path}\n- Suspect (excluded): 6\n`,
+        },
+      };
+      return { suite_id: id, status: "running" };
+    },
+    async getSuiteGeneration(suiteId: string): Promise<SuiteGenerationStatus> {
+      const found = suiteGenerations[suiteId];
+      if (!found) {
+        return {
+          suite_id: suiteId,
+          status: null,
+          error: null,
+          metadata: null,
+        };
       }
       return found;
     },

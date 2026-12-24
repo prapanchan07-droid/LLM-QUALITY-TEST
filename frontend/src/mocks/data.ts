@@ -9,6 +9,7 @@ import {
   RunResult,
   RunSummary,
   ScoreRow,
+  SuiteGenerationStatus,
 } from "../api/types";
 
 export const MOCK_RUNS: Run[] = [
@@ -812,3 +813,41 @@ export const MOCK_GATE_LIST: GateListItem[] = [
     candidate_run_id: "run-001",
   },
 ];
+
+export const MOCK_SUITE_GENERATIONS: Record<string, SuiteGenerationStatus> = {
+  "suite-gen-sample": {
+    suite_id: "suite-gen-sample",
+    status: "done",
+    error: null,
+    metadata: {
+      generator: "app.generator",
+      path: "llm+template",
+      model: ["gemini:gemini-3.6-flash"],
+      seed: 7,
+      prompt_version: "gen-v1",
+      dataset_version: "7164544d1ef18183",
+      generated: 265,
+      included: 211,
+      suspect: 54,
+      metric_counts: {
+        availability: 211,
+        non_empty: 211,
+        contains: 166,
+        not_contains: 211,
+        language: 211,
+      },
+      group_counts: {
+        availability: 53,
+        non_empty: 53,
+        contains: 17,
+        not_contains: 53,
+        language: 53,
+      },
+      warnings: [
+        "contains has fewer than 30 groups (17): intervals may be wide",
+      ],
+      review:
+        "# Suite review\n\n- Included: 211 cases\n- Suspect (excluded): 54 cases\n- Path: llm+template\n",
+    },
+  },
+};

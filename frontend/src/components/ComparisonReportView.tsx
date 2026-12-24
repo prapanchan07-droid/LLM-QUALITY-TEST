@@ -200,7 +200,14 @@ export function ComparisonReportView({
                   )}
                   {m.note && <div className="muted small-note">{m.note}</div>}
                 </td>
-                <td className="mono">{m.cases_scored}</td>
+                <td className="mono">
+                  {m.cases_scored}
+                  {typeof m.groups_scored === "number" && (
+                    <div className="muted small-note">
+                      {m.groups_scored} groups
+                    </div>
+                  )}
+                </td>
                 <td className="mono">
                   {m.baseline
                     ? `${formatPct(m.baseline.pass_rate)} ${formatCi(
