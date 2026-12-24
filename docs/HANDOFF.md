@@ -2,6 +2,31 @@
 
 Newest first.
 
+## 2026-12-24 10:00, Claude Code, T07b
+Done: reproduced, then fixed slow runs and evaluations under polling; failure visibility; partial-run handling; `scripts/doctor.py`; migration 004 (applied to Supabase). STATUS.md: T07 done, T07b review. QUESTIONS 8 and 9 resolved.
+Test result: `pytest` in `backend/`: 125 passed. Transactions also checked on a temporary local Postgres: a failed score write rolls back.
+
+Reproduction and result (real API, mock app, Supabase session pooler, 38 cases x 3, `judge=false`, both endpoints requested every second without waiting for the previous reply):
+
+| | Before | After |
+|---|---|---|
+| Run time (114 attempts) | 95, 219, 170, 184 s (run 5 not seen to finish by the client) | 13, 10, 11, 12, 11 s |
+| Evaluation, seen by the client | 123, 127, 103, 109 s | 4.0, 3.8, 4.5, 5.1, 6.7 s |
+| Evaluation, inside the server | 26.6, 28.3, 24.7, 22.4, 25.9 s | 2.7, 2.5, 2.9, 3.6, 3.0 s |
+| `PoolTimeout` | 0 | 0 |
+| Pool connections in use, max (of 5) | 5 | 5 |
+| Requests waiting for a connection, max | 47 | 17 |
+| Poll of the summary | backlog never cleared | median 2.9 s, max 6.0 s |
+
+Server side during the fixed run: at most 10 client connections to the database, 2 active (other idle clients included).
+
+Cause: the database is 220 ms away and every repository call spent three round trips (begin, query, commit). The polled requests kept all five connections busy, and result and score writes queued behind them.
+Antigravity's reports: `PoolTimeout` was NOT reproduced, before or after. The same contention is a plausible cause, not a proven one. Slow evaluation does explain "no scores after 2 minutes". `evaluate` returning 202 on a `failed` run is intended and now documented. The row-by-row insert was already fixed in T07, and the score lock only covers the run being evaluated, so it did not block runs in flight.
+Not done / known issues: the summary still makes five queries, so it takes over 1 s each time; a dashboard should not poll it faster than every few seconds. 17 requests still queued at peak. Two servers or more share the pooler's client limit. An evaluation or run stays `running` if the server is killed. The dashboard on `main` does not poll on a timer, so this test is harsher than real use.
+Next agent must know: connections are autocommit. Wrap any multi-statement write in `conn.transaction()`. Use `app.db.connection()`, not the pool directly.
+Requests to other agent: Antigravity: the summary has new fields `incomplete`, `evaluation_status`, `evaluation_error`; please show `failed` and `incomplete`. `GET /runs/{id}` has `expected_results` and `incomplete`.
+How to run / test: `python scripts/apply_migration.py`; `cd backend && python -m pytest`; with the mock app running, `python scripts/doctor.py`. No new dependencies or environment variables.
+
 ## 2026-12-24 09:19, Claude Code, T07
 Done: comparator, comparisons API, migration 003 (applied to Supabase), 38-case comparison suite in `scripts/seed_demo.py`, faster score writes. STATUS.md: T05 done, T07 review. QUESTIONS 8 and 9 added.
 Test result: `pytest` in `backend/`: 116 passed.

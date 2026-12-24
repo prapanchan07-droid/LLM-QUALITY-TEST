@@ -33,6 +33,7 @@ No authentication yet: serve on 127.0.0.1 only. All ids are UUIDs. `503` if `DAT
 
 ### GET /runs/{id}
 - Response: the `runs` row plus `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
+- `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result; what was stored is kept, and can be evaluated and compared.
 
 ### GET /runs/{id}/results
 - Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`. `404` unknown run.
@@ -43,14 +44,17 @@ Same rules as the runs API: no authentication yet, `404` for an unknown run.
 
 ### POST /runs/{id}/evaluate
 - Query: `judge` (default `true`); `false` scores with rules only and makes no LLM call.
-- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. `409` if the run has not finished.
+- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. `409` if the run has not finished (a `failed` run has finished and is accepted).
+- Follow progress with `evaluation_status` in the summary.
 
 ### GET /runs/{id}/scores
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
 
 ### GET /runs/{id}/summary
-- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged"}`
+- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
+- `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. It stays `running` if the server stops mid-evaluation: evaluate again.
+- `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet. `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
 
 ### Expected values of a test case
@@ -65,6 +69,7 @@ Same rules as the runs API: no authentication yet.
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired bootstrap, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
+- `warnings` includes a line for each incomplete run.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
 
 ### GET /comparisons
