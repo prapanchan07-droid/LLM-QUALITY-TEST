@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 AdapterFactory = Callable[[dict], Adapter]
 
+# A run must not stay "running" because the database was away for a moment.
+STATUS_WAITS_S = (0, 1, 5, 15)
+
 
 def build_adapter(app: dict) -> Adapter:
     """`apps.profile["http"]` may override the request and response mapping."""
@@ -28,6 +31,7 @@ def build_adapter(app: dict) -> Adapter:
         app["auth_env_var"],
         request_map=mapping.get("request"),
         response_map=mapping.get("response"),
+        health_url=mapping.get("health_url"),
     )
 
 
@@ -124,6 +128,7 @@ async def execute_run(
                 "response": {"text": reply.text, "raw": reply.raw, "debug": reply.debug},
                 "latency_ms": reply.latency_ms,
                 "error": reply.error,
+                "tries": reply.tries,
             })
 
         outcomes = await asyncio.gather(
@@ -140,10 +145,13 @@ async def execute_run(
     finally:
         if adapter is not None:
             await adapter.aclose()
-    try:
-        await asyncio.to_thread(_retry_once, repo.set_run_status, run_id, status)
-    except Exception as exc:  # the run stays "running"; say why in the log
-        logger.error("run %s: could not store status %s: %s", run_id, status, type(exc).__name__)
+    for wait in STATUS_WAITS_S:
+        await asyncio.sleep(wait)
+        try:
+            await asyncio.to_thread(repo.set_run_status, run_id, status)
+            break
+        except Exception as exc:  # after the last wait the run stays "running"
+            logger.error("run %s: could not store its status: %s", run_id, type(exc).__name__)
     return status
 
 

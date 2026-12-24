@@ -143,10 +143,10 @@ def test_a_failed_evaluation_is_recorded_without_the_message(caplog):
 
 def test_a_pool_timeout_is_logged_with_numbers_only(monkeypatch, caplog):
     class Pool:
-        @contextmanager
-        def connection(self):
+        max_size = 5
+
+        def getconn(self):
             raise PoolTimeout(SECRET)
-            yield
 
         def get_stats(self):
             return {"pool_size": 5, "requests_waiting": 3}
@@ -199,3 +199,109 @@ def test_doctor_mock_check():
     assert doctor.check_mock("http://x", lambda u, timeout: httpx.Response(200))[0] == "OK"
     assert doctor.check_mock("http://x", lambda u, timeout: httpx.Response(500))[0] == "FAIL"
     assert doctor.check_mock("http://x", refused)[0] == "FAIL"
+
+
+def test_a_lost_database_leaves_a_failed_partial_run_that_can_be_evaluated(monkeypatch):
+    """A connection dies and the retry dies too: what was stored is kept."""
+    from psycopg import OperationalError
+
+    from app.core import runner
+
+    monkeypatch.setattr(runner, "STATUS_WAITS_S", (0, 0, 0))
+
+    class Dropped(FakeRepository):
+        status_failures = 2
+
+        def add_result(self, fields):
+            if len(self.results) >= 6:
+                raise OperationalError(SECRET)
+            return super().add_result(fields)
+
+        def set_run_status(self, run_id, status):
+            if status == "failed" and self.status_failures:
+                self.status_failures -= 1
+                raise OperationalError(SECRET)
+            super().set_run_status(run_id, status)
+
+    repo = Dropped()
+    run_id = run(repo)
+    api = client(repo)
+
+    body = api.get(f"/runs/{run_id}").json()
+    assert (body["status"], body["counts"]["results"], body["incomplete"]) == ("failed", 6, True)
+    evaluate_run(repo, run_id, use_judge=False)
+    assert summarize(repo, run_id)["incomplete"]
+
+
+@pytest.mark.parametrize("error, calls", [("OperationalError", 2), ("PoolTimeout", 1), ("DataError", 1)])
+def test_only_a_dropped_connection_is_retried_and_only_once(monkeypatch, caplog, error, calls):
+    import psycopg
+
+    seen = []
+    kind = PoolTimeout if error == "PoolTimeout" else getattr(psycopg, error)
+
+    def connection():
+        seen.append(1)
+        raise kind(SECRET)
+
+    monkeypatch.setattr(repository, "connection", connection)
+    with pytest.raises(kind):
+        repository.PostgresRepository().set_run_status("run-1", "completed")
+
+    assert len(seen) == calls
+    assert "hunter2" not in caplog.text
+    assert ("run run-1" in caplog.text) == (calls == 2)
+
+
+def test_inserts_that_cannot_be_repeated_safely_are_not_retried(monkeypatch):
+    from psycopg import OperationalError
+
+    seen = []
+
+    def connection():
+        seen.append(1)
+        raise OperationalError("gone")
+
+    monkeypatch.setattr(repository, "connection", connection)
+    repo = repository.PostgresRepository()
+    for write in (lambda: repo.create_app("a", "u", "QE_API_KEY", {}),
+                  lambda: repo.create_version("a", "v1", None),
+                  lambda: repo.create_suite("a", "s", "p", [])):
+        seen.clear()
+        with pytest.raises(OperationalError):
+            write()
+        assert len(seen) == 1
+
+
+def test_a_dead_connection_is_handed_back_and_the_next_one_used(monkeypatch):
+    from psycopg import OperationalError
+
+    class Conn:
+        def __init__(self, dead):
+            self.dead, self.closed_by_us = dead, False
+
+        def close(self):
+            self.closed_by_us = True
+
+    conns = [Conn(True), Conn(True), Conn(False)]
+    returned = []
+
+    class Pool:
+        max_size = 5
+
+        def getconn(self):
+            return conns[len(returned)]
+
+        def putconn(self, conn):
+            returned.append(conn)
+
+    def check(conn):
+        if conn.dead:
+            raise OperationalError("closed")
+
+    monkeypatch.setattr(db, "get_pool", Pool)
+    monkeypatch.setattr(db.ConnectionPool, "check_connection", check)
+    with db.connection() as conn:
+        assert conn is conns[2]
+
+    assert returned == conns and [c.closed_by_us for c in conns] == [True, True, False]
