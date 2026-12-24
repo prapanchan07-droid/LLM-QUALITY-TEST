@@ -37,7 +37,21 @@ How well does our faithfulness judge agree with people? Target: Cohen's kappa of
 That is about 5 days without a prompt change and 10 with three, if nothing else uses the quota. It resets at midnight Pacific time. The whole calibration is capped at 400 requests.
 
 ## Results
-None yet.
+None yet. Every request so far (4, last try 2026-12-24 15:12 UTC) was refused by the daily quota.
+
+## A smaller sample (proposal, not applied)
+The free tier gives at most 20 requests a day. In the quota day of 2026-12-24, 17 were answered with a usable reply, all for other tasks.
+
+Expected 95% range of the measured kappa, from 4,000 simulated samples with half the answers hallucinated:
+
+| Test answers | True kappa 0.6 | True kappa 0.7 | True kappa 0.8 |
+|---|---|---|---|
+| 30 | 0.27 to 0.87 | 0.40 to 0.93 | 0.53 to 1.00 |
+| 60 | 0.40 to 0.80 | 0.50 to 0.87 | 0.63 to 0.93 |
+| **90** | 0.42 to 0.76 | 0.53 to 0.84 | 0.67 to 0.91 |
+| 150 (now) | 0.47 to 0.72 | 0.59 to 0.80 | 0.71 to 0.89 |
+
+Proposal: 60 dev answers, 90 test answers, and 30 of the test answers judged twice. That is 12 + 18 + 6 = 36 requests, 2 to 3 days instead of 5 to 6. With 60 test answers the lower end sits exactly on the 0.4 limit proposed below. Results per task (30 answers each) would be too uncertain to use. The 0.6 target does not change.
 
 ## Prompt versions
 
