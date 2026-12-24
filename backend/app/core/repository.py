@@ -264,7 +264,7 @@ class PostgresRepository:
             cursors = [conn.cursor(row_factory=dict_row) for _ in range(3)]
             cursors[0].execute("select * from runs where id = any(%s::uuid[])", (ids,))
             cursors[1].execute(
-                "select id, suite_id, expected from test_cases where suite_id in "
+                "select id, suite_id, expected, group_key from test_cases where suite_id in "
                 "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
             cursors[2].execute(
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
@@ -294,11 +294,12 @@ class PostgresRepository:
         with connection() as conn:
             conn.execute(
                 "insert into test_cases "
-                "(suite_id, category, input, expected, tags, excluded, suspect_reason) "
+                "(suite_id, category, input, expected, tags, excluded, suspect_reason, group_key) "
                 "select %s, x.category, x.input, x.expected, "
-                "array(select jsonb_array_elements_text(x.tags)), x.excluded, x.suspect_reason "
+                "array(select jsonb_array_elements_text(x.tags)), x.excluded, x.suspect_reason, "
+                "x.group_key "
                 "from jsonb_to_recordset(%s) as x(category text, input jsonb, expected jsonb, "
-                "tags jsonb, excluded boolean, suspect_reason text)",
+                "tags jsonb, excluded boolean, suspect_reason text, group_key text)",
                 (suite_id, Jsonb(cases)),
             )
 

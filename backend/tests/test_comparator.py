@@ -258,3 +258,32 @@ def test_warns_when_only_one_run_was_judged(repo, ids):
 
     assert "only one run has judge verdicts" in warnings
     assert "judge model differs" not in warnings
+
+
+def test_paraphrases_of_a_few_facts_are_not_independent_evidence():
+    # 40 cases rephrasing 4 facts; the candidate loses 8 rewordings of one fact.
+    base = {f"c{i:02}": [True] for i in range(40)}
+    cand = {f"c{i:02}": [i >= 8] for i in range(40)}
+    groups = {f"c{i:02}": f"fact:{i // 10}" for i in range(40)}
+
+    by_case = compare_metric(base, cand)
+    by_group = compare_metric(base, cand, groups=groups)
+
+    assert by_case["verdict"] == "regression" and by_case["groups_scored"] == 40
+    assert by_group["verdict"] == "inconclusive" and by_group["groups_scored"] == 4
+    assert by_group["delta"] == by_case["delta"]
+    assert by_group["delta_ci"][1] == 0 > by_case["delta_ci"][1]
+    assert "independent groups" in by_group["note"]
+
+
+def test_ten_groups_are_enough_and_widen_the_interval():
+    base = {f"c{i:03}": [True] for i in range(100)}
+    cand = {f"c{i:03}": [i >= 30] for i in range(100)}
+    groups = {f"c{i:03}": f"fact:{i // 10}" for i in range(100)}
+    by_case, by_group = compare_metric(base, cand), compare_metric(base, cand, groups=groups)
+    width = lambda m: m["delta_ci"][1] - m["delta_ci"][0]
+    assert width(by_group) > 2 * width(by_case)
+    same = compare_metric(base, base, groups=groups)
+    assert same["verdict"] == "no_change" and same["groups_scored"] == 10
+    nine = {c: f"fact:{int(c[1:]) % 9}" for c in base}
+    assert compare_metric(base, base, groups=nine)["verdict"] == "inconclusive"

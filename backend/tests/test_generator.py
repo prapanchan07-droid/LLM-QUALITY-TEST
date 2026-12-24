@@ -127,7 +127,9 @@ def test_template_suite_reaches_the_counts_without_an_llm(repo, app_id, mock_app
     assert len(included) >= 200
     assert counts["contains"] >= 100 and counts["not_contains"] >= 100
     assert counts["language"] == counts["non_empty"] == len(included)
-    assert meta["path"] == "template" and meta["llm_calls"] == 0 and meta["warnings"] == []
+    assert meta["path"] == "template" and meta["llm_calls"] == 0
+    # The mock app has about 20 facts, so the only warnings are about groups.
+    assert all("independent groups" in w for w in meta["warnings"])
     assert {c["category"] for c in included} == set(making.CATEGORIES)
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in included:
@@ -282,3 +284,16 @@ def test_one_failed_batch_does_not_end_the_llm(repo, app_id, mock_app, tmp_path)
 
     suite_id, meta = generate(repo, app_id, mock_app, llm_client(tmp_path, Flaky()))
     assert meta["path"] == "llm+template" and any("batch failed" in w for w in meta["warnings"])
+
+
+def test_paraphrases_of_one_fact_or_template_share_a_group(repo, app_id, mock_app):
+    suite_id, meta = generate(repo, app_id, mock_app)
+    cases = repo.list_cases(suite_id)
+    facts = [c for c in cases if len(c["tags"]) == 2]
+    assert facts and all(c["group_key"] == f"fact:{c['tags'][1]}" for c in facts)
+    refusals = [c for c in cases if c["category"] == "refusal"]
+    assert len({c["group_key"] for c in refusals}) < len(refusals)
+    assert all(c["group_key"] is None for c in cases if c["category"] == "edge")
+    assert meta["group_counts"]["contains"] <= 20 < meta["metric_counts"]["contains"]
+    assert any("independent groups for 'contains'" in w for w in meta["warnings"])
+    assert "groups" in meta["review"]

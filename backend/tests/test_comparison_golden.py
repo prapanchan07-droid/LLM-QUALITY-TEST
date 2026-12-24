@@ -2,7 +2,7 @@
 
 `data/comparison_golden.json` was written by the code as it was before the
 queries were reduced. Regenerate it only for an intended change in the numbers:
-    python tests/test_comparison_golden.py
+    PYTHONPATH=. python tests/test_comparison_golden.py
 """
 
 import json
@@ -13,9 +13,11 @@ from app.core.evaluator import summarize
 from fake_repo import FakeRepository
 
 GOLDEN = Path(__file__).parent / "data" / "comparison_golden.json"
+# The same runs with 12 groups of cases (T06b).
+GROUPED = GOLDEN.with_name("comparison_golden_grouped.json")
 
 
-def build() -> FakeRepository:
+def build(groups: int | None = None) -> FakeRepository:
     """Two runs of one 38-case suite, 3 repeats, with every kind of outcome.
     Ids are fixed because the bootstrap depends on the order of the cases."""
     repo = FakeRepository()
@@ -24,6 +26,8 @@ def build() -> FakeRepository:
             "id": f"case-{i:02}", "suite_id": "suite", "category": "c", "input": {"message": "q"},
             "expected": {"behaviour": "answers"} if i % 2 else {},
         }
+        if groups:
+            repo.cases[f"case-{i:02}"]["group_key"] = f"fact:{i % groups}"
     for run_id in ("base", "cand"):
         worse = run_id == "cand"
         repo.runs[run_id] = {
@@ -68,8 +72,8 @@ def build() -> FakeRepository:
     return repo
 
 
-def snapshot() -> dict:
-    repo = build()
+def snapshot(groups: int | None = None) -> dict:
+    repo = build(groups)
     report = compare_runs(repo, "base", "cand")
     del report["id"], report["created_at"]
     summaries = {run_id: summarize(repo, run_id) for run_id in ("base", "cand")}
@@ -77,11 +81,22 @@ def snapshot() -> dict:
 
 
 def test_report_and_summaries_are_unchanged():
-    assert snapshot() == json.loads(GOLDEN.read_text(encoding="utf-8"))
+    got = snapshot()
+    # Without groups every case is its own group, and no number may move.
+    for metric in got["report"]["metrics"].values():
+        assert metric.pop("groups_scored") == metric["cases_scored"]
+    assert got == json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def test_grouped_report_is_unchanged():
+    got = snapshot(12)
+    assert {m["groups_scored"] for m in got["report"]["metrics"].values()} <= set(range(1, 13))
+    assert got == json.loads(GROUPED.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
+    # Writes the grouped file only. The ungrouped one predates groups on purpose.
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    GOLDEN.write_text(json.dumps(snapshot(), indent=1), encoding="utf-8", newline="\n")
+    GROUPED.write_text(json.dumps(snapshot(12), indent=1), encoding="utf-8", newline="\n")
