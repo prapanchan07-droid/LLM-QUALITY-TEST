@@ -60,7 +60,7 @@ export function App({ client, mockMode }: AppProps) {
             onBack={() => setView({ name: "runs" })}
           />
         )}
-        {view.name === "compare" && <ComparePage />}
+        {view.name === "compare" && <ComparePage client={apiClient} />}
       </main>
     </div>
   );
