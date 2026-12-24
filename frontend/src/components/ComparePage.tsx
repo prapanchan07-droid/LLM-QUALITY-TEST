@@ -27,7 +27,19 @@ export function ComparePage({ client }: ComparePageProps) {
   const [selected, setSelected] = useState<ComparisonReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [comparing, setComparing] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!comparing) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [comparing]);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -67,7 +79,16 @@ export function ComparePage({ client }: ComparePageProps) {
       const refreshed = await client.listComparisons();
       setComparisons(refreshed);
     } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to create comparison"));
+      const message = formatApiError(err, "Failed to create comparison");
+      if (message === "Enter the admin key") {
+        setError(message);
+      } else if (message.includes("still be working")) {
+        setError(message);
+      } else {
+        setError(
+          `${message} The server may still be working and the result will appear in the past list.`
+        );
+      }
     } finally {
       setComparing(false);
     }
@@ -139,6 +160,16 @@ export function ComparePage({ client }: ComparePageProps) {
               {comparing ? "Comparing…" : "Compare"}
             </button>
           </div>
+
+          {comparing && (
+            <div
+              className="state-box state-info"
+              role="status"
+              data-testid="compare-working"
+            >
+              Working… this can take up to a minute ({elapsedSeconds}s elapsed)
+            </div>
+          )}
 
           <div className="compare-section">
             <h3>Past comparisons</h3>

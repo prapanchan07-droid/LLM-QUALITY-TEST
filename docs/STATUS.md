@@ -11,7 +11,7 @@ Status values: todo, in progress, review, done.
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
 | CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
 | T04 | done | Claude Code | t04-runner (merged, PR #9) | 2026-12-23 |
-| T04b | review | Claude Code | t04b-resilience | 2026-12-24 |
+| T04b | done | Claude Code | t04b-resilience (merged, PR #20) | 2026-12-24 |
 | T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
 | T06 | todo | - | - | - |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
@@ -21,7 +21,8 @@ Status values: todo, in progress, review, done.
 | T09a | done | Antigravity | t09a-dashboard-skeleton (merged, PR #11) | 2026-12-23 |
 | T09b | done | Antigravity | t09b-scores-ui (merged, PR #13) | 2026-12-24 |
 | T09c | done | Antigravity | t09c-compare-page (merged, PR #16) | 2026-12-24 |
-| T09d | review | Antigravity | t09d-gate-live | 2026-12-24 |
+| T09d | done | Antigravity | t09d-gate-live (merged, PR #18) | 2026-12-24 |
+| T09e | review | Antigravity | t09e-gate-loading-demo | 2026-12-24 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |

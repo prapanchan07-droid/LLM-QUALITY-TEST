@@ -30,6 +30,7 @@ import {
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
 export const ADMIN_KEY_STORAGE_KEY = "qe_admin_key";
+export const SLOW_REQUEST_TIMEOUT_MS = 120_000;
 
 let inMemoryAdminKey = "";
 
@@ -96,33 +97,54 @@ async function requestJson<T>(
   baseUrl: string,
   path: string,
   getAdminKey: () => string,
-  init?: RequestInit
+  init?: RequestInit,
+  timeoutMs?: number
 ): Promise<T> {
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...buildAuthHeaders(getAdminKey),
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!response.ok) {
-    let detail =
-      response.status === 401
-        ? "Enter the admin key"
-        : `Request failed with status ${response.status}`;
-    try {
-      const data = await response.json();
-      if (response.status !== 401 && data && typeof data.detail === "string") {
-        detail = data.detail;
+  const controller = timeoutMs ? new AbortController() : undefined;
+  const timer =
+    controller && timeoutMs
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : undefined;
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: controller?.signal ?? init?.signal,
+      headers: {
+        "Content-Type": "application/json",
+        ...buildAuthHeaders(getAdminKey),
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!response.ok) {
+      let detail =
+        response.status === 401
+          ? "Enter the admin key"
+          : `Request failed with status ${response.status}`;
+      try {
+        const data = await response.json();
+        if (response.status !== 401 && data && typeof data.detail === "string") {
+          detail = data.detail;
+        }
+      } catch {
+        // Keep default status message.
       }
-    } catch {
-      // Keep default status message.
+      throw new ApiError(detail, response.status);
     }
-    throw new ApiError(detail, response.status);
+    return (await response.json()) as T;
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiError(
+        "Request timed out after 120 seconds. The server may still be working and the result will appear in the past list.",
+        408
+      );
+    }
+    throw err;
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
   }
-  return (await response.json()) as T;
 }
 
 export function createHttpApiClient(
@@ -243,7 +265,8 @@ export function createHttpApiClient(
         {
           method: "POST",
           body: JSON.stringify(payload),
-        }
+        },
+        SLOW_REQUEST_TIMEOUT_MS
       );
     },
     listComparisons(limit = 50): Promise<ComparisonListItem[]> {
@@ -261,10 +284,16 @@ export function createHttpApiClient(
       );
     },
     createGate(payload: CreateGateRequest): Promise<GateReport> {
-      return requestJson<GateReport>(baseUrl, "/gate", getAdminKey, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+      return requestJson<GateReport>(
+        baseUrl,
+        "/gate",
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
     },
     listGates(limit = 50): Promise<GateListItem[]> {
       return requestJson<GateListItem[]>(
