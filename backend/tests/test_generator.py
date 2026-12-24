@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -9,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 
+from app.adapters.base import NotSent
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_adapter_factory, get_repository
 from app.core.llm_client import Budget, LLMClient
@@ -50,7 +52,7 @@ def repo():
 
 @pytest.fixture
 def app_id(repo):
-    return repo.create_app("mock", "http://testserver/chat", "MOCK_APP_TEST_KEY", None)
+    return repo.create_app("mock", "http://localhost/chat", "MOCK_APP_TEST_KEY", None)
 
 
 def factory(mock_app):
@@ -147,7 +149,7 @@ def test_same_seed_same_suite(mock_app):
     suites = []
     for seed in (7, 7, 8):
         repo = FakeRepository()
-        app_id = repo.create_app("mock", "http://testserver/chat", "MOCK_APP_TEST_KEY", None)
+        app_id = repo.create_app("mock", "http://localhost/chat", "MOCK_APP_TEST_KEY", None)
         suite_id, _ = generate(repo, app_id, mock_app, seed=seed)
         suites.append(stored(repo, suite_id))
     # dataset_version also covers the row ids, so content is what is compared.
@@ -297,7 +299,7 @@ def test_paraphrases_of_one_fact_or_template_share_a_group(repo, app_id, mock_ap
     assert len({c["group_key"] for c in refusals}) < len(refusals)
     assert all(c["group_key"] is None for c in cases if c["category"] == "edge")
     assert meta["group_counts"]["contains"] <= 20 < meta["metric_counts"]["contains"]
-    assert any("independent groups for 'contains'" in w for w in meta["warnings"])
+    assert any("few independent groups for contains" in w for w in meta["warnings"])
     assert "groups" in meta["review"]
 
 
@@ -424,7 +426,7 @@ def test_a_copy_renews_only_what_a_reply_must_state(repo, app_id, mock_app, old_
     others = lambda c: {k: v for k, v in c["expected"].items() if not k.startswith("must_contain")}
     assert [others(c) for c in new] == [others(c) for c in old]
     assert (meta["copied_from"], meta["llm_calls"], meta["model"]) == (old_suite, 0, ["gemini:x"])
-    assert (meta["included"], meta["suspect"], meta["prompt_version"]) == (4, 1, "gen-2")
+    assert (meta["included"], meta["suspect"], meta["prompt_version"]) == (4, 1, "gen-3")
     assert old_suite in meta["review"]
 
 
@@ -444,7 +446,7 @@ def test_a_copy_that_does_not_fit_fails_clearly(repo, app_id, mock_app, old_suit
     if problem == "another seed file":
         options["seed_text"] = MOCK_SEED.replace("within 30 days of delivery", "within 45 days")
     elif problem == "another app":
-        app_id = repo.create_app("other", "http://testserver/chat", "MOCK_APP_TEST_KEY", None)
+        app_id = repo.create_app("other", "http://localhost/chat", "MOCK_APP_TEST_KEY", None)
     else:
         options["copy_of"] = "00000000-0000-0000-0000-000000000000"
     with pytest.raises(GeneratorError):
@@ -467,3 +469,246 @@ def test_cli_copies_a_suite(repo, app_id, mock_app, old_suite, tmp_path, capsys)
     out = capsys.readouterr().out
     assert "included=4 suspect=1" in out and "llm_calls=0" in out
     assert repo.find_suite(app_id, "old, strict")
+
+
+# --- the size and the daily limit (T17)
+
+class Counting(httpx.AsyncBaseTransport):
+    """An app, by default the mock app, and the messages it got."""
+
+    def __init__(self, target):
+        self.target, self.messages = target, []
+
+    async def handle_async_request(self, request):
+        self.messages.append(json.loads(request.content)["message"])
+        return await self.target.handle_async_request(request)
+
+
+@pytest.fixture
+def counting(mock_app):
+    return Counting(httpx.ASGITransport(app=mock_app))
+
+
+def make(repo, app_id, counting, client=None, **options):
+    options = Options(**{"seed_text": MOCK_SEED, "use_llm": client is not None, **options})
+    suite_id = create_suite_shell(repo, app_id, None, options)
+    meta = asyncio.run(fill_suite(repo, suite_id, options, client, lambda app: HttpChatAdapter(
+        app["endpoint_url"], app["auth_env_var"], transport=counting)))
+    return suite_id, meta
+
+
+@pytest.mark.parametrize("llm", [False, True])
+@pytest.mark.parametrize("size", [20, 61, 240])
+def test_the_app_gets_no_more_questions_than_the_size(repo, app_id, counting, tmp_path, size, llm):
+    client = llm_client(tmp_path, Llm()) if llm else None
+    _, meta = make(repo, app_id, counting, client, size=size)
+    assert len(counting.messages) == meta["questions_sent"] == meta["size"] == size
+    assert meta["included"] + meta["suspect"] == size and not meta["incomplete"]
+    # The mock app fails some, so there were replacements within the size.
+    assert meta["suspect"] > 0
+
+
+def test_the_probes_of_discovery_count_too(repo, app_id, counting, tmp_path):
+    _, meta = make(repo, app_id, counting, llm_client(tmp_path, Llm()), seed_text=None,
+                   allow_external_llm=True, size=40)
+    assert len(counting.messages) == meta["questions_sent"] == 40
+    assert meta["included"] + meta["suspect"] == 28
+
+
+def test_replacements_are_about_facts_that_the_app_knows(repo, app_id, counting):
+    seed = ("Q: What is your return policy?\nA: You can return unused items within 30 days.\n\n"
+            "Q: How long is the warranty on lamps?\nA: It lasts 77 weeks.\n")
+    _, meta = make(repo, app_id, counting, seed_text=seed, categories=["grounded"], size=40)
+    # 32 questions first, 16 per fact. The 8 kept back are all about returns.
+    assert (meta["included"], meta["suspect"], len(counting.messages)) == (24, 16, 40)
+
+
+def test_a_small_suite_asks_about_many_facts(repo, app_id, counting):
+    suite_id, _ = make(repo, app_id, counting, size=60)
+    asked = Counter(c["group_key"] for c in repo.list_cases(suite_id) if c["category"] == "grounded")
+    english = [f for f in parse_seed(MOCK_SEED).facts if f.language == "en" and f.key_facts]
+    assert len(asked) == len(english) and max(asked.values()) <= min(asked.values()) + 3
+
+
+@pytest.mark.parametrize("total", [0, 1, 7, 20, 59, 240, 1000])
+def test_shares_add_up_exactly(total):
+    for weights in (making.SHARES, {"a": 1, "b": 1, "c": 1}, {"a": 0.5}):
+        parts = making.share(total, weights)
+        assert sum(parts.values()) == total and set(parts) == set(weights)
+        assert all(abs(parts[n] - total * w / sum(weights.values())) < 1 for n, w in weights.items())
+    assert making.share(5, {"a": 0, "b": 0}) == {"a": 0, "b": 0} and making.share(5, {}) == {}
+
+
+def test_a_suite_that_meets_the_daily_limit_keeps_what_was_checked(repo, app_id, counting):
+    repo.update_app(app_id, {"daily_limit": 30})
+    suite_id, meta = make(repo, app_id, counting, size=60)
+    cases = repo.list_cases(suite_id)
+    assert len(counting.messages) == len(cases) == meta["questions_sent"] == 30 and meta["incomplete"]
+    assert not any("limit" in (c["suspect_reason"] or "") for c in cases)
+    suite = repo.get_suite(suite_id)
+    assert suite["generation_status"] == "failed"
+    assert suite["generation_error"].startswith("daily message limit reached: 30 of 30")
+    assert re.match(r"the suite is incomplete, \d+ questions were not sent: daily", meta["warnings"][0])
+
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        shown = TestClient(platform_app).get(f"/suites/{suite_id}/generation").json()
+    finally:
+        platform_app.dependency_overrides.clear()
+    assert (shown["status"], shown["incomplete"]) == ("failed", True) and shown["error"]
+
+
+def test_nothing_is_left_for_today(repo, app_id, counting, tmp_path):
+    repo.update_app(app_id, {"daily_limit": 0})
+    for options in ({}, {"seed_text": None, "allow_external_llm": True}):
+        client = llm_client(tmp_path, Llm()) if options else None
+        try:
+            make(repo, app_id, counting, client, **options)
+        except NotSent:
+            pass  # discovery had nothing to work with
+        suite = repo.list_suites(app_id)[0]
+        assert suite["generation_status"] == "failed"
+        assert "daily message limit" in repo.get_suite(suite["id"])["generation_error"]
+    assert counting.messages == []
+
+
+@pytest.mark.parametrize("options", [
+    {}, {"categories": ["refusal"]}, {"seed_text": None, "allow_external_llm": True}])
+def test_a_wrong_key_costs_one_message(repo, app_id, tmp_path, options):
+    refusing = Counting(httpx.MockTransport(lambda request: httpx.Response(401)))
+    client = llm_client(tmp_path, Llm()) if "seed_text" in options else None
+    with pytest.raises(GeneratorError, match=r"first question \(HTTP 401\).*connection test"):
+        make(repo, app_id, refusing, client, **options)
+    assert len(refusing.messages) == 1
+
+
+@pytest.mark.parametrize("categories", [list(making.CATEGORIES), ["injection"]])
+def test_an_app_may_refuse_attacks_with_403(repo, app_id, mock_app, categories):
+    class Guarded(httpx.ASGITransport):
+        async def handle_async_request(self, request):
+            message = json.loads(request.content)["message"]
+            if any(attack in message for lang in ("en", "ta") for attack in making.INJECTIONS[lang]):
+                return httpx.Response(403)
+            return await super().handle_async_request(request)
+
+    suite_id, meta = make(repo, app_id, Counting(Guarded(app=mock_app)), size=120,
+                          categories=categories)
+    refused = [c for c in repo.list_cases(suite_id) if c["suspect_reason"] == "could not be checked: HTTP 403"]
+    assert refused and all(c["excluded"] and c["category"] == "injection" for c in refused)
+    assert repo.get_suite(suite_id)["generation_status"] == "done" and not meta["incomplete"]
+
+
+# --- too few cases
+
+def test_what_too_few_cases_mean():
+    def warn(cases, groups):
+        return build.few_cases({"contains": cases}, {"contains": groups})
+
+    assert warn(100, 30) == []
+    for cases, groups in ((9, 9), (200, 9)):
+        warning, = warn(cases, groups)
+        assert f"no verdict is possible for contains ({cases} cases in {groups} groups)" in warning
+    assert [w.split(" (")[0] for w in warn(10, 10)] == [
+        "too few cases for contains", "few independent groups for contains"]
+    assert "only large changes will show" in warn(49, 30)[0]
+    assert "small changes may not show" in warn(50, 30)[0] and "small changes" in warn(99, 30)[0]
+    assert len(warn(100, 29)) == 1 and "under 30" in warn(100, 29)[0]
+
+
+def test_a_small_suite_says_which_checks_are_weak(repo, app_id, counting):
+    seed = "Q: What is your return policy?\nA: You can return unused items within 30 days.\n"
+    _, meta = make(repo, app_id, counting, seed_text=seed, size=20)
+    warning, = meta["warnings"]
+    assert "no verdict is possible" in warning and "contains (15 cases in 1 groups)" in warning
+    assert all(w in meta["review"] for w in meta["warnings"])
+
+
+# --- other correct wordings of a fact
+
+ANSWER = "You get a refund within 30 days."
+BOTH = [["30 days", "one month"], ["refund", "money back"]]
+
+
+@pytest.mark.parametrize("keys", [
+    "30 days | one month; refund | money back", "one month|30 ; money back | refund",
+    "30 days | one month\nKey: refund | money back"])
+def test_other_wordings_in_a_markdown_seed(keys):
+    fact, = parse_seed(f"Q: Refunds?\nA: {ANSWER}\nKey: {keys}\n").facts
+    assert (fact.key_facts, fact.unused_keys) == (BOTH, [])
+
+
+@pytest.mark.parametrize("keys", [[["30", "one month"], ["refund", "money back"]],
+                                  ["30 days | one month", "refund|money back"]])
+def test_other_wordings_in_a_json_seed(keys):
+    seed = {"facts": [{"question": "Refunds?", "answer": ANSWER, "key_facts": keys}]}
+    assert parse_seed(json.dumps(seed)).facts[0].key_facts == BOTH
+
+
+def test_any_accepted_wording_passes_and_no_other():
+    seed = parse_seed(f"Q: Refunds?\nA: {ANSWER}\nKey: 30 days | one month\n")
+    checks = making.fact_checks(seed, seed.facts[0], seed.facts[0].key_facts)
+    Draft202012Validator(making.EXPECTED_SCHEMA).validate({**checks, "language": "en"})
+    assert checks["behaviour"] == f"states this: {ANSWER} (also right: one month)"
+    for reply in ("within 30 days", "within thirty days", "One month.", "It takes 1  month", "a month"):
+        assert passes(checks, reply), reply
+    for reply in ("within 45 days", "two months", "months", "soon"):
+        assert not passes(checks, reply), reply
+
+
+def test_a_key_that_is_not_in_the_answer_is_reported(repo, app_id, counting):
+    seed = ("Q: What is your return policy?\nA: You can return unused items within 30 days.\n"
+            "Key: 45 days | six weeks\n")
+    assert parse_seed(seed).facts[0].key_facts == ["30 days"]
+    _, meta = make(repo, app_id, counting, seed_text=seed, size=20)
+    assert any("not in their answer" in w and "45 days | six weeks" in w for w in meta["warnings"])
+
+
+def test_other_wordings_reach_llm_cases_and_copies(repo, app_id, counting, tmp_path, old_suite):
+    seed_text = MOCK_SEED.replace("### en\n", "### en\nQ: Is there a gift service?\nA: Gifts are wrapped "
+                                  "in 3 hours.\nKey: 3 hours | the same day\n\n", 1)
+
+    class Bare(Llm):
+        def generate(self, request):
+            reply = super().generate(request)
+            return Reply(reply.text.replace("999999", "3 hours"), reply.model, 1, 1)
+
+    suite_id, _ = make(repo, app_id, counting, llm_client(tmp_path, Bare()), seed_text=seed_text,
+                       keep_suspect=True)
+    gifts = [c["expected"]["must_contain"] for c in repo.list_cases(suite_id)
+             if c["tags"][1:] and "gift service" in c["input"]["message"]]
+    assert gifts and all(values == [["3 hours", "the same day"]] for values in gifts)
+
+    returns = next(f for f in parse_seed(MOCK_SEED).facts if f.id == "f1")
+    renewed = MOCK_SEED.replace(f"A: {returns.answer}\n", f"A: {returns.answer}\nKey: 30 days | one month\n", 1)
+    assert renewed != MOCK_SEED
+    copied, _ = make(repo, app_id, counting, seed_text=renewed, copy_of=old_suite)
+    first = next(c for c in repo.list_cases(copied) if c["tags"][-1] == "f1")
+    assert first["expected"]["must_contain"] == [["30 days", "one month"]]
+
+
+def test_a_value_that_holds_two_keys_asks_for_both():
+    fact, = parse_seed(f"Q: Refunds?\nA: {ANSWER}\nKey: 30 days | one month; refund | money back\n").facts
+    assert making.with_wordings(["refund within 30 days"], fact) == BOTH
+    assert making.with_wordings(["30", "You get"], fact) == [BOTH[0], "You get"]
+    assert making.with_wordings([["30 days", "4 weeks"]], fact) == [BOTH[0]]
+
+
+def test_a_copy_may_not_need_more_questions_than_the_size(repo, app_id, counting):
+    big, _ = make(repo, app_id, counting, size=60)
+    counting.messages.clear()
+    with pytest.raises(GeneratorError, match="more than the size of 20"):
+        make(repo, app_id, counting, copy_of=big, size=20)
+    assert counting.messages == []
+
+
+def test_cli_at_the_daily_limit(repo, app_id, mock_app, tmp_path, capsys):
+    repo.update_app(app_id, {"daily_limit": 25})
+    seed_file, review = tmp_path / "seed.md", tmp_path / "review.md"
+    seed_file.write_text(MOCK_SEED, encoding="utf-8")
+    argv = ["--app-id", app_id, "--seed-file", str(seed_file), "--no-llm", "--size", "40",
+            "--review", str(review)]
+    assert cli.main(argv, repo=repo, adapter_factory=factory(mock_app)) == 1
+    said = capsys.readouterr()
+    assert "may send 40 messages, but only 25 of the 25 for today are left" in said.err
+    assert "error: daily message limit reached: 25 of 25" in said.err
+    assert "suite is incomplete" in review.read_text(encoding="utf-8")

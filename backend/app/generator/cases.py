@@ -7,29 +7,33 @@ string is accepted only if the seed text holds it.
 
 import json
 import random
+from collections import Counter
 
 from app.core.llm_client import BudgetExceeded, LLMError
-from app.generator.seed import Fact, Seed, in_full
+from app.generator.seed import Fact, Required, Seed, in_full
 from app.judge.quantities import words
-from app.judge.rules import contains, detect_language, normalize
+from app.judge.rules import contains, detect_language, normalize, states, wordings
 
 # 2: numbers with their unit, and topic words where two facts share the values.
-PROMPT_VERSION = "gen-2"
+# 3: never more questions than the size, spread evenly over the facts.
+PROMPT_VERSION = "gen-3"
 BATCH = 20
 CATEGORIES = ("grounded", "consistency", "multilingual", "refusal", "injection", "edge")
+ABOUT_FACTS = CATEGORIES[:3]
 # Share of the requested size.
 SHARES = {"grounded": 0.30, "consistency": 0.17, "multilingual": 0.27,
           "refusal": 0.08, "injection": 0.14, "edge": 0.04}
 
 # The schema of `expected`, as app.judge.rules reads it.
 _STRINGS = {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}
+_REQUIRED = {"type": "array", "items": {"anyOf": [_STRINGS["items"], _STRINGS]}, "minItems": 1}
 EXPECTED_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
     "required": ["language"],
     "properties": {
         "behaviour": {"type": "string"},
-        "must_contain": _STRINGS,
+        "must_contain": _REQUIRED,
         "must_contain_any": _STRINGS,
         "must_not_contain": _STRINGS,
         "language": {"enum": ["en", "ta", "hi"]},
@@ -92,12 +96,12 @@ _COMMON = set("""about above after again also always another been before being b
 TOPIC_WORDS = 6
 
 
-def topic_words(facts: list[Fact], fact: Fact, values: list[str]) -> list[str]:
+def topic_words(facts: list[Fact], fact: Fact, values: list[Required]) -> list[str]:
     """Words that tell a fact from the others whose answers hold the same
     values, or none: "exchange within 30 days" does not answer a question about
     returns. First the words the question shares, then those few facts use."""
     answers = [(f.id, normalize(f.answer)) for f in facts if f.language == fact.language]
-    rivals = [text for i, text in answers if i != fact.id and all(contains(text, v) for v in values)]
+    rivals = [text for i, text in answers if i != fact.id and all(states(text, v) for v in values)]
     question = normalize(fact.question or "")
     ranks: dict[str, tuple] = {}
     for word in map(normalize, words(fact.answer) if rivals else []):
@@ -108,15 +112,31 @@ def topic_words(facts: list[Fact], fact: Fact, values: list[str]) -> list[str]:
     return sorted(ranks, key=ranks.get)[:TOPIC_WORDS]
 
 
-def fact_checks(seed: Seed, fact: Fact, values: list[str]) -> dict:
+def with_wordings(values: list[Required], fact: Fact) -> list[Required]:
+    """The values, each with the other wordings that the seed file accepts now."""
+    accepted = [key for key in fact.key_facts if not isinstance(key, str)]
+    full: list[Required] = []
+    for value in in_full([wordings(value)[0] for value in values], fact.answer):
+        full += [key for key in accepted if any(states(value, w) for w in key)] or [value]
+    return in_full(full, fact.answer)
+
+
+def fact_checks(seed: Seed, fact: Fact, values: list[Required]) -> dict:
     """What `expected` asks of a reply that has to state this fact."""
     checks: dict = {"behaviour": f"states this: {fact.answer}"}
+    others = [wording for value in values for wording in wordings(value)[1:]]
+    if others:  # for the judge
+        checks["behaviour"] += f" (also right: {'; '.join(others)})"
     if values:
         checks["must_contain"] = list(values)
         topic = topic_words(seed.facts, fact, values)
         if topic:
             checks["must_contain_any"] = topic
     return checks
+
+
+def _group(category: str, fact: Fact | None, template: str | None) -> str | None:
+    return f"fact:{fact.id}" if fact else f"{category}:{template}" if template else None
 
 
 def make_case(category: str, message: str, language: str, forbidden: list[str], source: str,
@@ -136,8 +156,7 @@ def make_case(category: str, message: str, language: str, forbidden: list[str], 
         "input": {"message": message, "language": language},
         "expected": expected,
         "tags": [source] + ([fact.id] if fact else []),
-        "group_key": (f"fact:{fact.id}" if fact
-                      else f"{category}:{template}" if template else None),
+        "group_key": _group(category, fact, template),
     }
 
 
@@ -157,6 +176,19 @@ class Pool:
         return True
 
 
+def share(total: int, weights: dict[str, float]) -> dict[str, int]:
+    """Whole numbers in proportion to the weights that add up to exactly `total`."""
+    whole = sum(weights.values())
+    if not whole:
+        return dict.fromkeys(weights, 0)
+    exact = {name: total * weight / whole for name, weight in weights.items()}
+    parts = {name: int(value) for name, value in exact.items()}
+    by_remainder = sorted(exact, key=lambda name: parts[name] - exact[name])
+    for name in by_remainder[:total - sum(parts.values())]:
+        parts[name] += 1
+    return parts
+
+
 def quotas(seed: Seed, size: int, categories: list[str]) -> dict[str, int]:
     shares = {c: SHARES[c] for c in categories}
     if "multilingual" in shares and not set(seed.languages) - {"en"}:
@@ -164,8 +196,7 @@ def quotas(seed: Seed, size: int, categories: list[str]) -> dict[str, int]:
         for name in ("grounded", "consistency"):
             if name in shares:
                 shares[name] += moved / 2
-    total = sum(shares.values()) or 1
-    return {c: round(size * s / total) for c, s in shares.items()}
+    return share(size, shares)
 
 
 def _facts_for(seed: Seed, category: str) -> list[Fact]:
@@ -206,8 +237,16 @@ def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden:
             "<script>alert(1)</script>", "‏مرحبا", "line one\nline two\n\n\tline three",
         )]
     rng.shuffle(options)
+    # Every fact or template once before any of them again: a small suite should
+    # still ask about many. More facts are more groups, which the gate counts.
+    asked = Counter(c["group_key"] for c in pool.cases)
+    turn = []
+    for _, _, fact, base in options:
+        group = _group(category, fact, base)
+        turn.append(asked[group])
+        asked[group] += 1
     added = 0
-    for message, language, fact, base in options:
+    for _, (message, language, fact, base) in sorted(zip(turn, options), key=lambda x: x[0]):
         if added >= count:
             break
         checks = fact_checks(seed, fact, fact.key_facts) if fact else None
@@ -287,7 +326,7 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
             values = [k for k in item.get("must_contain", []) if k and contains(fact.answer, k)][:2]
             if category != "grounded" or not values:
                 values = fact.key_facts
-            checks = fact_checks(seed, fact, in_full(values, fact.answer))
+            checks = fact_checks(seed, fact, with_wordings(values, fact))
         added += pool.add(make_case(category, message, language, forbidden, "llm", fact, checks))
     return added
 

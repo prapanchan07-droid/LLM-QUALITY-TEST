@@ -76,6 +76,15 @@ def contains(haystack: str, needle: str) -> bool:
     return re.search(pattern, text) is not None
 
 
+def wordings(required: str | list[str]) -> list[str]:
+    """A value of `must_contain` is one text, or a list of which one is enough."""
+    return [required] if isinstance(required, str) else list(required)
+
+
+def states(text: str, required: str | list[str]) -> bool:
+    return any(contains(text, wording) for wording in wordings(required))
+
+
 _SCRIPTS = {"ta": (0x0B80, 0x0BFF), "hi": (0x0900, 0x097F)}
 
 
@@ -141,7 +150,7 @@ def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Sco
 
     required, one_of = expected.get("must_contain"), expected.get("must_contain_any")
     if required or one_of:
-        missing = [s for s in required or [] if not contains(reply, s)]
+        missing = [s for s in required or [] if not states(reply, s)]
         wrong = [f"missing: {missing}"] if missing else []
         if one_of and not any(contains(reply, s) for s in one_of):
             wrong.append(f"none of: {one_of}")
