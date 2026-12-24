@@ -303,7 +303,9 @@ def compare_runs(
         warnings.append("only one run has judge verdicts")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
     if any(unjudged.values()):
-        warnings.append("some results are unjudged: judge metrics cover only part of the runs")
+        counts = ", ".join(f"{count} in the {name}" for name, count in unjudged.items())
+        warnings.append(f"some results are unjudged: {counts}. Judge metrics cover "
+                        "only part of the runs")
     for name, d in data.items():
         if d["summary"]["incomplete"]:
             warnings.append(f"the {name} run is incomplete: not every attempt has a stored result")

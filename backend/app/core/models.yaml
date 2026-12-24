@@ -5,8 +5,9 @@
 # Which providers serve each purpose, in this order. Send them synthetic or
 # public data only.
 order:
-  # A verdict from a fallback is stored with that model's name (scores.judge).
-  judge: [gemini, groq, openrouter]
+  # Gemini only, on purpose (Q14): T11 calibrates this one model, and verdicts
+  # of two models cannot be compared. Replies over its quota stay unjudged.
+  judge: [gemini]
   # Without gemini on purpose: its free tier has 20 requests a day for this
   # model, and the judge needs them. If both fail, templates fill the suite.
   generate: [groq, openrouter]
