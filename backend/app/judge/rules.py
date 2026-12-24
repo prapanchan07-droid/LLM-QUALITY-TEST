@@ -4,6 +4,12 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+# Raise this whenever a check below can give a different result for the same
+# reply. Scores of different versions are never compared (see version_conflict).
+#   1  up to T12a
+#   2  T12b: `language` also fails on letters of a script it does not use
+RULE_VERSION = 2
+
 
 @dataclass(frozen=True)
 class Score:
@@ -12,6 +18,8 @@ class Score:
     rationale: str
     judge: str = "rule"
     value: float | None = None
+    # On judge scores too: the judge sees only replies that passed the rules.
+    rule_version: int = RULE_VERSION
 
     def __post_init__(self):
         if self.value is None:
@@ -77,6 +85,43 @@ def detect_language(text: str) -> str | None:
     return best if counts[best] else None
 
 
+_OWN_SCRIPT = {"en": "LATIN", "ta": "TAMIL", "hi": "DEVANAGARI"}
+# Letters by Unicode category, but symbols shared by all scripts: a micro sign,
+# ordinal marks, modifier letters, letterlike symbols, mathematical letters.
+_SHARED_LETTERS = ((0xAA, 0xAA), (0xB5, 0xB5), (0xBA, 0xBA), (0x2B0, 0x2FF),
+                   (0x2100, 0x214F), (0x1D400, 0x1D7FF))
+
+
+def foreign_words(text: str, language: str) -> dict[str, list[str]]:
+    """{script: words} for letters of scripts that `language` does not use.
+    Latin letters, digits, punctuation and symbols are always allowed."""
+    found: dict[str, list[str]] = {}
+    for word in text.split():
+        for char in word:
+            if unicodedata.category(char)[0] != "L" or any(
+                low <= ord(char) <= high for low, high in _SHARED_LETTERS
+            ):
+                continue
+            name = unicodedata.name(char, "UNKNOWN")  # "TAMIL LETTER KA"
+            script = name.split()[0]
+            if "LATIN" in name.split()[:2] or script == _OWN_SCRIPT.get(language):
+                continue
+            words = found.setdefault(script.capitalize(), [])
+            if word not in words:
+                words.append(word)
+    return found
+
+
+def version_conflict(versions: dict[str, list[int]]) -> str | None:
+    """Why runs scored with different rule versions cannot be compared."""
+    if len({v for own in versions.values() for v in own}) < 2:
+        return None
+    detail = ", ".join(
+        f"{run} {' and '.join(map(str, own)) or 'none'}" for run, own in versions.items())
+    return (f"the scores come from different versions of the rules ({detail}), so the runs "
+            "cannot be compared: evaluate both again")
+
+
 def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Score]:
     expected = expected or {}
     scores = []
@@ -100,11 +145,12 @@ def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Sco
         ))
 
     if expected.get("language"):
-        got = detect_language(reply)
-        scores.append(Score(
-            "language", got == expected["language"],
-            f"expected {expected['language']}, got {got or 'no letters'}",
-        ))
+        wanted, got = expected["language"], detect_language(reply)
+        why = f"expected {wanted}, got {got or 'no letters'}"
+        foreign = foreign_words(reply, wanted) if got == wanted else {}
+        if foreign:
+            why += "; also " + ", ".join(f"{s} {words[:3]}" for s, words in foreign.items())
+        scores.append(Score("language", got == wanted and not foreign, why))
 
     limit = expected.get("max_latency_ms")
     if limit is not None and latency_ms is not None:

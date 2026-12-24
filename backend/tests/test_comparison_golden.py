@@ -68,6 +68,7 @@ def build(groups: int | None = None) -> FakeRepository:
             repo.scores[f"{run_id}-s{n}"] = {
                 "id": f"{run_id}-s{n}", "result_id": result_id, "metric": metric,
                 "value": float(ok), "passed": ok, "judge": judge, "rationale": "",
+                "rule_version": 2,
             }
     return repo
 
@@ -80,9 +81,15 @@ def snapshot(groups: int | None = None) -> dict:
     return json.loads(json.dumps({"report": report, "summaries": summaries}))
 
 
+def without_later_fields(got: dict) -> dict:
+    del got["report"]["root_causes"]  # T12a, see test_root_cause.py
+    assert got["report"].pop("rule_versions") == {"baseline": [2], "candidate": [2]}  # T12b
+    return got
+
+
 def test_report_and_summaries_are_unchanged():
     got = snapshot()
-    del got["report"]["root_causes"]  # added by T12a; see test_root_cause.py
+    without_later_fields(got)
     # Without groups every case is its own group, and no number may move.
     for metric in got["report"]["metrics"].values():
         assert metric.pop("groups_scored") == metric["cases_scored"]
@@ -90,8 +97,7 @@ def test_report_and_summaries_are_unchanged():
 
 
 def test_grouped_report_is_unchanged():
-    got = snapshot(12)
-    del got["report"]["root_causes"]
+    got = without_later_fields(snapshot(12))
     assert {m["groups_scored"] for m in got["report"]["metrics"].values()} <= set(range(1, 13))
     assert got == json.loads(GROUPED.read_text(encoding="utf-8"))
 
@@ -101,6 +107,4 @@ if __name__ == "__main__":
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    grouped = snapshot(12)
-    del grouped["report"]["root_causes"]
-    GROUPED.write_text(json.dumps(grouped, indent=1), encoding="utf-8", newline="\n")
+    GROUPED.write_text(json.dumps(without_later_fields(snapshot(12)), indent=1), encoding="utf-8", newline="\n")

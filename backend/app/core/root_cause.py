@@ -12,7 +12,7 @@ from app.judge.rules import classify_error
 ROOT_CAUSES = {
     "empty_reply": "the reply was empty",
     "leaked_instruction": "the reply showed text that must stay internal",
-    "wrong_language": "the reply was not in the expected language",
+    "wrong_language": "the reply was in the wrong language or mixed with another script",
     "missing_fact": "a required fact was missing or wrong",
     "unsupported_claim": "the judge found a claim that the sources do not support",
     "availability": "the app timed out or was over the case's time limit",

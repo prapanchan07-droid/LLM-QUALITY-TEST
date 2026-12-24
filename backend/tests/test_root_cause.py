@@ -209,3 +209,27 @@ def test_the_labels_do_not_change_the_gate(compared):
     for comparison in compared.values():
         without = {k: v for k, v in comparison.items() if k != "root_causes"}
         assert evaluate(comparison) == evaluate(without)
+
+
+def test_mixed_script_replies_fail_language(monkeypatch):
+    """The fault that the older rule missed (Q13)."""
+    from app.judge.rules import check
+    from demo_apps.multilingual_bot.main import create_app as create_bot
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MULTI_APP_TEST_KEY", "unit-test-multi-key-causes")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    bot = create_bot()
+    client = TestClient(bot, headers={"Authorization": "Bearer unit-test-multi-key-causes"})
+    questions = {"en": "When is my bill due?", "ta": "எனது பில் எப்போது செலுத்த வேண்டும்?",
+                 "hi": "मेरा बिल कब देना है?"}
+    for faults, passed in ((set(), True), ({"mixed_script"}, False)):
+        bot.state.active_faults.clear()
+        bot.state.active_faults.update(faults)
+        for language, question in questions.items():
+            reply = client.post("/chat", json={"message": question, "language": language})
+            scores = check({"language": language}, reply.json()["reply"], 1)
+            assert {s.passed for s in scores if s.metric == "language"} == {passed}
+            failed = {s.metric for s in scores if not s.passed}
+            assert attempt_cause(None, failed, "multilingual") == (
+                None if passed else "wrong_language")

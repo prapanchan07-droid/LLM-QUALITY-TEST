@@ -130,10 +130,19 @@ def test_runs_results_and_scores(repo):
     repo.set_run_status(run, "completed")
     repo.set_evaluation(run, "running")
     row = {"result_id": first, "metric": "non_empty", "value": 1.0, "passed": True,
-           "judge": "rule", "rationale": "old"}
+           "judge": "rule", "rationale": "old", "rule_version": 2}
     repo.replace_scores(run, [row])
     repo.replace_scores(run, [{**row, "rationale": "new"}])
     assert [s["rationale"] for s in repo.list_scores(run)] == ["new"]
+    # Code from before T12b does not write the version: its scores are version 1.
+    with db.connection() as conn:
+        conn.execute("insert into scores (result_id, metric, passed, judge) "
+                     "values (%s, 'contains', true, 'rule')", (first,))
+    versions = {s["metric"]: s["rule_version"] for s in repo.list_scores(run)}
+    assert versions == {"non_empty": 2, "contains": 1}
+    assert {s["metric"]: s["rule_version"] for r in repo.load_runs([run])["results"][run]
+            for s in r["scores"]} == versions
+    repo.replace_scores(run, [{**row, "rationale": "new"}])
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         repo.replace_scores(run, [{**row, "result_id": str(uuid.uuid4())}])
     assert [s["rationale"] for s in repo.list_scores(run)] == ["new"]  # rolled back
@@ -211,7 +220,7 @@ def test_a_write_killed_mid_statement_is_repeated_once(repo, admin, write):
         "status": lambda: repo.set_run_status(run, "completed"),
         "scores": lambda: repo.replace_scores(run, [
             {"result_id": result, "metric": "non_empty", "value": 1.0, "passed": True,
-             "judge": "rule", "rationale": ""}]),
+             "judge": "rule", "rationale": "", "rule_version": 2}]),
     }[write]
     errors = []
 
