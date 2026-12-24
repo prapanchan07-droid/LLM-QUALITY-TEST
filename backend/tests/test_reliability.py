@@ -224,11 +224,11 @@ def test_a_lost_database_leaves_a_failed_partial_run_that_can_be_evaluated(monke
                     raise OperationalError(SECRET)
                 return super().add_result(fields)
 
-        def set_run_status(self, run_id, status, error=None):
+        def set_run_status(self, run_id, status, *rest):
             if status == "failed" and self.status_failures:
                 self.status_failures -= 1
                 raise OperationalError(SECRET)
-            super().set_run_status(run_id, status, error)
+            super().set_run_status(run_id, status, *rest)
 
     repo = Dropped()
     run_id = run(repo)

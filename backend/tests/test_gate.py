@@ -4,6 +4,8 @@ import asyncio
 import copy
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -34,6 +36,17 @@ def load(name):
 seed_demo, cli = load("seed_demo"), load("qe_gate")
 
 
+def test_the_command_line_needs_only_httpx():
+    """The gate action installs nothing else (.github/actions/qe-gate)."""
+    code = (
+        "import sys, httpx; before = set(sys.modules); sys.path.insert(0, 'scripts'); import qe_gate; "
+        "print(sorted({name.partition('.')[0] for name, module in sys.modules.items() if name not in "
+        "before and 'site-packages' in (getattr(module, '__file__', None) or '')}))")
+    done = subprocess.run([sys.executable, "-c", code], cwd=SCRIPTS.parent, capture_output=True,
+                          text=True, check=True)
+    assert done.stdout.strip() == "[]"
+
+
 # --- synthetic reports -------------------------------------------------------
 
 def metric(verdict="no_change", delta=0.0, cases=20, flaky_in=()):
@@ -60,7 +73,8 @@ def report(metrics=None, attempts=100, infra=0, config=0, incomplete=False, case
 
 worse = metric("regression", -0.4)
 few = metric("inconclusive", 0.0, cases=4)
-flaky = lambda n: {"contains": metric(flaky_in=[["candidate"]] * n)}
+flaky = lambda n, before=0: {
+    "contains": metric(flaky_in=[["candidate"]] * n + [["baseline"]] * before)}
 
 TABLE = [
     ("healthy", report(), {}, "pass", []),
@@ -86,6 +100,9 @@ TABLE = [
     ("config error allowed", report(config=1), {"on_config_errors": "pass"}, "pass", []),
     ("new flaky at 10%", report(flaky(2)), {}, "pass", []),
     ("new flaky over 10%", report(flaky(3)), {}, "block", ["new_flaky_cases"]),
+    ("new flaky, but as many before", report(flaky(9, 7)), {}, "pass", []),
+    ("new flaky, clearly more than before", report(flaky(9, 6)), {}, "block", ["new_flaky_cases"]),
+    ("the baseline was less stable", report(flaky(2, 9)), {}, "pass", []),
     ("flaky in both is not new", report({"contains": metric(flaky_in=[["baseline", "candidate"]] * 9)}), {}, "pass", []),
     ("metric not gated by override", report({"contains": metric(), "language": worse}), {"gated_metrics": ["contains"]}, "pass", []),
 ]
@@ -104,6 +121,18 @@ def test_reasons_name_metric_change_and_range():
 
     assert reason["metric"] == "language" and reason["severity"] == "high"
     assert "-40 points (95% range -41 to -39)" in reason["message"]
+
+
+def test_new_flaky_cases_are_counted_over_all_metrics_and_against_the_baseline():
+    # One case can be flaky in two metrics: it counts once per run.
+    twice = {"contains": metric(flaky_in=[["candidate"]] * 5 + [["baseline"]] * 2
+                                + [["baseline", "candidate"]]),
+             "language": metric(flaky_in=[["candidate"]] * 4)}
+    message = evaluate(report(twice, attempts=40))["reasons"][0]["message"]
+    assert message == ("5 of 20 cases sometimes pass and sometimes fail in the candidate only, "
+                       "and 2 in the baseline only")
+    once = evaluate(report(flaky(3), attempts=20))["reasons"][0]["message"]
+    assert "and none in the baseline only. The baseline has one reply per question" in once
 
 
 def test_ungated_regression_and_inconclusive_are_still_warned():

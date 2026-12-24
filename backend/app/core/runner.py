@@ -1,6 +1,7 @@
 """Run a test suite against an app version (FR-5, NFR-1).
 
 Every attempt calls the app: replies from the app under test are never cached.
+A run that ended early can be continued, on another day too (T17b).
 """
 
 import asyncio
@@ -14,9 +15,10 @@ from psycopg_pool import PoolTimeout
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
 from app.adapters.settings import connection
-from app.core.allowance import counted
+from app.core.allowance import counted, limits
 from app.core.jobs import working_on
 from app.core.repository import PostgresRepository, Repository
+from app.core.run_settings import as_started, snapshot, why_not_again
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +117,40 @@ def create_run(
     })
 
 
+def _missing(run: dict, cases: list[dict], stored: set[tuple[str, int]]) -> list[tuple[dict, int]]:
+    """(case, repeat index) of everything that has no result yet."""
+    return [(case, i) for case in cases for i in range(run["config"]["repeats"])
+            if (str(case["id"]), i) not in stored]
+
+
+def continue_run(repo: Repository, run: dict) -> int:
+    """Make a finished run pending again, to ask only what has no result yet.
+    Returns how many questions that are. Raises ValueError with the reason if the
+    run cannot be continued; then nothing was changed."""
+    run_id = str(run["id"])
+    if run["status"] not in ("completed", "failed"):
+        raise ValueError("the run has not finished")
+    if run.get("evaluation_status") == "running":
+        raise ValueError("the run is being evaluated: wait until that is done")
+    cases = runnable(repo.list_cases(run["suite_id"]))
+    if run.get("dataset_version") not in (None, dataset_version(cases)):
+        raise ValueError("the suite was changed after the run started: start a new run")
+    missing = len(_missing(run, cases, repo.stored_attempts(run_id)))
+    if not missing:
+        raise ValueError("every question of the run has its result")
+    app = repo.get_app(repo.get_version(run["app_version_id"])["app_id"])
+    problem = why_not_again(app, run.get("connection_settings"))
+    if problem:
+        raise ValueError(f"{problem}: start a new run")
+    today = limits(repo, app)
+    if today["left_today"] == 0:
+        raise ValueError(f"no message to this app is left for today: {today['sent_today']} of "
+                         f"{today['daily_limit']} were sent. The next day begins at 00:00 UTC")
+    if not repo.restart_run(run_id):
+        raise ValueError("the run was just continued or evaluated by somebody else")
+    return missing
+
+
 async def execute_run(
     repo: Repository, run_id: str, adapter_factory: AdapterFactory = build_adapter
 ) -> str:
@@ -130,7 +166,13 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         version = await asyncio.to_thread(repo.get_version, run["app_version_id"])
         app = await asyncio.to_thread(repo.get_app, version["app_id"])
         cases = runnable(await asyncio.to_thread(repo.list_cases, run["suite_id"]))
-        await asyncio.to_thread(repo.set_run_status, run_id, "running")
+        settings, stored = None, set()
+        if run.get("started_at"):  # it goes on, with the settings it began with
+            app = as_started(app, run.get("connection_settings"))
+            stored = await asyncio.to_thread(repo.stored_attempts, run_id)
+        else:
+            settings = snapshot(app)
+        await asyncio.to_thread(repo.set_run_status, run_id, "running", None, settings)
         if not cases:
             raise ValueError("test suite has no cases")
 
@@ -153,7 +195,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
 
         async with counted(repo, app, adapter_factory) as adapter:
             outcomes = await asyncio.gather(
-                *(attempt(adapter, c, i) for c in cases for i in range(run["config"]["repeats"])),
+                *(attempt(adapter, case, i) for case, i in _missing(run, cases, stored)),
                 return_exceptions=True,
             )
         for outcome in outcomes:
@@ -162,7 +204,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         status = "completed"
     except NotSent as exc:
         logger.warning("run %s ends early: %s", run_id, exc)
-        status, error = "failed", str(exc)
+        status, error = "failed", f"{exc}. The run can be continued"
     except Exception as exc:
         logger.error("run %s failed: %s", run_id, type(exc).__name__)
         status, error = "failed", f"{type(exc).__name__} during the run"

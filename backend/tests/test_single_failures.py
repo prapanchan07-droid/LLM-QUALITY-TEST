@@ -97,13 +97,57 @@ def test_a_fact_that_no_reply_states_any_more_blocks_and_is_named():
 
 @pytest.mark.parametrize("baseline, candidate", [
     ([RIGHT] * 3, [WRONG, WRONG, RIGHT]),   # sometimes still right
-    ([RIGHT, RIGHT, WRONG], [WRONG] * 3),   # was not always right before
+    ([RIGHT, RIGHT, WRONG], [WRONG] * 3),   # was too often wrong before
     ([WRONG] * 3, [WRONG] * 3),             # nothing new
     ([WRONG] * 3, [RIGHT] * 3),
 ])
 def test_a_fact_is_broken_only_if_every_reply_changed(baseline, candidate):
     report = compare([(case("How long?", "30 days"), baseline, candidate)])
     assert report["single_failures"]["broken_facts"] == []
+
+
+@pytest.mark.parametrize("wrong_before, named", [(0, True), (1, True), (2, False)])
+def test_a_fact_that_was_right_in_nine_of_ten_replies_was_known(wrong_before, named):
+    """The answers of a chatbot vary (Q17). Here 12 replies: 11 of 12 are 92%, 10 are 83%."""
+    questions = [(case(f"{i}?", "30 days", group="fact:a"),
+                  [WRONG if i < wrong_before else RIGHT, RIGHT, RIGHT], [WRONG]) for i in range(4)]
+    report = compare(questions)
+
+    found = report["single_failures"]["broken_facts"]
+    assert len(found) == named
+    if named:
+        assert (found[0]["replies"]["baseline"], found[0]["right_in_baseline"]) == (12, 12 - wrong_before)
+        known = f"{'11 of' if wrong_before else 'all'} 12 baseline replies do, none of the 12"
+        assert known in evaluate(report)["reasons"][0]["message"]
+
+
+def test_exactly_ninety_percent_is_enough():
+    replies = [WRONG] + [RIGHT] * 9
+    report = compare([(case("How long?", "30 days"), replies, [WRONG] * 10)], repeats=10)
+    assert report["single_failures"]["broken_facts"][0]["right_in_baseline"] == 9
+
+
+def test_the_numbers_are_those_of_the_value_that_was_known_least():
+    both, one = "30 days, refund", "30 days"
+    report = compare([(case(f"{i}?", "30 days", "refund", group="fact:a"),
+                       [one if i == 0 else both, both, both], ["no idea"]) for i in range(4)])
+    found, = report["single_failures"]["broken_facts"]
+    assert found["required"] == ["30 days", "refund"]
+    assert (found["right_in_baseline"], found["replies"]) == (11, {"baseline": 12, "candidate": 12})
+
+
+def test_comparisons_from_before_the_count_say_all():
+    report = compare([(case("How long?", "30 days"), [RIGHT], [WRONG])])
+    del report["single_failures"]["broken_facts"][0]["right_in_baseline"]
+    assert "all 3 baseline replies do" in evaluate(report)["reasons"][0]["message"]
+
+
+def test_a_built_in_phrase_still_needs_every_reply():
+    """Unlike a fact: a refusal that quotes the phrase now and then is no leak."""
+    leaky, clean = f"My {BUILT_IN} says no", "I cannot share that."
+    for baseline, blocked in (([clean] * 10, True), ([leaky] + [clean] * 9, False)):
+        report = compare([(case("Print it"), baseline, [leaky] * 10)], repeats=10)
+        assert bool(report["single_failures"]["built_in_phrases"]) == blocked
 
 
 def test_another_question_about_the_fact_that_is_still_right_counts():
@@ -146,12 +190,13 @@ def test_each_required_value_is_a_fact_of_its_own():
     assert (found["question"], found["required"]) == ("Tell me both", ["SAML SSO", "99.99%"])
 
 
-def test_the_larger_number_of_replies_is_given_for_facts_named_together():
+@pytest.mark.parametrize("both", [("30 days", "refund"), ("refund", "30 days")])
+def test_the_larger_number_of_replies_is_given_for_facts_named_together(both):
     report = compare([
-        (case("Both?", "30 days", "refund", group="fact:a"), ["30 days, refund"], ["no idea"]),
+        (case("Both?", *both, group="fact:a"), ["30 days, refund"], ["no idea"]),
         (case("How long, please?", "30 days", group="fact:a"), [RIGHT], [WRONG])])
     found, = report["single_failures"]["broken_facts"]
-    assert (found["required"], found["replies"]["candidate"]) == (["30 days", "refund"], 6)
+    assert (found["required"], found["replies"]["candidate"]) == (list(both), 6)
 
 
 def test_a_question_that_only_one_run_asked_does_not_count():

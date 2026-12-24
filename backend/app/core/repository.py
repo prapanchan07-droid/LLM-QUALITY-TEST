@@ -70,10 +70,13 @@ class Repository(Protocol):
                    offset: int) -> tuple[int, list[dict]]: ...
     def list_cases(self, suite_id: str) -> list[dict]: ...
     def create_run(self, fields: dict) -> str: ...
-    def set_run_status(self, run_id: str, status: str, error: str | None = None) -> None: ...
+    def set_run_status(self, run_id: str, status: str, error: str | None = None,
+                       settings: dict | None = None) -> None: ...
+    def restart_run(self, run_id: str) -> bool: ...
     def get_run(self, run_id: str) -> dict | None: ...
     def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def add_result(self, fields: dict) -> str: ...
+    def stored_attempts(self, run_id: str) -> set[tuple[str, int]]: ...
     def list_results(self, run_id: str) -> list[dict]: ...
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
@@ -99,10 +102,13 @@ class Repository(Protocol):
 # Names for ids, joined so that a list needs no query per row. Never select an
 # app's address or key variable here.
 _RUNS = (
-    "select r.*, a.name as app_name, v.label as version_label, s.name as suite_name "
+    "select {}, a.name as app_name, v.label as version_label, s.name as suite_name "
     "from runs r join app_versions v on v.id = r.app_version_id "
     "join apps a on a.id = v.app_id join test_suites s on s.id = r.suite_id "
 )
+# A list leaves out the connection settings, which can hold a long prompt.
+_LISTED = ", ".join(f"r.{column}" for column in (
+    "id", "status", "app_version_id", "suite_id", "model", "created_at"))
 NAMES = ("app_name", "suite_name", "suite_id", "baseline_label", "candidate_label")
 _NAMES = (
     "a.name as app_name, s.name as suite_name, s.id as suite_id, "
@@ -121,6 +127,7 @@ def _named(baseline: str, candidate: str) -> str:
     )
 
 
+_REPLY_DAY = "(r.created_at at time zone 'utc')::date::text"
 _UTC_DAY = "(now() at time zone 'utc')::date"
 # A claim and its answer in one statement: whoever comes second waits for the row
 # and then sees the first claim. `sent` never passes the limit, and a new day
@@ -354,18 +361,39 @@ class PostgresRepository:
             )
 
     @_retry_dropped
-    def set_run_status(self, run_id, status, error=None):
+    def set_run_status(self, run_id, status, error=None, settings=None):
+        """`settings` are those the run is sent with. They and the start are
+        stored once: continuing the run does not change them."""
         with connection() as conn:
             conn.execute(
                 f"{_job(status)}update runs set status = %s, error = %s, "
-                "started_at = case when %s = 'running' then now() else started_at end, "
+                "started_at = case when %s = 'running' then coalesce(started_at, now()) "
+                "else started_at end, "
                 "finished_at = case when %s in ('completed', 'failed') then now() "
-                "else finished_at end where id = %s",
-                ("run", run_id, status, error, status, status, run_id),
+                "else finished_at end, "
+                "connection_settings = coalesce(connection_settings, %s) where id = %s",
+                ("run", run_id, status, error, status, status,
+                 None if settings is None else Jsonb(settings), run_id),
             )
 
+    def restart_run(self, run_id):
+        """Make a finished run pending again. False if it is not finished, is being
+        evaluated or was restarted by somebody else. Not repeated when the
+        connection drops: the second try could not tell its own restart from that
+        of another. Then app/core/jobs.py marks the run as failed again."""
+        with connection() as conn:
+            return conn.execute(
+                "with again as (update runs set status = 'pending', error = null, "
+                "finished_at = null, evaluation_status = null, evaluation_error = null "
+                "where id = %s and status in ('completed', 'failed') "
+                "and evaluation_status is distinct from 'running' returning id) "
+                "insert into jobs (kind, target_id) select 'run', id from again "
+                "on conflict (kind, target_id) do update set beat_at = now()",
+                (run_id,),
+            ).rowcount == 1
+
     def get_run(self, run_id):
-        return self._one(f"{_RUNS}where r.id = %s", (run_id,))
+        return self._one(f"{_RUNS.format('r.*')}where r.id = %s", (run_id,))
 
     @_retry_dropped
     def set_evaluation(self, run_id, status, error=None):
@@ -396,6 +424,11 @@ class PostgresRepository:
                 ).fetchone()
         return str(row[0])
 
+    def stored_attempts(self, run_id):
+        """{(case id, repeat index)} of the replies that a run already has."""
+        return {(row["test_case_id"], row["repeat_index"]) for row in self._all(
+            "select test_case_id, repeat_index from results where run_id = %s", (run_id,))}
+
     def list_results(self, run_id):
         return self._all(
             "select * from results where run_id = %s "
@@ -407,20 +440,22 @@ class PostgresRepository:
         """Newest first. `limit null` in Postgres means no limit."""
         where, params = ("where r.suite_id = %s", (suite_id,)) if suite_id else ("", ())
         return self._all(
-            f"{_RUNS}{where} order by r.created_at desc, r.id desc limit %s",
+            f"{_RUNS.format(_LISTED)}{where} order by r.created_at desc, r.id desc limit %s",
             (*params, limit),
         )
 
     def count_results(self, run_ids):
-        """{"results", "errors"} per run id, in one query."""
-        counts = {run_id: {"results": 0, "errors": 0} for run_id in run_ids}
+        """{"results", "errors", "days"} per run id, in one query. "days" are the
+        UTC days on which the replies were stored."""
+        counts = {run_id: {"results": 0, "errors": 0, "days": []} for run_id in run_ids}
         for row in self._all(
-            "select run_id, count(*) as results, "
-            "count(*) filter (where error <> '') as errors "
-            "from results where run_id = any(%s::uuid[]) group by run_id",
+            "select r.run_id, count(*) as results, "
+            "count(*) filter (where r.error <> '') as errors, "
+            f"array_agg(distinct {_REPLY_DAY} order by {_REPLY_DAY}) as days "
+            "from results r where r.run_id = any(%s::uuid[]) group by r.run_id",
             (list(run_ids),),
         ):
-            counts[row["run_id"]] = {"results": row["results"], "errors": row["errors"]}
+            counts[row.pop("run_id")] = row
         return counts
 
     @_retry_dropped
@@ -439,6 +474,7 @@ class PostgresRepository:
                 "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
             cursors[2].execute(
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
+                f"{_REPLY_DAY} as day, "
                 "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, "
                 "s.rule_version, case when not s.passed and s.metric in "
                 "('contains', 'not_contains') then s.rationale end)) "

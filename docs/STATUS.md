@@ -44,4 +44,5 @@ Status values: todo, in progress, review, done.
 | T14 | done | Claude Code | t14-names (merged, PR #36) | 2026-12-24 |
 | T15 | done | Claude Code | t15-fact-checks (merged, PR #37) | 2026-12-25 |
 | T16 | done | Claude Code | t16-broken-fact (merged, PR #38) | 2026-12-25 |
-| T17 | review | Claude Code | t17-real-apps | 2026-12-25 |
+| T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
+| T17b | review | Claude Code | t17b-varying-answers | 2026-12-25 |

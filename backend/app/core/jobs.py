@@ -27,7 +27,7 @@ MAX_WAIT_S = 600  # between checks while the database is away
 
 _CAUSE = "interrupted: the server stopped, or lost the database, before the"
 REASONS = {
-    "run": f"{_CAUSE} run was finished. Stored results are kept",
+    "run": f"{_CAUSE} run was finished. Stored results are kept, and the run can be continued",
     "evaluation": f"{_CAUSE} evaluation was finished. Evaluate the run again",
     "generation": f"{_CAUSE} suite was finished. Generate it again",
 }

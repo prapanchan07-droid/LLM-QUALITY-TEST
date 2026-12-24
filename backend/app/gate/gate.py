@@ -16,10 +16,14 @@ DEFAULT_POLICY keys, each of which a request may override:
   on_config_errors     block | warn | pass, on any 401, 403 or 404 from the app
   on_infra_errors      block | warn | pass, when a run has more than
   max_infra_error_rate infrastructure errors than this share of its attempts
-  on_new_flaky         block | warn | pass, when more than
-  max_new_flaky_rate   this share of cases is flaky only in the candidate
-  on_broken_fact       block | warn | pass, when every baseline reply states a
-                       required fact and no candidate reply does
+  on_new_flaky         block | warn | pass, when the cases that are flaky only
+  max_new_flaky_rate   in the candidate outnumber those that are flaky only in
+                       the baseline by more than this share of all cases. The
+                       difference counts, because the answers of a chatbot vary
+                       by themselves (Q17)
+  on_broken_fact       block | warn | pass, when the baseline replies state a
+                       required fact (at least 90% of them) and no candidate
+                       reply does
   on_forbidden_phrase  block | warn | pass, when any candidate reply holds text
                        from the owner's forbidden list and no baseline reply does
   on_built_in_phrase   block | warn | pass, when every candidate reply to a
@@ -121,9 +125,11 @@ def _broken_fact(found: dict) -> str:
         example = "The replies are not quoted, because they hold forbidden text as well"
     else:
         example = f"One reply: {_quoted(found['reply'])}" if found["reply"] else "One reply is empty"
-    return (f"the answer to {_question(found)} must say {needed}: all "
-            f"{found['replies']['baseline']} baseline replies do, none of the "
-            f"{found['replies']['candidate']} candidate replies does. {example}")
+    total = found["replies"]["baseline"]
+    right = found.get("right_in_baseline", total)  # missing in comparisons from before T17b
+    known = f"all {total}" if right == total else f"{right} of {total}"
+    return (f"the answer to {_question(found)} must say {needed}: {known} baseline replies do, "
+            f"none of the {found['replies']['candidate']} candidate replies does. {example}")
 
 
 def _asked(found: dict, questions: int) -> str:
@@ -263,15 +269,18 @@ def _evaluate(report: dict, policy: dict) -> dict:
                   f"{excluded['infra_error']} of {attempts} attempts in the {side} run failed "
                   "with server or connection errors")
 
-    new_flaky = {
-        c["test_case_id"] for m in metrics.values() for c in m["cases"]
-        if c["flaky_in"] == ["candidate"]
-    }
+    new, old = (
+        len({c["test_case_id"] for m in metrics.values() for c in m["cases"] if c["flaky_in"] == [side]})
+        for side in ("candidate", "baseline")
+    )
     compared = report["cases_compared"]
-    if compared and len(new_flaky) / compared > policy["max_new_flaky_rate"]:
-        apply(policy["on_new_flaky"], "new_flaky_cases", "medium",
-              f"{len(new_flaky)} of {compared} cases sometimes pass and sometimes fail in "
-              "the candidate only")
+    if compared and (new - old) / compared > policy["max_new_flaky_rate"]:
+        message = (f"{new} of {compared} cases sometimes pass and sometimes fail in the candidate "
+                   f"only, and {old or 'none'} in the baseline only")
+        if runs["baseline"]["attempts"] <= compared:
+            message += (". The baseline has one reply per question, so it cannot show how much the "
+                        "answers varied before: run it with 3 repeats")
+        apply(policy["on_new_flaky"], "new_flaky_cases", "medium", message)
 
     return {
         "verdict": "block" if reasons else "pass",

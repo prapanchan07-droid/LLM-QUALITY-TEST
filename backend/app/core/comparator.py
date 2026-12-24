@@ -16,6 +16,7 @@ from scipy.stats import norm
 from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
 from app.core.root_cause import label_run, roll_up
+from app.core.run_settings import differences
 from app.core.single_failures import find as find_single_failures
 from app.judge.rules import classify_error, version_conflict
 
@@ -227,6 +228,7 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
             latency.setdefault(case, []).append(r["latency_ms"])
     return {
         "cases": cases_seen, "metrics": metrics, "latency": latency,
+        "days": sorted({r["day"] for r in results if r.get("day")}),
         "judges": sorted(judges), "rule_versions": sorted(versions), "attempts": len(results),
         "summary": summarize_loaded(run, suite_cases, results),
     }
@@ -260,7 +262,7 @@ def compare_runs(
     }
     for name, loaded in data.items():
         if not loaded["summary"]["evaluated"]:
-            raise ComparisonError(f"{name} run has not been evaluated")
+            raise ComparisonError(f"{name} run has not been evaluated, or not since it was continued")
 
     base, cand = data["baseline"], data["candidate"]
     shared = base["cases"] & cand["cases"]
@@ -310,6 +312,9 @@ def compare_runs(
     for name, d in data.items():
         if d["summary"]["incomplete"]:
             warnings.append(f"the {name} run is incomplete: not every attempt has a stored result")
+        if len(d["days"]) > 1:
+            warnings.append(f"the replies of the {name} run come from {len(d['days'])} days "
+                            f"({', '.join(d['days'])}): the app may have changed in between")
     new_flaky = {
         c["test_case_id"] for m in metrics.values() for c in m["cases"]
         if c["flaky_in"] == ["candidate"]
@@ -329,9 +334,11 @@ def compare_runs(
         "cases_compared": len(shared),
         "runs": {
             name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"],
-                   **({"error": runs[name]["error"]} if runs[name].get("error") else {})}
+                   **({"error": runs[name]["error"]} if runs[name].get("error") else {}),
+                   **({"reply_days": d["days"]} if len(d["days"]) > 1 else {})}
             for name, d in data.items()
         },
+        "settings_changed": differences(*(run.get("connection_settings") for run in runs.values())),
         "excluded": {name: d["summary"]["excluded"] for name, d in data.items()},
         "unjudged": unjudged,
         "judges": {name: d["judges"] for name, d in data.items()},
