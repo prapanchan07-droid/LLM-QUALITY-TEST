@@ -90,8 +90,8 @@ export interface CreateRunResponse {
 }
 
 export interface EvaluateRunResponse {
-  status: string;
-  run_id: string;
+  id: string;
+  judge: boolean;
 }
 
 export interface CreateAppRequest {
@@ -125,7 +125,10 @@ export interface ApiClient {
   listRuns(): Promise<Run[]>;
   getRun(runId: string): Promise<Run>;
   getRunResults(runId: string): Promise<RunResult[]>;
-  evaluateRun(runId: string): Promise<EvaluateRunResponse>;
+  evaluateRun(
+    runId: string,
+    options?: { judge?: boolean }
+  ): Promise<EvaluateRunResponse>;
   getRunScores(runId: string): Promise<ScoreRow[]>;
   getRunSummary(runId: string): Promise<RunSummary>;
 }

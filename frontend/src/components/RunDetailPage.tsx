@@ -23,6 +23,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [useJudge, setUseJudge] = useState(true);
   const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -108,8 +109,12 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const resp = await client.evaluateRun(runId);
-      setEvaluateMessage(`Evaluation ${resp.status} for ${resp.run_id}.`);
+      const resp = await client.evaluateRun(runId, { judge: useJudge });
+      setEvaluateMessage(
+        `Evaluation queued for ${resp.id} (${
+          resp.judge ? "with LLM judge" : "rules only"
+        }).`
+      );
       await loadRunData(() => true);
     } catch (err: unknown) {
       setEvaluateError(
@@ -147,6 +152,14 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               </span>
             </div>
           )}
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={useJudge}
+              onChange={(e) => setUseJudge(e.target.checked)}
+            />
+            <span>Use LLM judge</span>
+          </label>
           <button
             type="button"
             className="btn-primary"

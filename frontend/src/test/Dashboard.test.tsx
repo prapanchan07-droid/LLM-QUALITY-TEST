@@ -83,7 +83,7 @@ describe("LLM QE Dashboard", () => {
     expect(screen.getByText(/"guardrail": "failed"/)).toBeInTheDocument();
   });
 
-  it("triggers Evaluate and shows accepted status", async () => {
+  it("triggers Evaluate (with and without judge) and shows queued status", async () => {
     const user = userEvent.setup();
     const base = createMockApiClient();
     const evaluateSpy = vi.spyOn(base, "evaluateRun");
@@ -92,10 +92,11 @@ describe("LLM QE Dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "run-001" }));
     await screen.findByRole("heading", { name: "Run run-001" });
 
+    await user.click(screen.getByLabelText("Use LLM judge"));
     await user.click(screen.getByRole("button", { name: "Evaluate" }));
-    expect(evaluateSpy).toHaveBeenCalledWith("run-001");
+    expect(evaluateSpy).toHaveBeenCalledWith("run-001", { judge: false });
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Evaluation accepted for run-001."
+      "Evaluation queued for run-001 (rules only)."
     );
   });
 

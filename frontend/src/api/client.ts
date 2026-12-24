@@ -108,10 +108,14 @@ export function createHttpApiClient(
         `/runs/${encodeURIComponent(runId)}/results`
       );
     },
-    async evaluateRun(runId: string): Promise<EvaluateRunResponse> {
+    async evaluateRun(
+      runId: string,
+      options?: { judge?: boolean }
+    ): Promise<EvaluateRunResponse> {
+      const judge = options?.judge ?? true;
       const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
         runId
-      )}/evaluate`;
+      )}/evaluate?judge=${judge ? "true" : "false"}`;
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -131,13 +135,16 @@ export function createHttpApiClient(
       if (response.status === 202 || response.status === 204) {
         try {
           const data = await response.json();
-          if (data && typeof data.status === "string") {
-            return { status: data.status, run_id: data.run_id ?? runId };
+          if (data && typeof data.id === "string") {
+            return {
+              id: data.id,
+              judge: typeof data.judge === "boolean" ? data.judge : judge,
+            };
           }
         } catch {
           // Empty 202 body is valid.
         }
-        return { status: "accepted", run_id: runId };
+        return { id: runId, judge };
       }
       return (await response.json()) as EvaluateRunResponse;
     },
@@ -222,12 +229,15 @@ export function createMockApiClient(): ApiClient {
       }
       return [...found];
     },
-    async evaluateRun(runId: string): Promise<EvaluateRunResponse> {
+    async evaluateRun(
+      runId: string,
+      options?: { judge?: boolean }
+    ): Promise<EvaluateRunResponse> {
       const found = runs.find((r) => r.id === runId);
       if (!found) {
         throw new ApiError(`Run not found: ${runId}`, 404);
       }
-      return { status: "accepted", run_id: runId };
+      return { id: runId, judge: options?.judge ?? true };
     },
     async getRunScores(runId: string): Promise<ScoreRow[]> {
       const found = scoresByRun[runId];
