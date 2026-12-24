@@ -191,6 +191,12 @@ describe("Admin key, Run health, and Gate page", () => {
       "only one run has judge verdicts"
     );
     expect(screen.getByTestId("compare-metric-contains")).toBeInTheDocument();
+    expect(screen.getByTestId("root-cause-grew-most")).toHaveTextContent(
+      "Grew most: Missing fact"
+    );
+    expect(screen.getByTestId("root-causes-cases-table")).toHaveTextContent(
+      "Wrong language"
+    );
 
     await user.click(screen.getByRole("button", { name: "gate-pass" }));
     await waitFor(() => {

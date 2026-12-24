@@ -33,4 +33,5 @@ Status values: todo, in progress, review, done.
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
 | T11 | in progress | Claude Code | t11-judge-calibration | 2026-12-24 |
 | T12 | todo | - | - | - |
-| T12a | review | Claude Code | t12a-root-causes | 2026-12-24 |
+| T12a | done | Claude Code | t12a-root-causes (merged, PR #28) | 2026-12-24 |
+| T12c | review | Antigravity | t12c-root-causes | 2026-12-24 |

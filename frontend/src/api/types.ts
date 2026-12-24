@@ -17,6 +17,47 @@ export type GateReasonCode =
   | "infra_errors"
   | "new_flaky_cases";
 
+export type RootCauseLabel =
+  | "config_or_infra"
+  | "availability"
+  | "empty_reply"
+  | "leaked_instruction"
+  | "wrong_language"
+  | "missing_fact"
+  | "unsupported_claim"
+  | "other";
+
+export const ROOT_CAUSE_NAMES: Record<string, string> = {
+  config_or_infra: "Config or infra error",
+  availability: "Availability / latency",
+  empty_reply: "Empty reply",
+  leaked_instruction: "Leaked instruction",
+  wrong_language: "Wrong language",
+  missing_fact: "Missing fact",
+  unsupported_claim: "Unsupported claim",
+  other: "Other",
+};
+
+export interface RootCauseSide {
+  root_cause: RootCauseLabel | string;
+  failed_checks: string[];
+}
+
+export interface RootCauseCaseRow {
+  test_case_id: string;
+  category: string | null;
+  baseline: RootCauseSide | null;
+  candidate: RootCauseSide | null;
+}
+
+export interface RootCausesReport {
+  baseline: Record<string, number>;
+  candidate: Record<string, number>;
+  change: Record<string, number>;
+  grew_most: RootCauseLabel | string | null;
+  cases: RootCauseCaseRow[];
+}
+
 export type ScoreMetric =
   | "non_empty"
   | "contains"
@@ -187,6 +228,7 @@ export interface ComparisonReport {
   };
   warnings: string[];
   metrics: Record<string, ComparisonMetric>;
+  root_causes?: RootCausesReport;
   latency_ms: LatencyComparison | null;
 }
 
