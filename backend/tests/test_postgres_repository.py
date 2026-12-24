@@ -1,0 +1,257 @@
+"""PostgresRepository and the migrations against a real Postgres (T04b).
+
+Skipped unless TEST_DATABASE_URL is set. It writes rows and terminates
+backends, so give it a throwaway database, never the project's.
+
+    TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres
+"""
+
+import asyncio
+import importlib.util
+import os
+import threading
+import time
+import uuid
+from pathlib import Path
+
+import httpx
+import psycopg
+import pytest
+
+from app import db
+from app.adapters.http_chat import HttpChatAdapter
+from app.config import get_settings
+from app.core.comparator import compare_runs
+from app.core.evaluator import evaluate_run, summarize
+from app.core.repository import DuplicateError, PostgresRepository
+from app.core.runner import create_run, execute_run
+from demo_apps.mock_app.main import create_app
+
+URL = os.environ.get("TEST_DATABASE_URL", "")
+pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def migrations():
+    assert "supabase" not in URL.lower(), "never run these tests against Supabase"
+    with psycopg.connect(URL, autocommit=True, prepare_threshold=None) as conn:
+        apply = load("apply_migration").apply_migrations
+        apply(conn)
+        assert apply(conn) == []  # a second run changes nothing
+
+
+@pytest.fixture
+def repo(migrations, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", URL)
+    monkeypatch.setenv("MOCK_APP_TEST_KEY", "unit-test-mock-key-0987654321")
+    get_settings.cache_clear()
+    db.close_pool()
+    yield PostgresRepository()
+    db.close_pool()
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def admin():
+    """A second session, to lock rows and terminate the others."""
+    with psycopg.connect(URL, autocommit=True, application_name="test-admin") as conn:
+        yield conn
+
+
+def terminate_all(admin) -> int:
+    return admin.execute(
+        "select count(pg_terminate_backend(pid)) from pg_stat_activity "
+        "where datname = current_database() and backend_type = 'client backend' "
+        "and pid <> pg_backend_pid()"
+    ).fetchone()[0]
+
+
+def setup(repo, cases=2):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {})
+    version = repo.create_version(app, "v1", "notes")
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "c", "input": {"message": f"hello {i}", "language": "en"},
+         "expected": {"non_empty": True}}
+        for i in range(cases)
+    ])
+    return app, version, suite
+
+
+def result_fields(run_id, case_id, repeat=0, **extra):
+    return {"run_id": run_id, "test_case_id": case_id, "repeat_index": repeat,
+            "response": {"text": "hi"}, "latency_ms": 5, "error": None, **extra}
+
+
+def test_apps_versions_suites_and_cases(repo):
+    app, version, suite = setup(repo)
+
+    assert repo.get_app(app)["id"] == app
+    assert repo.find_app(repo.get_app(app)["name"])["id"] == app
+    assert repo.get_version(version)["app_id"] == app
+    assert repo.find_version(app, "v1")["id"] == version
+    assert repo.get_suite(suite)["app_id"] == app
+    assert repo.find_suite(app, "suite")["id"] == suite
+    assert repo.get_app(str(uuid.uuid4())) is None
+    case = repo.list_cases(suite)[0]
+    repo.set_case_expected(case["id"], {"language": "en"})
+    assert {"language": "en"} in [c["expected"] for c in repo.list_cases(suite)]
+    with pytest.raises(DuplicateError):
+        repo.create_version(app, "v1", None)
+
+
+def test_runs_results_and_scores(repo):
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite, repeats=2)
+    repo.set_run_status(run, "running")
+    case = repo.list_cases(suite)[0]["id"]
+
+    first = repo.add_result(result_fields(run, case, tries=3))
+    again = repo.add_result(result_fields(run, case, latency_ms=999))
+    other = repo.add_result(result_fields(run, case, repeat=1, error="HTTP 500"))
+
+    assert first == again != other
+    stored = repo.list_results(run)
+    assert [(r["latency_ms"], r["tries"]) for r in stored] == [(5, 3), (5, 1)]
+    assert repo.count_results([run]) == {run: {"results": 2, "errors": 1}}
+    repo.set_run_status(run, "completed")
+    repo.set_evaluation(run, "running")
+    row = {"result_id": first, "metric": "non_empty", "value": 1.0, "passed": True,
+           "judge": "rule", "rationale": "old"}
+    repo.replace_scores(run, [row])
+    repo.replace_scores(run, [{**row, "rationale": "new"}])
+    assert [s["rationale"] for s in repo.list_scores(run)] == ["new"]
+    with pytest.raises(psycopg.errors.ForeignKeyViolation):
+        repo.replace_scores(run, [{**row, "result_id": str(uuid.uuid4())}])
+    assert [s["rationale"] for s in repo.list_scores(run)] == ["new"]  # rolled back
+    repo.set_evaluation(run, "failed", "RuntimeError during evaluation")
+    stored = repo.get_run(run)
+    assert (stored["status"], stored["evaluation_status"], stored["expected_results"]) == (
+        "completed", "failed", 4)
+    assert stored["started_at"] and stored["finished_at"]
+    assert run in [r["id"] for r in repo.list_runs(suite_id=suite)]
+    assert len(repo.list_runs(limit=1)) == 1
+
+
+def run_suite_with_mock(repo, version, suite, delay=0.0):
+    mock = create_app()
+
+    class Slowed(httpx.ASGITransport):
+        async def handle_async_request(self, request):
+            await asyncio.sleep(delay)
+            return await super().handle_async_request(request)
+
+    run = create_run(repo, version, suite)
+    asyncio.run(execute_run(repo, run, lambda app: HttpChatAdapter(
+        app["endpoint_url"], app["auth_env_var"], transport=Slowed(app=mock))))
+    return run
+
+
+def test_comparisons_and_gates(repo):
+    _, version, suite = setup(repo, cases=12)
+    runs = [run_suite_with_mock(repo, version, suite) for _ in range(2)]
+    for run in runs:
+        evaluate_run(repo, run, use_judge=False)
+
+    report = compare_runs(repo, *runs)
+    gate = repo.create_gate({"comparison_id": report["id"]}, "pass", [{"code": "x"}])
+
+    assert repo.get_comparison(report["id"]) == report
+    with db.connection() as conn:
+        stored_rows = conn.execute(
+            "select count(*) from comparisons where report_id = %s", (report["id"],)
+        ).fetchone()[0]
+    assert stored_rows == len(report["metrics"]) > 0
+    loaded = repo.load_runs(runs)
+    for run in runs:
+        keys = lambda rows: sorted((s["metric"], s["passed"], s["judge"]) for s in rows)
+        assert loaded["runs"][run] == repo.get_run(run)
+        assert keys(s for r in loaded["results"][run] for s in r["scores"]) == keys(
+            repo.list_scores(run))
+    assert report["id"] in [c["id"] for c in repo.list_comparisons(5)]
+    assert repo.get_gate(gate["id"])["reasons"] == [{"code": "x"}]
+    assert gate["id"] in [g["id"] for g in repo.list_gates(5)]
+
+
+def test_dead_pooled_connections_are_replaced_without_delay(repo, admin):
+    _, _, suite = setup(repo)
+    with db.connection() as a, db.connection() as b, db.connection() as c:
+        for conn in (a, b, c):
+            conn.execute("select 1")
+    assert terminate_all(admin) >= 3
+
+    started = time.monotonic()
+    assert repo.get_suite(suite)["id"] == suite
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize("write", ["status", "scores"])
+def test_a_write_killed_mid_statement_is_repeated_once(repo, admin, write):
+    """Hold the run row, so the write is waiting on it when it is terminated."""
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite)
+    case = repo.list_cases(suite)[0]["id"]
+    result = repo.add_result(result_fields(run, case))
+    work = {
+        "status": lambda: repo.set_run_status(run, "completed"),
+        "scores": lambda: repo.replace_scores(run, [
+            {"result_id": result, "metric": "non_empty", "value": 1.0, "passed": True,
+             "judge": "rule", "rationale": ""}]),
+    }[write]
+    errors = []
+
+    def attempt():
+        try:
+            work()
+        except Exception as exc:
+            errors.append(exc)
+
+    with psycopg.connect(URL, application_name="test-lock") as holder:
+        holder.execute("select 1 from runs where id = %s for update", (run,))
+        thread = threading.Thread(target=attempt)
+        thread.start()
+        for _ in range(200):
+            killed = admin.execute(
+                "select count(pg_terminate_backend(pid)) from pg_stat_activity "
+                "where wait_event_type = 'Lock' and datname = current_database()"
+            ).fetchone()[0]
+            if killed:
+                break
+            time.sleep(0.05)
+        holder.rollback()
+    thread.join(timeout=30)
+
+    assert killed == 1 and not errors
+    if write == "status":
+        assert repo.get_run(run)["status"] == "completed"
+    else:
+        assert len(repo.list_scores(run)) == 1
+
+
+def test_a_run_survives_terminated_connections(repo, admin):
+    _, version, suite = setup(repo, cases=20)
+    stop = threading.Event()
+
+    def kill():
+        while not stop.wait(0.3):
+            terminate_all(admin)
+
+    killer = threading.Thread(target=kill)
+    killer.start()
+    try:
+        run = run_suite_with_mock(repo, version, suite, delay=0.2)
+    finally:
+        stop.set()
+        killer.join()
+
+    assert repo.get_run(run)["status"] == "completed"
+    assert repo.count_results([run])[run] == {"results": 20, "errors": 0}
+    evaluate_run(repo, run, use_judge=False)
+    assert not summarize(repo, run)["incomplete"]

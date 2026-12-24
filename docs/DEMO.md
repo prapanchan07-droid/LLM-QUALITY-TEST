@@ -2,7 +2,7 @@
 
 This script walks through a live evaluator demo using only features already working on `main`. Every expected result below comes from the verified T08 runs recorded in `docs/HANDOFF.md`.
 
-> **Before starting:** Make sure `.env` is configured locally with `DATABASE_URL`, `MOCK_APP_TEST_KEY`, and `QE_ADMIN_KEY`. Never paste, print, or commit real keys.
+> **Before starting:** Make sure `.env` is configured locally with `DATABASE_URL` (using **port 6543**, Supabase's transaction pooler), `MOCK_APP_TEST_KEY`, and `QE_ADMIN_KEY`. Never paste, print, or commit real keys.
 
 ---
 
@@ -146,9 +146,10 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/admin/faults" -Header
 ## If something goes wrong
 
 - **`401` / `Enter the admin key`:** Check that you typed the exact `QE_ADMIN_KEY` from the server's `.env` into the header field. Note that `sessionStorage` clears when you close the tab.
-- **`PoolTimeout` or 15-connection limit:** Supabase's session pooler allows **15 clients total**, and each API server holds up to **5**. Never start a second API server, and always stop servers with `Ctrl+C` (force-killing can leave stale pooler slots open).
-- **A run shows `failed` or `incomplete`:** The Run detail page shows the `incomplete` badge and `expected_results` count. Check the API terminal for dropped database connections. A finished `failed` run keeps its stored results and can still be evaluated, or re-run the suite.
-- **`POST /gate` or `POST /comparisons` times out:** These calls can take 10–40 s against a remote Supabase pooler. The UI waits up to 120 s and warns that the server may still be working—check **Past gates** or **Past comparisons** after a moment.
+- **`PoolTimeout` and connection limits:** Mostly fixed in T04b by switching `DATABASE_URL` to **port 6543** (the transaction pooler) and adding dropped-connection retries. Still run **one API server at a time** and stop servers with `Ctrl+C` rather than force-killing them.
+- **Dropped database connections:** In T04b checks on Supabase port 6543, runs and evaluations survived dropped database sockets (`114/114` results stored, evaluations and gates finished with no HTTP 500 or `PoolTimeout`). Full network outages (such as DNS failures) are not covered by retries.
+- **A run shows `failed` or `incomplete`:** The Run detail page shows the `incomplete` badge and `expected_results` count. Check the API terminal for details. A finished `failed` run keeps its stored results and can still be evaluated, or re-run the suite.
+- **`POST /gate` or `POST /comparisons` latency:** After T04b, `POST /gate` takes about **2.5 to 4.5 s** (and `POST /comparisons` about **2.3 to 4.2 s**) on the 38-case suite over HTTP. If a call ever times out or errors, the UI waits up to 120 s and warns that the server may still be working—check **Past gates** or **Past comparisons** after a moment.
 
 ---
 

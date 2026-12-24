@@ -81,6 +81,10 @@ class FakeRepository:
         self.runs[run_id].update(evaluation_status=status, evaluation_error=error)
 
     def add_result(self, fields):
+        key = {k: fields[k] for k in ("run_id", "test_case_id", "repeat_index")}
+        existing = self._find(self.results, **key)
+        if existing:
+            return existing["id"]
         return self._add(self.results, dict(fields))
 
     def list_results(self, run_id):
@@ -101,6 +105,21 @@ class FakeRepository:
             }
             for run_id in run_ids
         }
+
+    def load_runs(self, run_ids):
+        loaded = {"runs": {}, "cases": {}, "results": {}}
+        for run_id in run_ids:
+            run = self.runs.get(run_id)
+            if run is None:
+                continue
+            loaded["runs"][run_id] = run
+            loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"])
+            scores = self.list_scores(run_id)
+            loaded["results"][run_id] = [
+                {**r, "scores": [s for s in scores if s["result_id"] == r["id"]]}
+                for r in self.list_results(run_id)
+            ]
+        return loaded
 
     def set_case_expected(self, case_id, expected):
         self.cases[case_id]["expected"] = expected

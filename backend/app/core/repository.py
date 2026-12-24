@@ -1,17 +1,49 @@
 """Storage used by the runner and the API, behind an interface so tests can
 use an in-memory fake."""
 
+import functools
+import logging
+import uuid
 from typing import Any, Protocol
 
+from psycopg import OperationalError
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 
 from app.db import connection
 
 
+logger = logging.getLogger(__name__)
+
+
 class DuplicateError(Exception):
     pass
+
+
+def _retry_dropped(method):
+    """Run again once if the connection failed. Only for methods that are safe
+    to repeat even when the first try reached the database: reads, updates to a
+    fixed value, inserts guarded by `on conflict do nothing`, and the score
+    replacement, which is one delete-and-insert transaction."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args):
+        try:
+            return method(self, *args)
+        except PoolTimeout:  # no connection at all: the caller decides
+            raise
+        except OperationalError as exc:
+            first = args[0] if args else None
+            run_id = first.get("run_id") if isinstance(first, dict) else None
+            if method.__name__ in ("set_run_status", "set_evaluation", "replace_scores"):
+                run_id = first
+            logger.warning("%s after %s, retrying once (run %s)",
+                           method.__name__, type(exc).__name__, run_id or "-")
+            return method(self, *args)
+
+    return wrapper
 
 
 class Repository(Protocol):
@@ -33,6 +65,7 @@ class Repository(Protocol):
     def list_results(self, run_id: str) -> list[dict]: ...
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
+    def load_runs(self, run_ids: list[str]) -> dict: ...
     def set_case_expected(self, case_id: str, expected: dict) -> None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
@@ -54,6 +87,7 @@ def _plain(row: dict | None) -> dict | None:
 
 
 class PostgresRepository:
+    @_retry_dropped
     def _all(self, sql: str, params: tuple = ()) -> list[dict]:
         with connection() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
@@ -131,8 +165,22 @@ class PostgresRepository:
         )
 
     def create_run(self, fields):
-        return self._insert("runs", fields)
+        # The id is chosen here so that a repeated insert cannot make a second run.
+        run_id = str(uuid.uuid4())
+        self._create_run({**fields, "id": run_id})
+        return run_id
 
+    @_retry_dropped
+    def _create_run(self, fields):
+        columns = ", ".join(fields)
+        marks = ", ".join(["%s"] * len(fields))
+        with connection() as conn:
+            conn.execute(
+                f"insert into runs ({columns}) values ({marks}) on conflict (id) do nothing",
+                tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
+            )
+
+    @_retry_dropped
     def set_run_status(self, run_id, status):
         with connection() as conn:
             conn.execute(
@@ -146,6 +194,7 @@ class PostgresRepository:
     def get_run(self, run_id):
         return self._one("select * from runs where id = %s", (run_id,))
 
+    @_retry_dropped
     def set_evaluation(self, run_id, status, error=None):
         with connection() as conn:
             conn.execute(
@@ -153,8 +202,25 @@ class PostgresRepository:
                 (status, error, run_id),
             )
 
+    @_retry_dropped
     def add_result(self, fields):
-        return self._insert("results", fields)
+        """One row per run, case and repeat: storing it again changes nothing."""
+        columns = ", ".join(fields)
+        marks = ", ".join(["%s"] * len(fields))
+        key = ("run_id", "test_case_id", "repeat_index")
+        with connection() as conn:
+            row = conn.execute(
+                f"insert into results ({columns}) values ({marks}) "
+                f"on conflict ({', '.join(key)}) do nothing returning id",
+                tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
+            ).fetchone()
+            if row is None:
+                row = conn.execute(
+                    "select id from results where run_id = %s and test_case_id = %s "
+                    "and repeat_index = %s",
+                    tuple(fields[k] for k in key),
+                ).fetchone()
+        return str(row[0])
 
     def list_results(self, run_id):
         return self._all(
@@ -183,6 +249,42 @@ class PostgresRepository:
             counts[row["run_id"]] = {"results": row["results"], "errors": row["errors"]}
         return counts
 
+    @_retry_dropped
+    def load_runs(self, run_ids):
+        """Everything needed to summarise or compare runs, on one connection:
+        {"runs": {id: run}, "cases": {suite_id: [case]}, "results": {id: [result]}}.
+        Each result carries its "scores". Replies are left out: they are the
+        bulk of the data and neither needs them."""
+        ids = [str(i) for i in run_ids]
+        # Pipeline mode sends the three queries together: one round trip, not three.
+        with connection() as conn, conn.pipeline():
+            cursors = [conn.cursor(row_factory=dict_row) for _ in range(3)]
+            cursors[0].execute("select * from runs where id = any(%s::uuid[])", (ids,))
+            cursors[1].execute(
+                "select id, suite_id, expected from test_cases where suite_id in "
+                "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
+            cursors[2].execute(
+                "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
+                "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge)) "
+                "filter (where s.id is not null), '[]') as scores "
+                "from results r left join scores s on s.result_id = r.id "
+                "where r.run_id = any(%s::uuid[]) group by r.id "
+                "order by r.test_case_id, r.repeat_index", (ids,))
+            runs, cases, results = (cursor.fetchall() for cursor in cursors)
+        loaded = {"runs": {}, "cases": {}, "results": {i: [] for i in ids}}
+        for run in map(_plain, runs):
+            loaded["runs"][run["id"]] = run
+        for case in map(_plain, cases):
+            loaded["cases"].setdefault(case["suite_id"], []).append(case)
+        for result in map(_plain, results):
+            result["scores"] = [
+                {"metric": metric, "passed": passed, "judge": judge}
+                for metric, passed, judge in result["scores"]
+            ]
+            loaded["results"][result["run_id"]].append(result)
+        return loaded
+
+    @_retry_dropped
     def set_case_expected(self, case_id, expected):
         with connection() as conn:
             conn.execute(
@@ -190,6 +292,7 @@ class PostgresRepository:
                 (Jsonb(expected), case_id),
             )
 
+    @_retry_dropped
     def replace_scores(self, run_id, rows):
         """One transaction. The run row is locked so two evaluations cannot mix."""
         with connection() as conn, conn.transaction():
@@ -222,17 +325,36 @@ class PostgresRepository:
         return {"id": row["id"], "created_at": row["created_at"].isoformat(), **row["report"]}
 
     def create_comparison(self, report, rows):
-        """The report and its per-metric rows are written in one transaction."""
-        with connection() as conn, conn.transaction():
-            report_id = self._insert("comparison_reports", {
-                "run_a_id": report["baseline_run_id"],
-                "run_b_id": report["candidate_run_id"],
-                "verdict": report["verdict"],
-                "report": report,
-            }, conn)
-            for row in rows:
-                self._insert("comparisons", {**row, "report_id": report_id}, conn)
-        return self.get_comparison(report_id)
+        return self._create_comparison(str(uuid.uuid4()), report, rows)
+
+    @_retry_dropped
+    def _create_comparison(self, report_id, report, rows):
+        """The report and its per-metric rows are written by one statement, so
+        they are stored together in one round trip. A repeat changes nothing."""
+        sql = (
+            "with stored as ("
+            " insert into comparison_reports (id, run_a_id, run_b_id, verdict, report)"
+            " values (%s, %s, %s, %s, %s) on conflict (id) do nothing"
+            " returning id, created_at, report"
+            "), per_metric as ("
+            " insert into comparisons"
+            " (run_a_id, run_b_id, metric, delta, ci_low, ci_high, significant, report_id)"
+            " select x.*, stored.id from stored, jsonb_to_recordset(%s) as x("
+            " run_a_id uuid, run_b_id uuid, metric text, delta float8,"
+            " ci_low float8, ci_high float8, significant boolean)"
+            ") select * from stored"
+        )
+        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            stored = cur.execute(sql, (
+                report_id, report["baseline_run_id"], report["candidate_run_id"],
+                report["verdict"], Jsonb(report), Jsonb(rows),
+            )).fetchone()
+            if stored is None:  # an earlier try reached the database
+                stored = cur.execute(
+                    "select id, created_at, report from comparison_reports where id = %s",
+                    (report_id,),
+                ).fetchone()
+        return self._comparison(_plain(stored))
 
     def get_comparison(self, comparison_id):
         row = self._one("select * from comparison_reports where id = %s", (comparison_id,))
@@ -254,13 +376,21 @@ class PostgresRepository:
         }
 
     def create_gate(self, comparison_set, verdict, reasons):
-        with connection() as conn:
-            gate_id = conn.execute(
-                "insert into gate_verdicts (comparison_set, verdict, reasons) "
-                "values (%s, %s, %s) returning id",
-                (Jsonb(comparison_set), verdict, Jsonb(reasons)),
-            ).fetchone()[0]
-        return self.get_gate(str(gate_id))
+        return self._create_gate(str(uuid.uuid4()), comparison_set, verdict, reasons)
+
+    @_retry_dropped
+    def _create_gate(self, gate_id, comparison_set, verdict, reasons):
+        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            stored = cur.execute(
+                "insert into gate_verdicts (id, comparison_set, verdict, reasons) "
+                "values (%s, %s, %s, %s) on conflict (id) do nothing returning *",
+                (gate_id, Jsonb(comparison_set), verdict, Jsonb(reasons)),
+            ).fetchone()
+            if stored is None:
+                stored = cur.execute(
+                    "select * from gate_verdicts where id = %s", (gate_id,)
+                ).fetchone()
+        return self._gate(_plain(stored))
 
     def get_gate(self, gate_id):
         row = self._one("select * from gate_verdicts where id = %s", (gate_id,))

@@ -9,7 +9,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from psycopg import Connection
+from psycopg import Connection, OperationalError
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.config import get_settings
@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 STAT_NAMES = ("pool_size", "pool_available", "requests_waiting", "connections_errors")
 
 
+# Recycle connections before a pooler or firewall drops them.
+MAX_LIFETIME_S, MAX_IDLE_S = 600, 120
+
+
 def open_pool() -> ConnectionPool | None:
     """Open the pool if DATABASE_URL is set. Does not block on the database."""
     global _pool
@@ -30,6 +34,8 @@ def open_pool() -> ConnectionPool | None:
             url.get_secret_value(),
             min_size=1,
             max_size=5,
+            max_lifetime=MAX_LIFETIME_S,
+            max_idle=MAX_IDLE_S,
             # Supabase's transaction pooler does not support prepared statements.
             kwargs={"prepare_threshold": None, "autocommit": True},
             open=False,
@@ -45,18 +51,44 @@ def get_pool() -> ConnectionPool:
     return pool
 
 
+def _live_connection(pool: ConnectionPool) -> Connection:
+    """A connection that has just answered. This costs one round trip.
+
+    The pool's own `check` option sleeps 1, 2, 4... seconds after each dead
+    connection, so a pool full of them would time out. Here a dead one is
+    handed back, which makes the pool replace it, and the next is tried at once.
+    """
+    for attempts_left in range(pool.max_size, -1, -1):
+        conn = pool.getconn()
+        try:
+            ConnectionPool.check_connection(conn)
+            return conn
+        except OperationalError as exc:
+            conn.close()
+            pool.putconn(conn)
+            if not attempts_left:
+                raise
+            logger.warning("replaced a dead database connection after %s", type(exc).__name__)
+        except BaseException:
+            pool.putconn(conn)
+            raise
+
+
 @contextmanager
 def connection() -> Iterator[Connection]:
-    """A pooled connection. A pool timeout is logged, without secrets."""
+    """A checked connection. A pool timeout is logged, without secrets."""
     pool = get_pool()
     try:
-        with pool.connection() as conn:
-            yield conn
+        conn = _live_connection(pool)
     except PoolTimeout:
         stats = pool.get_stats()
         logger.error("database pool timeout: %s",
                      " ".join(f"{n}={stats.get(n, 0)}" for n in STAT_NAMES))
         raise
+    try:
+        yield conn
+    finally:
+        pool.putconn(conn)
 
 
 def close_pool() -> None:
