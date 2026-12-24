@@ -2,6 +2,22 @@
 
 Newest first.
 
+## 2026-12-24 14:23, Antigravity, T09e
+Done:
+- Merged PR #18 (`t09d-gate-live`) after all 5 CI checks passed. Branched `t09e-gate-loading-demo` from `origin/main` in `C:/Users/vshar/AIML/Ai training/qe-t02`.
+- Created `docs/tasks/T09e.md`.
+- **Slow calls:** Added `SLOW_REQUEST_TIMEOUT_MS = 120_000` with `AbortController` to `frontend/src/api/client.ts` for `POST /comparisons` and `POST /gate`. Updated `ComparePage.tsx` and `GatePage.tsx` to disable the submit button while running, show `"Working… this can take up to a minute (Ns elapsed)"`, and on timeout/error show that the server may still be working and the result will appear in the past list.
+- **Tests:** Added `frontend/src/test/SlowCalls.test.tsx` (fake timers). `npm test` -> `Test Files 4 passed (4), Tests 24 passed (24)` (7.68s); `npm run build` -> `dist/assets/index-DxaCD_mz.js 191.99 kB | built in 1.05s`.
+- **Demo script:** Wrote `docs/DEMO.md` (~8-minute walkthrough grounded strictly in T08 outputs from `docs/HANDOFF.md`, zero keys): one API server + mock app + dashboard, admin key, 38-case baseline + evaluate, `hallucinate` / `wrong_language` / `leak_prompt` candidates, Compare and Gate verdicts (including 10-case `inconclusive`), troubleshooting (`401`, `PoolTimeout` / 15-connection limit, failed run), and what is not built yet.
+- Updated `docs/STATUS.md`: flipped `T09d` (PR #18) to `done` and added `T09e` as `review`.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 4 passed (4), Tests 24 passed (24)`
+- `cd frontend && npm run build` -> `dist/assets/index-DxaCD_mz.js 191.99 kB | built in 1.05s`
+- New env vars: none.
+
 ## 2026-12-24 14:12, Antigravity, T09d
 Done:
 - Worked strictly in `C:/Users/vshar/AIML/Ai training/qe-t02` on branch `t09d-gate-live` (branched from `origin/main` after PR #17 merged). Did not touch `backend/` or `LLM quality test`.
