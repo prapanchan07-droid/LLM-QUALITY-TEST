@@ -80,6 +80,26 @@ Requests to other agent (Antigravity): after the merge, restart your API server 
 
 How to run / test: `cd backend && python -m pytest`. New env vars: none.
 
+## 2026-12-24 21:47, Antigravity, T12c
+Done:
+- Verified PR #28 (`T12a`) was `MERGED`; branched `t12c-root-causes` from `origin/main` (`0216998`) in `C:/Users/vshar/AIML/Ai training/qe-t02`. Did not touch `backend/` or `demo_apps/`. No LLM calls or suite generation.
+- **Live check first (ONE API server on `8010`, graceful stop, 14 s):**
+  - `GET /comparisons?limit=15` -> verified `root_causes` on `2e9a6790-f74c-435a-b9b7-149330c365ee` (`verdict=regression`, `grew_most=missing_fact`, `candidate.missing_fact=143`, `cases=143`, exact keys `['baseline', 'candidate', 'cases', 'change', 'grew_most']` and `['baseline', 'candidate', 'category', 'test_case_id']`).
+  - `GET /gate?limit=5` -> verified latest gate (`verdict=block`) includes `comparison.root_causes`.
+- **Frontend:**
+  - Extended `frontend/src/api/types.ts` with `RootCauseLabel`, `ROOT_CAUSE_NAMES` (plain-language names: `"Missing fact"`, `"Wrong language"`, `"Leaked instruction"`, `"Empty reply"`, `"Unsupported claim"`, `"Availability / latency"`, `"Config or infra error"`, `"Other"`), and optional `root_causes?: RootCausesReport` on `ComparisonReport`.
+  - Updated `frontend/src/components/ComparisonReportView.tsx` (used by both Compare and Gate pages) to show counts per cause (baseline, candidate, change), mark `grew_most`, and list failed cases with root-cause tags and `failed_checks`. Older reports without `root_causes` render cleanly.
+  - Updated `frontend/src/mocks/data.ts`, `frontend/src/test/ComparePage.test.tsx`, and `frontend/src/test/GateAndAuth.test.tsx`.
+- **Tests & build:** `npm test` -> `Test Files 6 passed (6), Tests 34 passed (34)` (6.50s); `npm run build` -> `dist/assets/index-DcHwKmjI.js 216.83 kB | built in 1.49s`.
+- Updated `docs/STATUS.md` (`T12a` -> `done`, `T12c` -> `review`).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 6 passed (6), Tests 34 passed (34)`
+- `cd frontend && npm run build` -> `dist/assets/index-DcHwKmjI.js 216.83 kB | built in 1.49s`
+- New env vars: none.
+
 ## 2026-12-24 21:40, Claude Code, T12a
 
 Done: a `root_cause` for every failed case of a comparison, counts per cause, and the cause that grew most. Shown in the comparison report, and in the gate's text, JSON and markdown output. Rules in `docs/API.md` ("Root causes"). No migration and no LLM call.

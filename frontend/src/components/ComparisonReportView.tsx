@@ -3,7 +3,12 @@ import {
   ComparisonMetric,
   ComparisonReport,
   ComparisonVerdict,
+  ROOT_CAUSE_NAMES,
 } from "../api";
+
+function rootCauseLabel(code: string): string {
+  return ROOT_CAUSE_NAMES[code] ?? code.replace(/_/g, " ");
+}
 
 export function formatPct(value: number | null): string {
   if (value === null || Number.isNaN(value)) return "—";
@@ -253,6 +258,128 @@ export function ComparisonReportView({
           </ul>
         )}
       </div>
+
+      {report.root_causes && (
+        <div className="compare-section" data-testid="root-causes-section">
+          <h3>
+            Root causes{" "}
+            {report.root_causes.grew_most && (
+              <span
+                className="badge badge-failed"
+                data-testid="root-cause-grew-most"
+              >
+                Grew most: {rootCauseLabel(report.root_causes.grew_most)}
+              </span>
+            )}
+          </h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Cause</th>
+                  <th>Baseline</th>
+                  <th>Candidate</th>
+                  <th>Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.keys({
+                  ...report.root_causes.baseline,
+                  ...report.root_causes.candidate,
+                  ...report.root_causes.change,
+                }).map((cause) => {
+                  const baseCount = report.root_causes!.baseline[cause] ?? 0;
+                  const candCount = report.root_causes!.candidate[cause] ?? 0;
+                  const delta = report.root_causes!.change[cause] ?? 0;
+                  const isTop = report.root_causes!.grew_most === cause;
+                  return (
+                    <tr
+                      key={cause}
+                      className={isTop ? "row-error" : ""}
+                      data-testid={`root-cause-row-${cause}`}
+                    >
+                      <td>
+                        {rootCauseLabel(cause)}
+                        {isTop && (
+                          <span
+                            className="badge badge-failed"
+                            style={{ marginLeft: "0.45rem" }}
+                          >
+                            grew most
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono">{baseCount}</td>
+                      <td className="mono">{candCount}</td>
+                      <td
+                        className={`mono ${
+                          delta > 0 ? "text-error" : ""
+                        }`}
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {report.root_causes.cases.length > 0 && (
+            <div className="compare-section">
+              <h4>Failed cases by root cause</h4>
+              <div className="table-wrap">
+                <table data-testid="root-causes-cases-table">
+                  <thead>
+                    <tr>
+                      <th>Test Case</th>
+                      <th>Category</th>
+                      <th>Baseline root cause</th>
+                      <th>Candidate root cause</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.root_causes.cases.map((c) => (
+                      <tr key={c.test_case_id}>
+                        <td className="mono">{c.test_case_id}</td>
+                        <td className="mono">{c.category ?? "—"}</td>
+                        <td>
+                          {c.baseline ? (
+                            <span>
+                              <span className="badge badge-incomplete">
+                                {rootCauseLabel(c.baseline.root_cause)}
+                              </span>{" "}
+                              <span className="mono muted small-note">
+                                ({c.baseline.failed_checks.join(", ")})
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td>
+                          {c.candidate ? (
+                            <span>
+                              <span className="badge badge-failed">
+                                {rootCauseLabel(c.candidate.root_cause)}
+                              </span>{" "}
+                              <span className="mono muted small-note">
+                                ({c.candidate.failed_checks.join(", ")})
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="compare-section" data-testid="latency-section">
         <h3>
