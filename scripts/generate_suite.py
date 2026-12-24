@@ -8,7 +8,7 @@ The last one makes no new questions and no LLM call: it copies a suite that was
 made from this seed file, with the expected values of today's generator.
 
 Run it with no fault switched on: cases the app fails are treated as suspect.
-Exit code 0 on success, 1 on failure.
+Exit code 0 on success, 1 on failure or if the daily message limit ended it early.
 """
 
 import argparse
@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
+from app.adapters.base import NotSent  # noqa: E402
+from app.core.allowance import estimate  # noqa: E402
 from app.core.repository import PostgresRepository  # noqa: E402
 from app.core.runner import build_adapter  # noqa: E402
 from app.db import close_pool, open_pool  # noqa: E402
@@ -37,7 +39,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--app-id", required=True)
     parser.add_argument("--seed-file", help="markdown or JSON with facts the app should know")
     parser.add_argument("--categories", help=f"comma separated, from: {', '.join(CATEGORIES)}")
-    parser.add_argument("--size", type=int, default=240)
+    parser.add_argument("--size", type=int, default=240,
+                        help="the most questions the app gets, replacements included")
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--name", help="suite name")
     parser.add_argument("--keep-suspect", action="store_true")
@@ -75,6 +78,10 @@ def main(argv: list[str] | None = None, repo=None, client=None,
             repo = PostgresRepository()
         suite_id = create_suite_shell(repo, args.app_id, args.name, options)
         print(f"suite_id={suite_id}", flush=True)
+        today = estimate(repo, repo.get_app(args.app_id), options.size)
+        if not today["fits_today"]:
+            print(f"warning: this may send {options.size} messages, but only {today['left_today']} of "
+                  f"the {today['daily_limit']} for today are left", file=sys.stderr)
         meta = asyncio.run(fill_suite(repo, suite_id, options, client, adapter_factory))
         Path(args.review).write_text(meta["review"], encoding="utf-8")
         print(f"included={meta['included']} suspect={meta['suspect']} path={meta['path']} "
@@ -83,8 +90,10 @@ def main(argv: list[str] | None = None, repo=None, client=None,
         for warning in meta["warnings"]:
             print(f"warning: {warning}", file=sys.stderr)
         print(f"review file: {args.review}")
+        if meta["incomplete"]:
+            raise GeneratorError(repo.get_suite(suite_id)["generation_error"])
         return 0
-    except GeneratorError as exc:
+    except (GeneratorError, NotSent) as exc:
         print(f"error: {exc}", file=sys.stderr)
     except Exception as exc:  # a message could hold a URL or a key
         print(f"error: unexpected {type(exc).__name__}", file=sys.stderr)

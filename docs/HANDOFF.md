@@ -2,6 +2,67 @@
 
 Newest first.
 
+## 2026-12-25 02:25, Claude Code, T17
+
+Done: the platform can now test chatbots other than the demo apps. The README has a guide with commands ("Connect your own chatbot"), and `docs/API.md` has the details ("Connecting a chatbot (T17)").
+
+| Part | What is new |
+|---|---|
+| Size of a suite | `size` is the most questions the app gets while a suite is made, replacements included. `--size 60` used to make 129 cases. Now it asks 60 questions and makes 52 to 57 cases. The review names every check that has too few |
+| Estimate | `GET /estimate` says how many messages a suite or a run will send, and whether they fit into today |
+| Daily message limit | 100 a day for a new app, none on localhost unless one is set. All servers and the command line share it. Every request counts, also retries, warm-ups and connection tests. At the limit a job ends as incomplete with the reason. Unsent questions have no result, so they never count as failures |
+| Connection settings | `GET` and `POST /apps/{id}/connection`: JSON template, path of the reply, how the key is sent, more headers, messages at the same time, messages a minute, time limit. Without settings everything works as before |
+| Connection test | `POST /apps/{id}/connection/test` sends one message and says in plain words what is wrong |
+| Other correct wordings | `Key: 30 days \| one month` in a seed file: one of them is enough |
+
+- Migration 010 (`apps.daily_limit`, table `app_usage`). No new rule version.
+- Question 18 is new. T15 and T16 flipped to done.
+
+**Check with stand-in chatbots.** Local programs, two API servers and a temporary Postgres. For each of them, a suite of 20 questions and one run sent exactly 40 messages together, and the platform counted the same number.
+
+| Stand-in | Suite | Run | What else was checked |
+|---|---|---|---|
+| OpenAI-style | 3 s | 4 s | The test explains a missing key, a wrong key, six kinds of wrong address, a refused format, a reply that is somewhere else (it lists the fields) and a streamed reply. The gate passes the same bot and blocks one with wrong facts |
+| `x-api-key`, Anthropic-style | 4 s | 3 s | The test explains a key in the wrong header and a missing version header |
+| 5 messages a minute | 237 s | 249 s | Never more than 5 in 60 seconds, no HTTP 429 |
+| 40 seconds for a reply | 161 s | 83 s | With the default settings the test says `too_slow`. With `timeout_s` 60 and `max_parallel` 10 every reply arrives |
+| as the demo apps, with a daily limit | 4 s | 3 s | With 30 messages left, two servers and the command line started together. They sent exactly 30, and all three jobs ended as incomplete with the reason |
+
+**Demo apps: same results, same speed.** "Before" is `main` without T17.
+
+| Check | Before | T17 |
+|---|---|---|
+| Run of 211 questions on Supabase, twice | 32.3 and 33.9 s | 31.4 and 33.1 s |
+| Local runs of 208, 211 and 232 questions | 1.25, 1.32, 1.38 s | 1.17, 1.25, 1.38 s |
+| Local new suites of 240 questions | 1.30, 1.33, 1.41 s | 1.32, 1.42, 1.30 s |
+
+- All 649 replies of the three apps are the same as in the stored runs. Six gates (no fault and one fault per app) give the same verdicts and reasons as in T15.
+- Newly made suites, without an LLM: no fault passes, and all 17 faults block.
+
+Changed on Supabase (no LLM calls, nothing deleted): migration 010, 3 app versions named `T17 check`, 10 runs with 1 repeat, 6 gate results, and the message counts of the three demo apps.
+
+Test result: 677 passed (70 + 78 + 498 + 31 in four parallel parts, the 31 on a real local Postgres). I broke 117 of the new rules on purpose, one at a time. Three went unnoticed at first; with more tests, all are noticed.
+
+Not done / known issues:
+- **No real chatbot was tested**, only stand-ins. Streamed replies, conversations of several turns and a key inside the address are not supported.
+- A run that reaches the daily limit cannot be continued the next day, and the gate blocks it (question 18).
+- 20 questions show only large changes. With 100 messages a day, a suite of 33 questions is the largest that a run with 3 repeats can finish.
+- The limit belongs to one entry in `apps`. Two entries for the same chatbot have a limit each.
+- For mock_app, a suite made without an LLM has few facts in Tamil and Hindi, so `wrong_language` blocks only as `inconclusive`. That was the same before T17.
+
+Next agent must know:
+- Migration 010 is already on Supabase. Any other database needs `scripts/apply_migration.py` before this code runs on it.
+- **API servers with older code do not count messages and do not stop at the limit.** Restart them after the merge.
+- Code that sends something to an app must go through `counted(...)` in `core/allowance.py`. `NotSent` means that the question was not asked: never store it as a result.
+- `FakeRepository` is not thread-safe. Put a lock around it in checks with several hundred results.
+
+Requests to other agent (Antigravity):
+1. A form for the connection settings with a "Test connection" button. `message` can be shown as it is. If `problem` is `reply_not_found`, offer `fields` as choices for `response.reply`. The address, `health_url` and the name of the key variable are never returned, so show them as empty fields that keep their value if left empty. The test can take as long as `timeout_s`, which may be longer than the dashboard's 60 seconds.
+2. Before a suite or a run starts, show the number from `GET /estimate`, and warn if `fits_today` is false.
+3. New suite form: the size is now "Most questions sent". Its default of 240 is over the limit of a new app, so suggest at most `left_today`.
+4. Show `error` and `incomplete` of a run and of `GET /suites/{id}/generation`. A suite that ended as incomplete has the status `failed`, but the cases it has can be used.
+5. Cases page: an entry of `must_contain` can be a list. Now it shows as "30 days,one month", which looks like two requirements. Better: "30 days or one month".
+
 ## 2026-12-25 01:30, Claude Code, T16
 
 Done:

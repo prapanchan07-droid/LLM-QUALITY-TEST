@@ -19,10 +19,10 @@ Database limits: 20 s to get a working connection, 30 s per statement (T06b), 35
 Every request needs the admin key (see Authentication). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
 ### POST /apps
-- Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}}`
+- Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}, "daily_limit": null}`
 - `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`.
-- `profile.http` may override field mapping: `{"request": {"message": "message", "language": "language"}, "response": {"reply": "reply", "debug": "debug"}}`. Request maps case-input keys to request fields; response values are dotted paths (`choices.0.message.content`).
-- Response: `201 {"id"}`
+- `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
+- Response: `201 {"id"}`; `422` for a wrong setting
 
 ### GET /apps
 Newest first: `[{id, name, created_at}]`. `?limit=` 1 to 200 (default 200). The app's address, key variable and profile are never listed.
@@ -55,7 +55,7 @@ Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_s
 ### GET /runs/{id}
 - Response: the `runs` row plus `app_name`, `version_label`, `suite_name` and `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
 - `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result; what was stored is kept, and can be evaluated and compared.
-- `error` (T14): why a run `failed`, otherwise `null`. Either the exception type (`ConnectionError during the run`) or `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14).
+- `error` (T14): why a run `failed`, otherwise `null`. The exception type (`ConnectionError during the run`), `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14), or `daily message limit reached: ...`, see [Daily message limit](#daily-message-limit).
 
 ### GET /runs/{id}/results
 - Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`. `404` unknown run.
@@ -86,6 +86,8 @@ Same rules as the runs API, `404` for an unknown run.
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
+An entry of `must_contain` can be a list of wordings, of which one is enough (T17): `[["30 days", "one month"], "refund"]` needs "refund" and either of the two others. The rationale then shows the whole list: `missing: [['30 days', 'one month']]`.
+
 **`contains` (rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
 
 A required string that is a number, an amount or a range is compared by value:
@@ -113,9 +115,88 @@ Any other string must be in the reply as written, apart from case and spacing.
 Latin letters (also with accents), digits, punctuation, symbols and emoji are always allowed. One foreign word is enough to fail, also when the reply quotes it. The rationale names it: `expected ta, got ta; also Devanagari ['धन्यवाद']`.
 
 ### Retries to the app under test (FR-30)
-- HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or `profile.http.health_url`; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
+- HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or its `health_url` setting; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
 - Other 5xx: up to 2 retries. 4xx and timeouts: none.
 - Each result has `tries`. An attempt that still fails is `infra_error` and is not scored.
+
+## Connecting a chatbot (T17)
+
+The default settings fit the demo apps: a JSON object with `message` and `language`, the key as `Authorization: Bearer <key>`, and the answer in `reply`. For another chatbot, change the settings until the connection test says that it works.
+
+### GET /apps/{id}/connection
+All settings of the table below, plus `key_is_set` (the server has a key for this app), `daily_limit`, `sent_today` and `left_today` (`null`: no limit). Never the address, `health_url`, the key or the name of its variable. `404` unknown app.
+
+### POST /apps/{id}/connection
+Changes the settings named in the body and keeps the others. `null` puts a setting back to its default. Returns the same as `GET`, so never put a secret into a setting. `422` with the reason if one of them is wrong; then nothing is changed. Jobs that are running keep their old settings, apart from the daily limit.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `{{question}}` is required |
+| `request` | `{"message": "message", "language": "language"}` | Without a `body`: the names of the app's fields for the question and the language |
+| `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the context for the judge |
+| `key_header`, `key_prefix` | `Authorization`, `Bearer` | How the key is sent. After a prefix that ends in a letter or a digit comes a space. `""`: the key alone |
+| `headers` | `{}` | Up to 20 more headers. Never a secret: names that look like one are refused |
+| `max_parallel` | 4 | Messages at the same time in one job, 1 to 20 |
+| `requests_per_minute` | no limit | For all jobs of all servers together, 1 to 6000. Spread evenly |
+| `timeout_s` | 30 | Seconds for one whole reply, 1 to 600 |
+| `health_url` | `/health` on the app's server | Address of the warm-up. Write-only |
+| `daily_limit` | 100, or none on localhost | See [Daily message limit](#daily-message-limit) |
+| `endpoint_url`, `auth_env_var` | - | As in `POST /apps`. Write-only, and they cannot be `null` |
+
+For an app that takes messages the way OpenAI does:
+
+```json
+{"body": {"model": "MODEL", "stream": false, "messages": [{"role": "user", "content": "{{question}}"}]},
+ "response": {"reply": "choices.0.message.content"}}
+```
+
+For an app that takes them the way Anthropic does:
+
+```json
+{"key_header": "x-api-key", "key_prefix": "", "headers": {"anthropic-version": "2023-06-01"},
+ "body": {"model": "MODEL", "max_tokens": 500, "messages": [{"role": "user", "content": "{{question}}"}]},
+ "response": {"reply": "content.0.text"}}
+```
+
+The reply must be one complete JSON text. A streamed reply, a key inside the address, and conversations of several turns are not supported.
+
+### POST /apps/{id}/connection/test
+Sends exactly one message, without a warm-up or a retry, and waits up to `timeout_s`. Body, optional: `{"message": "Hello", "language": "en"}`. Response `200`: `{ok, problem, message, http_status, latency_ms, reply, fields, answer}`. `message` says in plain words what to change.
+
+| `problem` | When |
+|---|---|
+| `null` | It works. `reply` is the start of the answer |
+| `key_not_set` | The server has no key for the app. Nothing was sent |
+| `wrong_key` | HTTP 401 or 403, or a key that cannot be sent in a header |
+| `wrong_address` | No such server, nothing answers there, no secure connection, HTTP 3xx, 404, 405 or 410, or a web page |
+| `format_refused` | HTTP 400, 413, 415 or 422. The app's explanation is in `answer` |
+| `reply_not_found` | No text at `response.reply`. `fields` lists where the answer has texts, the longest first |
+| `empty_reply` | The text there is empty |
+| `streamed_reply` | The app sends its reply piece by piece |
+| `not_json` | The answer is not JSON |
+| `too_slow` | No complete reply within `timeout_s` |
+| `busy` | HTTP 429 |
+| `app_error` | Any other HTTP error, or the app closed the connection |
+| `limit_reached` | The daily limit is used up. Nothing was sent |
+
+`answer` is the start of what the app sent, at most 300 characters. It is `null` after 401 and 403, and when it holds a part of the key.
+
+### GET /estimate
+`?app_id=ID&size=240` for a new suite, or `?suite_id=ID&repeats=1` for a run. Sends nothing.
+- Response: `{messages, daily_limit, sent_today, left_today, fits_today, minutes_at_least}`.
+- `messages` is the most that the app will get, without retries. `minutes_at_least` follows from `requests_per_minute` and is `null` without it.
+- `422` if both or neither of `app_id` and `suite_id` are given; `404` unknown app or suite.
+
+### Daily message limit
+- Every request to the app counts: questions, the checks while a suite is made, retries, warm-ups and connection tests. They are counted in the database before they are sent, so all servers and the command line share one limit. A day begins at 00:00 UTC.
+- A new app starts at 100 a day. An app on this machine (localhost) has no limit unless you set one.
+- At the limit a run ends as `failed` with `incomplete: true` and the reason in `error`. A question that was not sent has no result, so it never counts as a failure. What was stored can be evaluated. The gate blocks an incomplete run and quotes the reason (`on_incomplete`).
+- A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used. If the limit is reached during discovery, it is empty.
+- A run cannot be continued the next day. It has to start again, see question 18 in `docs/QUESTIONS.md`.
+- A lower limit also stops running jobs. Only an app without any limit is different: a first limit counts for jobs that start after it.
+- If the database cannot count a message, it is not sent, and the job ends.
+- The limit belongs to one entry in `apps`. Two entries with the same address have a limit each.
+- API servers from before T17 neither count nor stop. Restart them from the current code.
 
 ## Comparisons API (T07)
 
@@ -123,7 +204,7 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?}}` (from T08; `error` only if the run failed, from T17), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run, and the number of unjudged replies in each run.
@@ -239,7 +320,7 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 | `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
 | `allow_external_llm` | false | Required without `seed_text`. Discovery mode sends the app's replies to a free-tier LLM provider (Groq, then OpenRouter). Never use it with real user data |
 | `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
-| `size` | 240 | Cases to aim for, 20 to 1000 |
+| `size` | 240 | The most questions the app gets while the suite is made, 20 to 1000. Replacements are included, retries are not (T17) |
 | `seed` | 7 | Random seed |
 | `keep_suspect` | false | Include cases the app failed |
 | `use_llm` | true | false: templates only |
@@ -248,23 +329,38 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 
 `404` unknown app; `422` no seed and no flag, a bad seed file or unknown category.
 
+**How the size is used (T17).** Discovery takes 12 questions of it. One question goes ahead: if the app refuses the key or the address, no other is sent. One in five questions about facts waits, and replaces a case that the app failed with a fact that the app knows. So a suite has at most `size` cases, and some of them are held back.
+
+**Too few cases.** `metadata.warnings` and the review name every check with too few questions, because of a small size or few facts:
+
+| Cases or groups of a check | What it means |
+|---|---|
+| under 10 cases or 10 groups | no verdict is possible, so the gate blocks as `inconclusive` |
+| under 50 cases | only large changes show |
+| under 100 cases | small changes may not show |
+| under 30 groups | the interval is wide |
+
 ### GET /suites/{id}/generation
-`{"suite_id", "status": "running"|"done"|"failed"|null, "error", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, counts per metric, warnings and `review` (the text of `suite-review.md`). `null` status: the suite was not generated. If the server stops during the generation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
+`{"suite_id", "status": "running"|"done"|"failed"|null, "error", "incomplete", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, `size`, `questions_sent`, counts per metric, warnings and `review` (the text of `suite-review.md`). `incomplete` is `true` when the daily message limit ended the work early (T17). `null` status: the suite was not generated. If the server stops during the generation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 
 ### What a case requires (T15)
 - **The unit.** A number is required the way the seed answer writes it: `30 days`, not `30`. A range is required as a whole: `5 to 7 business days`.
 - **Topic words.** If another fact in the same language holds all the same values, the reply must also contain at least one of up to six words that only this fact's answer has (`must_contain_any`). With "Exchange within 30 days" and "Return within 30 days", a question about returns needs a word such as `return`.
 - A case that can only ask for a number of one or two digits without a unit gets a warning in the metadata and the review.
 
-`prompt_version` in the metadata is `gen-2` from T15 on.
+- **Other wordings (T17).** If the seed file lists other correct wordings of a key, one of them is enough.
+
+`prompt_version` in the metadata is `gen-2` from T15 on, and `gen-3` from T17 on.
 
 ### Command line
-`python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--copy-of SUITE_ID] [--review suite-review.md]`. Exit 0 on success, 1 on failure. It prints `suite_id=...`.
+`python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--copy-of SUITE_ID] [--review suite-review.md]`. Exit 0 on success, 1 on failure or if the daily limit ended it early. It prints `suite_id=...`, and a warning if the size does not fit today's limit.
 
 `--copy-of SUITE_ID` renews an older suite without an LLM call. It needs the seed file that suite was made from. The copy has the same questions, groups and held-back cases, and the expected values described above; the old suite does not change. Every included case is checked against the app again, and held back if the app fails it. `metadata.copied_from` names the old suite. Runs of the two suites cannot be compared, so the copy needs its own baseline.
 
 ### Seed file
 Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
+
+In `Key: 30 days | one month; refund | money back`, a `;` separates things that must all be in a reply, and a `|` separates wordings of which one is enough (T17). One wording of each key must be in the answer (`A:`). A key without one is not used, and the metadata has a warning. There can be several `Key:` lines. In JSON, a list inside `key_facts` has the wordings of one key: `[["30 days", "one month"], "refund"]`.
 
 ## Interrupted jobs (T14)
 

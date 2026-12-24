@@ -48,10 +48,16 @@ def _retry_dropped(method):
 
 
 class Repository(Protocol):
-    def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict) -> str: ...
+    def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict,
+                   daily_limit: int | None = None) -> str: ...
+    def update_app(self, app_id: str, fields: dict) -> None: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
     def list_apps(self, limit: int) -> list[dict]: ...
+    def messages_today(self, app_id: str) -> int: ...
+    def add_messages(self, app_id: str, count: int) -> None: ...
+    def claim_messages(self, app_id: str, wanted: int, default_limit: int | None,
+                       seconds_between: float) -> dict | None: ...
     def create_version(self, app_id: str, label: str, notes: str | None) -> str: ...
     def list_versions(self, app_id: str) -> list[dict]: ...
     def get_version(self, version_id: str) -> dict | None: ...
@@ -115,6 +121,30 @@ def _named(baseline: str, candidate: str) -> str:
     )
 
 
+_UTC_DAY = "(now() at time zone 'utc')::date"
+# A claim and its answer in one statement: whoever comes second waits for the row
+# and then sees the first claim. `sent` never passes the limit, and a new day
+# starts at 0. The limit is read each time, so lowering it stops running jobs.
+_CLAIM = f"""
+with a as (
+    select id, coalesce(daily_limit, %(default)s::integer) as most, {_UTC_DAY} as today,
+           %(gap)s * interval '1 second' as gap
+    from apps where id = %(app)s
+)
+insert into app_usage as u (app_id, day, granted, sent, next_at)
+select a.id, a.today, g.n, g.n, clock_timestamp() + g.n * a.gap
+from a, lateral (select least(%(wanted)s, a.most) as n) g
+on conflict (app_id) do update set (day, granted, sent, next_at) = (
+    select greatest(u.day, a.today), g.n, before.sent + g.n,
+           greatest(u.next_at, clock_timestamp()) + g.n * a.gap
+    from a,
+         lateral (select case when u.day >= a.today then u.sent else 0 end as sent) before,
+         lateral (select greatest(0, least(%(wanted)s, a.most - before.sent)) as n) g
+)
+returning granted, sent, (select most from a) as limit,
+    greatest(0, extract(epoch from next_at - clock_timestamp()) - granted * %(gap)s)::float8 as wait_s
+"""
+
 _ONE_COMPARISON = (f"select c.*, {_NAMES} from comparison_reports c"
                    + _named("c.run_a_id", "c.run_b_id") + "where c.id = %s")
 
@@ -172,11 +202,49 @@ class PostgresRepository:
         except UniqueViolation:
             raise DuplicateError(table) from None
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile):
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None):
         return self._insert("apps", {
             "name": name, "endpoint_url": endpoint_url,
-            "auth_env_var": auth_env_var, "profile": profile,
+            "auth_env_var": auth_env_var, "profile": profile, "daily_limit": daily_limit,
         })
+
+    @_retry_dropped
+    def update_app(self, app_id, fields):
+        """`fields`: endpoint_url, auth_env_var, profile or daily_limit."""
+        columns = ", ".join(f"{name} = %s" for name in fields)
+        with connection() as conn:
+            conn.execute(
+                f"update apps set {columns} where id = %s",
+                (*(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()), app_id),
+            )
+
+    # Messages to the app under test: see app/core/allowance.py.
+
+    def messages_today(self, app_id):
+        row = self._one(
+            f"select sent from app_usage where app_id = %s and day >= {_UTC_DAY}", (app_id,))
+        return row["sent"] if row else 0
+
+    @_retry_dropped
+    def add_messages(self, app_id, count):
+        """Count what was sent to an app without a limit."""
+        with connection() as conn:
+            conn.execute(
+                "insert into app_usage as u (app_id, day, granted, sent, next_at) "
+                f"values (%s, {_UTC_DAY}, 0, %s, now()) on conflict (app_id) do update set "
+                "day = greatest(u.day, excluded.day), sent = excluded.sent + "
+                "case when u.day >= excluded.day then u.sent else 0 end",
+                (app_id, count),
+            )
+
+    @_retry_dropped  # a repeat can only count too many, never too few
+    def claim_messages(self, app_id, wanted, default_limit, seconds_between):
+        """{"granted", "sent", "limit", "wait_s"}: how many of `wanted` may be sent,
+        the first of them in `wait_s` seconds. None if there is no such app."""
+        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return cur.execute(_CLAIM, {
+                "app": app_id, "wanted": wanted, "default": default_limit,
+                "gap": seconds_between}).fetchone()
 
     def get_app(self, app_id):
         return self._one("select * from apps where id = %s", (app_id,))

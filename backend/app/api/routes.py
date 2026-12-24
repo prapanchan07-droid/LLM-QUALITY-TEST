@@ -2,12 +2,18 @@
 
 Authentication is in app/api/auth.py and covers every route."""
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
-from app.adapters.http_chat import check_auth_env_var
+from app.adapters.base import NotSent
+from app.adapters.connection_check import result, try_out
+from app.adapters.http_chat import check_auth_env_var, scrub
+from app.adapters.settings import changed, connection
+from app.config import get_secret
+from app.core.allowance import counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
     DEFAULT_MIN_EFFECT,
@@ -25,7 +31,7 @@ from app.core.runner import (
     is_incomplete,
 )
 from app.db import open_pool
-from app.generator.build import Options, create_suite_shell, fill_in_background
+from app.generator.build import MAX_SIZE, MIN_SIZE, Options, create_suite_shell, fill_in_background
 from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
 
@@ -42,11 +48,15 @@ def get_adapter_factory() -> AdapterFactory:
     return build_adapter
 
 
+MAX_DAILY_LIMIT = 1_000_000
+
+
 class AppIn(BaseModel):
     name: str = Field(min_length=1)
     endpoint_url: HttpUrl
     auth_env_var: str
     profile: dict = Field(default_factory=dict)
+    daily_limit: int | None = Field(None, ge=0, le=MAX_DAILY_LIMIT)
 
     @field_validator("auth_env_var")
     @classmethod
@@ -68,10 +78,28 @@ class RunIn(BaseModel):
     config: dict = Field(default_factory=dict)
 
 
+def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> dict:
+    """The connection settings after a change, or 422 with the reason."""
+    if not isinstance(changes, dict):
+        raise HTTPException(422, "profile.http must be an object")
+    try:
+        settings = changed(stored, changes)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    key = get_secret(auth_env_var) or ""
+    if len(key) >= 8 and scrub(settings, key) != settings:
+        raise HTTPException(422, "the settings hold the app's key. Take it out: the platform reads the "
+                                 "key from the environment and sends it in key_header")
+    return settings
+
+
 @router.post("/apps", status_code=201)
 def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
+    profile = body.profile
+    if profile.get("http"):
+        profile = {**profile, "http": _checked_settings({}, profile["http"], body.auth_env_var)}
     app_id = repo.create_app(
-        body.name, str(body.endpoint_url), body.auth_env_var, body.profile
+        body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit
     )
     return {"id": app_id}
 
@@ -84,9 +112,101 @@ def get_apps(
     return repo.list_apps(limit)
 
 
-def _require_app(repo: Repository, app_id: UUID) -> None:
-    if repo.get_app(str(app_id)) is None:
+def _require_app(repo: Repository, app_id: UUID) -> dict:
+    app = repo.get_app(str(app_id))
+    if app is None:
         raise HTTPException(404, "app not found")
+    return app
+
+
+def _connection(repo: Repository, app: dict) -> dict:
+    """The settings in full. Never the address, the key or its variable's name."""
+    key = get_secret(app["auth_env_var"])
+    settings = connection(app).model_dump(mode="json", exclude={"health_url"})
+    return {**scrub(settings, key or ""), "key_is_set": bool(key), **limits(repo, app)}
+
+
+@router.get("/apps/{app_id}/connection")
+def get_connection(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    return _connection(repo, _require_app(repo, app_id))
+
+
+class ConnectionIn(BaseModel):
+    """What is left out stays as it is. All other fields are connection settings
+    (app/adapters/settings.py)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    endpoint_url: HttpUrl | None = None
+    auth_env_var: str | None = None
+    daily_limit: int | None = Field(None, ge=0, le=MAX_DAILY_LIMIT)
+
+    @field_validator("endpoint_url", "auth_env_var")
+    @classmethod
+    def _not_empty(cls, value):
+        if value is None:
+            raise ValueError("it cannot be removed")
+        return check_auth_env_var(value) if isinstance(value, str) else value
+
+
+@router.post("/apps/{app_id}/connection")
+def post_connection(
+    app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository)
+) -> dict:
+    app = _require_app(repo, app_id)
+    fields = {name: str(value) if name == "endpoint_url" else value
+              for name, value in body.model_dump(include=body.model_fields_set).items()
+              if name in ConnectionIn.model_fields}
+    if body.model_extra:
+        profile = app.get("profile") or {}
+        variable = fields.get("auth_env_var", app["auth_env_var"])
+        fields["profile"] = {
+            **profile, "http": _checked_settings(profile.get("http"), body.model_extra, variable)}
+    if fields:
+        repo.update_app(str(app_id), fields)
+    return _connection(repo, {**app, **fields})
+
+
+class MessageIn(BaseModel):
+    message: str = Field("Hello", min_length=1, max_length=2000)
+    language: str = Field("en", max_length=20)
+
+
+@router.post("/apps/{app_id}/connection/test")
+async def post_connection_test(
+    app_id: UUID,
+    body: MessageIn | None = None,
+    repo: Repository = Depends(get_repository),
+    factory: AdapterFactory = Depends(get_adapter_factory),
+) -> dict:
+    """Send one message. It can take as long as the app's time limit."""
+    app = await asyncio.to_thread(_require_app, repo, app_id)
+    try:
+        async with counted(repo, app, factory) as adapter:
+            return await try_out(adapter, (body or MessageIn()).model_dump())
+    except NotSent as exc:
+        return result("limit_reached", f"Nothing was sent: {exc}.")
+
+
+@router.get("/estimate")
+def get_estimate(
+    app_id: UUID | None = None,
+    size: int = Query(240, ge=MIN_SIZE, le=MAX_SIZE),
+    suite_id: UUID | None = None,
+    repeats: int = Query(1, ge=1, le=20),
+    repo: Repository = Depends(get_repository),
+) -> dict:
+    """Messages that making a suite (`app_id`, `size`) or a run (`suite_id`,
+    `repeats`) would send, without retries. Sends nothing."""
+    if (app_id is None) == (suite_id is None):
+        raise HTTPException(422, "give app_id and size for a new suite, or suite_id and repeats for a run")
+    if app_id:
+        return estimate(repo, _require_app(repo, app_id), size)
+    suite = repo.get_suite(str(suite_id))
+    if suite is None:
+        raise HTTPException(404, "suite not found")
+    cases, _ = repo.page_cases(str(suite_id), excluded=False, limit=1, offset=0)
+    return estimate(repo, repo.get_app(suite["app_id"]), cases * repeats)
 
 
 @router.get("/apps/{app_id}/versions")
@@ -362,9 +482,11 @@ def get_generation(suite_id: UUID, repo: Repository = Depends(get_repository)) -
     suite = repo.get_suite(str(suite_id))
     if suite is None:
         raise HTTPException(404, "suite not found")
+    metadata = suite.get("metadata")
     return {
         "suite_id": str(suite_id),
         "status": suite.get("generation_status"),
         "error": suite.get("generation_error"),
-        "metadata": suite.get("metadata"),
+        "incomplete": bool((metadata or {}).get("incomplete")),
+        "metadata": metadata,
     }

@@ -1,0 +1,148 @@
+"""How to talk to an app: its connection settings, in `apps.profile["http"]` (T17).
+
+Every default is how all apps were called before T17. The API returns these
+settings, so they must not hold a secret. The key comes from the environment only.
+"""
+
+import json
+import re
+from typing import Any
+
+from pydantic import (
+    BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator, model_validator,
+)
+
+# case_input key -> request field, and result part -> dotted path in the reply.
+DEFAULT_REQUEST_MAP = {"message": "message", "language": "language"}
+DEFAULT_RESPONSE_MAP = {"reply": "reply", "debug": "debug"}
+
+PLACEHOLDERS = {"question": "message", "language": "language"}  # -> case_input key
+_PLACEHOLDER = re.compile(r"\{\{\s*(\w*)\s*\}\}")
+MAX_BODY_CHARS = 20_000
+
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}")
+# The HTTP client sets these itself.
+_CLIENT_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection"}
+_SECRET_NAME = re.compile(
+    r"(^|[-_])((api)?key|token|secret|password|auth|authorization|cookies?)([-_]|$)", re.I)
+
+
+def _printable(text: str) -> bool:
+    return text.isascii() and text.isprintable()
+
+
+def _header_name(name: str) -> str:
+    if not _HEADER_NAME.fullmatch(name):
+        raise ValueError("not a valid header name")
+    if name.lower() in _CLIENT_HEADERS:
+        raise ValueError(f"{name} is set by the platform")
+    return name
+
+
+class Connection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # The JSON to send. Without it, a flat object made from `request`.
+    body: dict[str, Any] | None = None
+    request: dict[str, str] = DEFAULT_REQUEST_MAP
+    response: dict[str, str] = DEFAULT_RESPONSE_MAP
+    key_header: str = "Authorization"
+    key_prefix: str = Field("Bearer", max_length=50)
+    headers: dict[str, str] = Field({}, max_length=20)
+    max_parallel: int = Field(4, ge=1, le=20)  # of one job
+    requests_per_minute: int | None = Field(None, ge=1, le=6000)  # of all jobs together
+    timeout_s: float = Field(30, ge=1, le=600)
+    health_url: HttpUrl | None = None  # an address, so the API never returns it
+
+    @field_validator("body")
+    @classmethod
+    def _asks_the_question(cls, body: dict | None) -> dict | None:
+        if body is None:
+            return None
+        text = json.dumps(body, ensure_ascii=False)
+        used = set(_PLACEHOLDER.findall(text))
+        if len(text) > MAX_BODY_CHARS:
+            raise ValueError(f"longer than {MAX_BODY_CHARS} characters")
+        if used - set(PLACEHOLDERS):
+            raise ValueError("the only placeholders are {{question}} and {{language}}")
+        if "question" not in used:
+            raise ValueError("it needs the placeholder {{question}}")
+        return body
+
+    @field_validator("request")
+    @classmethod
+    def _sends_the_question(cls, fields: dict) -> dict:
+        if set(fields) - set(DEFAULT_REQUEST_MAP) or not all(fields.values()):
+            raise ValueError("it maps message and language to the names of the app's fields")
+        if "message" not in fields:
+            raise ValueError("it needs message, which is the question")
+        return fields
+
+    @field_validator("response")
+    @classmethod
+    def _finds_the_reply(cls, paths: dict) -> dict:
+        if set(paths) - set(DEFAULT_RESPONSE_MAP) or not all(paths.values()):
+            raise ValueError("it has reply and debug, each a path such as choices.0.message.content")
+        return DEFAULT_RESPONSE_MAP | paths
+
+    @field_validator("key_header")
+    @classmethod
+    def _valid_name(cls, name: str) -> str:
+        return _header_name(name)
+
+    @field_validator("key_prefix")
+    @classmethod
+    def _valid_prefix(cls, prefix: str) -> str:
+        if not _printable(prefix):
+            raise ValueError("only plain characters are possible in a header")
+        return prefix
+
+    @field_validator("headers")
+    @classmethod
+    def _not_secret(cls, headers: dict) -> dict:
+        for name, value in headers.items():
+            _header_name(name)
+            if _SECRET_NAME.search(name):
+                raise ValueError(f"{name} looks like a secret. Only the app's key may be secret, and "
+                                 "it comes from the environment: see key_header and key_prefix")
+            if not _printable(value) or len(value) > 1000:
+                raise ValueError(f"the value of {name} has characters that a header cannot hold")
+        if len({name.lower() for name in headers}) < len(headers):
+            raise ValueError("a header is given twice")
+        return headers
+
+    @model_validator(mode="after")
+    def _one_key_header(self) -> "Connection":
+        if self.key_header.lower() in {name.lower() for name in self.headers}:
+            raise ValueError(f"{self.key_header} is the header of the key, so it cannot be in headers")
+        return self
+
+
+def connection(app: dict) -> Connection:
+    return Connection(**((app.get("profile") or {}).get("http") or {}))
+
+
+def changed(stored: dict | None, changes: dict) -> dict:
+    """What to store after a change. None puts a setting back to its default.
+    Raises ValueError with a text that does not repeat any value."""
+    merged = {k: v for k, v in {**(stored or {}), **changes}.items() if v is not None}
+    try:
+        return Connection(**merged).model_dump(mode="json", include=set(merged))
+    except ValidationError as exc:
+        raise ValueError("; ".join(
+            f"{'.'.join(map(str, error['loc'])) or 'settings'}: "
+            + error["msg"].removeprefix("Value error, ")
+            for error in exc.errors(include_input=False, include_url=False))) from None
+
+
+def filled(template: Any, case_input: dict) -> Any:
+    """The body for one question. A single pass: a question that itself holds
+    {{language}} is sent as it is."""
+    if isinstance(template, str):
+        return _PLACEHOLDER.sub(
+            lambda found: str(case_input.get(PLACEHOLDERS[found[1]]) or ""), template)
+    if isinstance(template, dict):
+        return {key: filled(value, case_input) for key, value in template.items()}
+    if isinstance(template, list):
+        return [filled(value, case_input) for value in template]
+    return template

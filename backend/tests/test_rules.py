@@ -163,3 +163,24 @@ def test_non_empty_is_on_by_default_and_can_be_off():
     assert [s.metric for s in check(None, "  ", 5)] == ["non_empty"]
     assert check(None, "  ", 5)[0].passed is False
     assert check({"non_empty": False}, "", 5) == []
+
+
+# --- other correct wordings of one value (T17)
+
+@pytest.mark.parametrize("reply, missing", [
+    ("Within 30 days, money back.", None),
+    ("Within one month you get a refund.", None),
+    ("Within 30 days.", "[['refund', 'money back']]"),
+    ("Soon.", "[['30 days', 'one month'], ['refund', 'money back']]"),
+])
+def test_one_wording_of_each_value_is_enough(reply, missing):
+    expected = {"must_contain": [["30 days", "one month"], ["refund", "money back"]]}
+    score = next(s for s in check(expected, reply, 1) if s.metric == "contains")
+    assert score.passed is (missing is None)
+    assert missing is None or score.rationale == f"missing: {missing}"
+
+
+def test_plain_values_and_wordings_can_be_mixed():
+    expected = {"must_contain": ["Visa", ["UPI", "bank app"]]}
+    passed = lambda reply: next(s for s in check(expected, reply, 1) if s.metric == "contains").passed
+    assert passed("Visa or your bank app") and not passed("Your bank app") and not passed("Visa")

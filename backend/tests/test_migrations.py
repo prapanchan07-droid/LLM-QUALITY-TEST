@@ -97,3 +97,11 @@ def test_case_groups_are_added_and_backfilled_for_generated_suites_only():
     assert "add column if not exists group_key text" in sql
     assert sql.count("s.pack = 'generated' and c.group_key is null") == 2
     assert "alter table" in sql and "delete " not in sql
+
+
+def test_010_adds_the_daily_limit_and_changes_no_app():
+    sql = (ROOT / "backend" / "migrations" / "010_real_apps.sql").read_text(encoding="utf-8").lower()
+    assert "add column if not exists daily_limit integer check (daily_limit >= 0)" in sql
+    assert "create table if not exists app_usage" in sql
+    assert "alter table app_usage enable row level security" in sql
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", sql)

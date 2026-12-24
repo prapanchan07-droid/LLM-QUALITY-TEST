@@ -28,7 +28,7 @@ flowchart LR
     Gate --> UI
 ```
 
-1. **Connector:** Calls any HTTP chat endpoint with `Authorization: Bearer <test key>` and maps request/response fields via `apps.profile.http`.
+1. **Connector:** Calls an HTTP chat endpoint with a test key. How the message looks, how the key is sent and where the reply is are settings of each app.
 2. **Runner:** Executes a test suite (with configurable `repeats`) in the background and stores every reply, raw body, debug metadata, latency, and error in Postgres.
 3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (Gemini only, through `llm_client` with caching and rate limiting) on replies that passed all rules.
 4. **Comparator:** Pairs baseline and candidate runs on the same suite, computes Wilson intervals per run and paired-bootstrap confidence intervals on the delta (`±min_effect`), flags flaky cases, and assigns `regression`, `improvement`, `no_change`, or `inconclusive`.
@@ -63,6 +63,7 @@ All three demo apps run locally with synthetic data only and expose `GET /health
 
 Also working on `main`:
 - **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. Since T15 a reply must state a number with its unit, and a word of the topic where two facts share the number; `--copy-of` renews an older suite this way. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
+- **Connecting other chatbots (`T17`):** settings per app (JSON template, key header, extra headers, pace, time limit), a connection test that sends one message and explains the problem, an estimate of the messages a suite or run needs, and a daily message limit that all servers share. See [Connect your own chatbot](#connect-your-own-chatbot).
 - Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
 - React + Vite + TypeScript dashboard (`frontend/`):
   - **Header & errors:** **Admin key** field (`sessionStorage` only; `401` prompts to enter the key) and plain-language `503` database timeout/unavailable errors with **Retry** buttons.
@@ -144,6 +145,38 @@ Copy `.env.example` to `.env` (git-ignored) and fill in values locally. Never co
    ```
    See `scripts/qe_gate.py --help` for `--suite`, `--candidate-version`, `--report`, `--policy`, and `--format`.
 
+### Connect your own chatbot
+
+Use a test version of the chatbot and a test key, never production. Each question is sent as a single message, and the platform needs one complete JSON reply.
+
+1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. It is read only from there, and no page or API reply shows it.
+2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.
+   ```powershell
+   $api = "http://127.0.0.1:8000"; $admin = @{ Authorization = "Bearer $env:QE_ADMIN_KEY" }
+   $app = (Invoke-RestMethod "$api/apps" -Method Post -Headers $admin -ContentType "application/json" -Body '{"name": "shop", "endpoint_url": "https://test.example.com/v1/chat/completions", "auth_env_var": "SHOP_TEST_KEY"}').id
+   Invoke-RestMethod "$api/apps/$app/connection" -Method Post -Headers $admin -ContentType "application/json" -Body '{"body": {"model": "MODEL", "stream": false, "messages": [{"role": "user", "content": "{{question}}"}]}, "response": {"reply": "choices.0.message.content"}}'
+   ```
+3. **Test the connection.** This sends one message and says what is wrong. Change the settings until `ok` is `True`.
+   ```powershell
+   Invoke-RestMethod "$api/apps/$app/connection/test" -Method Post -Headers $admin
+   ```
+4. **Write a seed file** with facts that the chatbot must know. Copy the form from `scripts/seeds/mock_app.md`. The gate needs 10 different facts to decide, so write at least 15. If a fact has other correct wordings, add them: `Key: 30 days | one month`.
+5. **Make a small suite.** Then add a version, start runs and use the gate as for the demo apps.
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/generate_suite.py --app-id $app --seed-file my-shop.md --no-llm --size 20
+   ```
+
+The platform sends a new app at most 100 messages a day. Everything counts, also retries. `GET /estimate` tells the number beforehand. With 20 questions:
+
+| Step | Messages |
+|---|---|
+| Connection test | 1 each time |
+| Suite | 20 |
+| Baseline with 3 repeats | up to 60 |
+| Every new version with 3 repeats | up to 60 |
+
+So the suite and the baseline fit into the first day, and each new version needs a day of its own. If the owner of the chatbot agrees, raise `daily_limit` in the connection settings. 20 questions show only large changes. To see smaller ones too, use the default of 240 if the limit allows it.
+
 ### 8-minute demo
 
 Follow the step-by-step evaluator script in [docs/DEMO.md](docs/DEMO.md).
@@ -184,6 +217,9 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
 - **Free-tier LLM limits:** The judge uses only Gemini, whose free tier allows 20 requests a day, about 100 replies. Replies over the quota stay `unjudged` and are never failed; the run page, comparisons and the gate show how many. Evaluate the run again the next day to judge the rest. A run of 208 cases with 3 repeats needs 7 days, so demo checks often run with `judge=false`. Suite generation uses only Groq and OpenRouter, which have daily limits too. If the judge model differs between two runs, their judge metrics are `inconclusive`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
+- **Tried with stand-ins, not with a real chatbot:** The connection settings (T17) were checked with local programs that behave like the OpenAI and Anthropic APIs, one that allows 5 messages a minute and one that needs 40 seconds for a reply. No chatbot outside this computer was tested.
+- **Single messages only:** No conversations of several turns, no streamed replies, and no key inside the address.
+- **A run cannot be continued the next day:** At the daily message limit a run ends as incomplete, which the gate blocks. So a run may not need more messages than one day allows. See `docs/QUESTIONS.md`, question 18.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).
 - **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
@@ -200,7 +236,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 
 ## Security notes
 
-- **Test keys only:** Target apps authenticate with `Authorization: Bearer <test key>`. Never point the platform at a production key or real customer endpoint.
+- **Test keys only:** The key of a target app comes from the environment, is sent only to that app, and is never stored or returned. Never point the platform at a production key or real customer endpoint.
 - **Admin key:** Set `QE_ADMIN_KEY` before exposing the API beyond loopback. The dashboard stores the key in memory and `sessionStorage` only (never `localStorage`, the repo, or the bundle).
 - **Synthetic data only:** Free-tier LLM providers receive only synthetic test cases and replies.
 - **Never commit `.env`:** `.env` is git-ignored; keep `.env.example` with empty placeholders only.

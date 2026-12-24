@@ -15,6 +15,8 @@ class FakeRepository:
         self.reports, self.comparisons = {}, {}
         self.gates = {}
         self.jobs = {}  # {(kind, target_id): beat_at}
+        self.usage = {}  # {app_id: [day, sent, next_at]}
+        self.today, self.now = 0, 0.0  # a test moves them on
         self._beats = itertools.count()
         self.status_history: list[str] = []
 
@@ -30,11 +32,37 @@ class FakeRepository:
             (r for r in table.values() if all(r[k] == v for k, v in match.items())), None
         )
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile):
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None):
         return self._add(self.apps, dict(
-            name=name, endpoint_url=endpoint_url,
-            auth_env_var=auth_env_var, profile=profile,
+            name=name, endpoint_url=endpoint_url, auth_env_var=auth_env_var,
+            profile=profile, daily_limit=daily_limit,
         ))
+
+    def update_app(self, app_id, fields):
+        self.apps[app_id].update(fields)
+
+    def _usage(self, app_id):
+        row = self.usage.setdefault(app_id, [self.today, 0, 0.0])
+        if row[0] < self.today:
+            row[:2] = [self.today, 0]
+        return row
+
+    def messages_today(self, app_id):
+        return self._usage(app_id)[1]
+
+    def add_messages(self, app_id, count):
+        self._usage(app_id)[1] += count
+
+    def claim_messages(self, app_id, wanted, default_limit, seconds_between):
+        app = self.apps.get(app_id)
+        if app is None:
+            return None
+        limit = default_limit if app.get("daily_limit") is None else app["daily_limit"]
+        row = self._usage(app_id)
+        granted = wanted if limit is None else max(0, min(wanted, limit - row[1]))
+        first = max(row[2], self.now)
+        row[1:] = [row[1] + granted, first + granted * seconds_between]
+        return {"granted": granted, "sent": row[1], "limit": limit, "wait_s": first - self.now}
 
     @staticmethod
     def _listed(rows, *fields):
