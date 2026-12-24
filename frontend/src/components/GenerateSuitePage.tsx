@@ -1,7 +1,8 @@
-import { ChangeEvent, FormEvent, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from "react";
 import {
   ALL_SUITE_CATEGORIES,
   ApiClient,
+  AppListItem,
   SuiteCategory,
   SuiteGenerationStatus,
   formatApiError,
@@ -14,11 +15,10 @@ interface GenerateSuitePageProps {
 
 const POLL_INTERVAL_MS = 5000;
 
-export function GenerateSuitePage({
-  client,
-  mockMode = false,
-}: GenerateSuitePageProps) {
-  const [appId, setAppId] = useState(mockMode ? "app-acme-mock" : "");
+export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
+  const [apps, setApps] = useState<AppListItem[]>([]);
+  const [appId, setAppId] = useState("");
+  const [loadingApps, setLoadingApps] = useState(true);
   const [name, setName] = useState("");
   const [seedText, setSeedText] = useState("");
   const [categories, setCategories] = useState<SuiteCategory[]>([
@@ -36,6 +36,26 @@ export function GenerateSuitePage({
   const [generation, setGeneration] = useState<SuiteGenerationStatus | null>(
     null
   );
+
+  const loadApps = useCallback(async () => {
+    setLoadingApps(true);
+    setError(null);
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length > 0) {
+        setAppId((prev) => prev || list[0].id);
+      }
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to load apps"));
+    } finally {
+      setLoadingApps(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    loadApps();
+  }, [loadApps]);
 
   const isPolling = generation?.status === "running";
 
@@ -90,7 +110,7 @@ export function GenerateSuitePage({
     const trimmedSeed = seedText.trim();
 
     if (!trimmedAppId) {
-      setError("Enter an app ID.");
+      setError("Choose an app.");
       return;
     }
     if (!trimmedSeed && !allowExternalLlm) {
@@ -123,9 +143,11 @@ export function GenerateSuitePage({
     } catch (err: unknown) {
       const message = formatApiError(err, "Failed to start suite generation");
       setError(
-        message === "Enter the admin key"
+        message === "Enter the admin key" ||
+          message.includes("database") ||
+          message.includes("still be working")
           ? message
-          : `${message} The server may still be working — check the suite status by ID in a moment.`
+          : `${message} The server may still be working — check the suite status in a moment.`
       );
     } finally {
       setSubmitting(false);
@@ -143,29 +165,40 @@ export function GenerateSuitePage({
         <h2 id="generate-heading">Generate Suite</h2>
       </div>
 
-      <p className="muted small-note" style={{ marginTop: 0 }}>
-        No app-listing endpoint exists yet in <code>docs/API.md</code>, so enter
-        the target app UUID directly (for example from{" "}
-        <code>scripts/seed_demo.py</code> or <code>POST /apps</code>).
-      </p>
-
       {error && (
         <div className="state-box state-error" role="alert">
-          {error}
+          <span>{error}</span>{" "}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadApps()}
+          >
+            Retry
+          </button>
         </div>
       )}
 
       <form className="gen-form" onSubmit={handleSubmit}>
         <div className="gen-grid">
           <label className="control-label">
-            <span>App ID</span>
-            <input
-              type="text"
-              aria-label="App ID"
-              placeholder="UUID from POST /apps or seed_demo.py"
+            <span>App</span>
+            <select
+              aria-label="App"
               value={appId}
+              disabled={loadingApps}
               onChange={(e) => setAppId(e.target.value)}
-            />
+            >
+              {apps.length === 0 && (
+                <option value="">
+                  {loadingApps ? "Loading apps…" : "No apps found"}
+                </option>
+              )}
+              {apps.map((app) => (
+                <option key={app.id} value={app.id}>
+                  {app.name}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="control-label">
@@ -272,7 +305,7 @@ export function GenerateSuitePage({
           <button
             type="submit"
             className="btn-primary"
-            disabled={submitting || isPolling}
+            disabled={submitting || isPolling || !appId}
           >
             {submitting || isPolling ? "Generating…" : "Generate suite"}
           </button>

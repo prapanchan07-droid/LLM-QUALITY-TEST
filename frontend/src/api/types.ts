@@ -318,7 +318,61 @@ export interface SuiteGenerationStatus {
   metadata: GenerationMetadata | null;
 }
 
+export interface AppListItem {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+export interface AppVersionItem {
+  id: string;
+  label: string;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface SuiteListItem {
+  id: string;
+  name: string;
+  created_at: string;
+  cases: {
+    included: number;
+    excluded: number;
+  };
+  generation_status: "running" | "done" | "failed" | null;
+}
+
+export interface SuiteCaseItem {
+  id: string;
+  category: string;
+  group: string | null;
+  input: Record<string, unknown>;
+  expected: Record<string, unknown>;
+  excluded: boolean;
+  suspect_reason: string | null;
+}
+
+export interface SuiteCasesResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  cases: SuiteCaseItem[];
+}
+
+export interface ListSuiteCasesOptions {
+  excluded?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
 export interface ApiClient {
+  listApps(limit?: number): Promise<AppListItem[]>;
+  listAppVersions(appId: string): Promise<AppVersionItem[]>;
+  listAppSuites(appId: string): Promise<SuiteListItem[]>;
+  listSuiteCases(
+    suiteId: string,
+    options?: ListSuiteCasesOptions
+  ): Promise<SuiteCasesResponse>;
   createApp(payload: CreateAppRequest): Promise<IdResponse>;
   createAppVersion(
     appId: string,

@@ -128,7 +128,16 @@ export function GatePage({ client }: GatePageProps) {
 
       {error && (
         <div className="state-box state-error" role="alert">
-          {error === "Enter the admin key" ? error : `Error: ${error}`}
+          <span>
+            {error === "Enter the admin key" ? error : `Error: ${error}`}
+          </span>{" "}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => loadInitial()}
+          >
+            Retry
+          </button>
         </div>
       )}
 

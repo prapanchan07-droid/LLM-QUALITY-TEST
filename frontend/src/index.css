@@ -686,3 +686,16 @@ th {
   margin: 0;
   font-size: 0.9rem;
 }
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.85rem;
+  font-size: 0.85rem;
+}
+
+.pager-buttons {
+  display: flex;
+  gap: 0.5rem;
+}

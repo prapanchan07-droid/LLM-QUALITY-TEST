@@ -1,5 +1,13 @@
-import { useEffect, useState } from "react";
-import { ApiClient, Run, formatApiError } from "../api";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ApiClient,
+  AppListItem,
+  AppVersionItem,
+  Run,
+  SuiteListItem,
+  formatApiError,
+} from "../api";
+import { formatSuiteLabel } from "./CasesPage";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunsPageProps {
@@ -19,30 +27,73 @@ function formatDate(value: string | null): string {
 
 export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [runs, setRuns] = useState<Run[]>([]);
+  const [apps, setApps] = useState<AppListItem[]>([]);
+  const [versions, setVersions] = useState<AppVersionItem[]>([]);
+  const [suites, setSuites] = useState<SuiteListItem[]>([]);
+  const [selectedAppId, setSelectedAppId] = useState("");
+  const [selectedVersionId, setSelectedVersionId] = useState("");
+  const [selectedSuiteId, setSelectedSuiteId] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [startMessage, setStartMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
-  useEffect(() => {
-    let active = true;
+  const loadRunsAndApps = useCallback(async () => {
     setLoading(true);
     setError(null);
-    client
-      .listRuns()
-      .then((data) => {
-        if (active) setRuns(data);
+    try {
+      const [runData, appData] = await Promise.all([
+        client.listRuns(),
+        client.listApps(),
+      ]);
+      setRuns(runData);
+      setApps(appData);
+      if (appData.length > 0) {
+        setSelectedAppId((prev) => prev || appData[0].id);
+      }
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to load runs"));
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    loadRunsAndApps();
+  }, [loadRunsAndApps, retryTick]);
+
+  useEffect(() => {
+    if (!selectedAppId) {
+      setVersions([]);
+      setSuites([]);
+      setSelectedVersionId("");
+      setSelectedSuiteId("");
+      return;
+    }
+    let active = true;
+    Promise.all([
+      client.listAppVersions(selectedAppId),
+      client.listAppSuites(selectedAppId),
+    ])
+      .then(([vList, sList]) => {
+        if (!active) return;
+        setVersions(vList);
+        setSuites(sList);
+        setSelectedVersionId((prev) =>
+          vList.some((v) => v.id === prev) ? prev : vList[0]?.id ?? ""
+        );
+        setSelectedSuiteId((prev) =>
+          sList.some((s) => s.id === prev) ? prev : sList[0]?.id ?? ""
+        );
       })
-      .catch((err: unknown) => {
-        if (active) {
-          setError(formatApiError(err, "Failed to load runs"));
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch(() => {
+        // Keep selector empty if metadata lookup fails.
       });
     return () => {
       active = false;
     };
-  }, [client]);
+  }, [client, selectedAppId]);
 
   const hasActiveRun = runs.some(
     (r) => r.status === "pending" || r.status === "running"
@@ -67,19 +118,113 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     };
   }, [client, hasActiveRun]);
 
+  async function handleStartRun() {
+    if (!selectedVersionId || !selectedSuiteId) return;
+    setStarting(true);
+    setStartMessage(null);
+    setError(null);
+    try {
+      const created = await client.createRun({
+        app_version_id: selectedVersionId,
+        suite_id: selectedSuiteId,
+      });
+      setStartMessage(`Started run ${created.id} (${created.status}).`);
+      const refreshed = await client.listRuns();
+      setRuns(refreshed);
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to start run"));
+    } finally {
+      setStarting(false);
+    }
+  }
+
   return (
     <section className="panel" aria-labelledby="runs-heading">
       <div className="panel-header">
         <h2 id="runs-heading">Runs</h2>
       </div>
 
+      {!loading && apps.length > 0 && (
+        <div className="controls compare-controls" data-testid="new-run-bar">
+          <label className="control-label">
+            <span>App</span>
+            <select
+              aria-label="Run app"
+              value={selectedAppId}
+              onChange={(e) => setSelectedAppId(e.target.value)}
+            >
+              {apps.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="control-label">
+            <span>Version</span>
+            <select
+              aria-label="Run version"
+              value={selectedVersionId}
+              onChange={(e) => setSelectedVersionId(e.target.value)}
+            >
+              {versions.length === 0 && (
+                <option value="">No versions</option>
+              )}
+              {versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="control-label">
+            <span>Suite</span>
+            <select
+              aria-label="Run suite"
+              value={selectedSuiteId}
+              onChange={(e) => setSelectedSuiteId(e.target.value)}
+            >
+              {suites.length === 0 && <option value="">No suites</option>}
+              {suites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {formatSuiteLabel(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="btn-primary compare-btn"
+            disabled={!selectedVersionId || !selectedSuiteId || starting}
+            onClick={handleStartRun}
+          >
+            {starting ? "Starting…" : "Start run"}
+          </button>
+        </div>
+      )}
+
+      {startMessage && (
+        <div className="state-box state-info" role="status">
+          {startMessage}
+        </div>
+      )}
+
       {loading && <div className="state-box">Loading runs…</div>}
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">
-          {error === "Enter the admin key"
-            ? error
-            : `Error loading runs: ${error}`}
+          <span>
+            {error === "Enter the admin key"
+              ? error
+              : `Error loading runs: ${error}`}
+          </span>{" "}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setRetryTick((t) => t + 1)}
+          >
+            Retry
+          </button>
         </div>
       )}
 

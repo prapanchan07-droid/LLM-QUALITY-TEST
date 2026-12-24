@@ -227,9 +227,26 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">
-          {error === "Enter the admin key"
-            ? error
-            : `Error loading run: ${error}`}
+          <span>
+            {error === "Enter the admin key"
+              ? error
+              : `Error loading run: ${error}`}
+          </span>{" "}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => {
+              setLoading(true);
+              setError(null);
+              loadRunData(() => true)
+                .catch((err: unknown) =>
+                  setError(formatApiError(err, "Failed to load run details"))
+                )
+                .finally(() => setLoading(false));
+            }}
+          >
+            Retry
+          </button>
         </div>
       )}
 
