@@ -31,6 +31,11 @@ describe("ComparePage", () => {
       "baseline 0, candidate 4"
     );
 
+    // Judge models differ between baseline and candidate in cmp-regression.
+    expect(screen.getByTestId("judge-models-diff")).toHaveTextContent(
+      "baseline gemini:gemini-3.6-flash, candidate none"
+    );
+
     // Flaky cases list.
     expect(screen.getByTestId("flaky-cases-list")).toHaveTextContent(
       "tc-return-policy-en"
@@ -101,6 +106,62 @@ describe("ComparePage", () => {
     const banner = await screen.findByTestId("verdict-banner");
     expect(banner).toHaveTextContent("Verdict: no_change");
     expect(banner).toHaveClass("verdict-banner-no_change");
+    // Same judge models -> diff note hidden.
+    expect(screen.queryByTestId("judge-models-diff")).not.toBeInTheDocument();
+  });
+
+  it("shows rule_versions warning and metric notes when runs used different rule versions", async () => {
+    const user = userEvent.setup();
+    const conflictReport: ComparisonReport = {
+      ...MOCK_COMPARISONS_BY_ID["cmp-no-change"],
+      id: "cmp-rule-conflict",
+      verdict: "inconclusive",
+      rule_versions: { baseline: [1], candidate: [2] },
+      judges: {
+        baseline: ["gemini:gemini-2.5-flash"],
+        candidate: ["groq:llama-3.3-70b"],
+      },
+      warnings: [
+        "the scores come from different versions of the rules (baseline 1, candidate 2), so the runs cannot be compared: evaluate both again",
+      ],
+      metrics: {
+        language: {
+          ...MOCK_COMPARISONS_BY_ID["cmp-no-change"].metrics.contains,
+          verdict: "inconclusive",
+          note: "scored with different rule versions",
+        },
+      },
+    };
+    const base = createMockApiClient();
+    const client: ApiClient = {
+      ...base,
+      listComparisons: vi.fn().mockResolvedValue([
+        {
+          id: "cmp-rule-conflict",
+          created_at: conflictReport.created_at,
+          baseline_run_id: conflictReport.baseline_run_id,
+          candidate_run_id: conflictReport.candidate_run_id,
+          verdict: "inconclusive",
+        },
+      ]),
+      getComparison: vi.fn().mockResolvedValue(conflictReport),
+    };
+
+    render(<App client={client} />);
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    await user.click(
+      await screen.findByRole("button", { name: "cmp-rule-conflict" })
+    );
+
+    expect(await screen.findByTestId("rule-version-warning")).toHaveTextContent(
+      "Please evaluate both runs again"
+    );
+    expect(screen.getByTestId("metric-note-language")).toHaveTextContent(
+      "scored with different rule versions"
+    );
+    expect(screen.getByTestId("judge-models-diff")).toHaveTextContent(
+      "baseline gemini:gemini-2.5-flash, candidate groq:llama-3.3-70b"
+    );
   });
 
   it("renders inconclusive verdict with plain-word explanation", async () => {
