@@ -1,14 +1,15 @@
 """Adapter for a text chat endpoint over HTTP (FR-1, FR-17, FR-30).
 
-The test key is read from an environment variable, sent only in the
-Authorization header, and removed from everything this adapter returns.
+The test key is read from an environment variable, sent only in the key header,
+and removed from everything this adapter returns. How the request looks is set
+per app (app/adapters/settings.py).
 """
 
 import asyncio
 import random
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -17,11 +18,8 @@ from urllib.parse import urljoin
 import httpx
 
 from app.adapters.base import Adapter, AdapterResponse
+from app.adapters.settings import DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, filled
 from app.config import get_secret
-
-# case_input key -> request field, and result part -> dotted path in the reply.
-DEFAULT_REQUEST_MAP = {"message": "message", "language": "language"}
-DEFAULT_RESPONSE_MAP = {"reply": "reply", "debug": "debug"}
 
 # Only test keys may be sent to an app. Without this, an app record could name
 # DATABASE_URL or a provider key and have it posted to its endpoint.
@@ -55,20 +53,20 @@ def check_auth_env_var(name: str) -> str:
     return name
 
 
-def _scrub(value: Any, secret: str) -> Any:
+def scrub(value: Any, secret: str) -> Any:
     """Remove the secret, and NUL characters that Postgres cannot store."""
     if isinstance(value, str):
         if secret:
             value = value.replace(secret, REDACTED)
         return value.replace("\x00", "")
     if isinstance(value, dict):
-        return {_scrub(k, secret): _scrub(v, secret) for k, v in value.items()}
+        return {scrub(k, secret): scrub(v, secret) for k, v in value.items()}
     if isinstance(value, list):
-        return [_scrub(v, secret) for v in value]
+        return [scrub(v, secret) for v in value]
     return value
 
 
-def _lookup(data: Any, path: str) -> Any:
+def lookup(data: Any, path: str) -> Any:
     for part in path.split("."):
         if isinstance(data, list) and part.isdigit() and int(part) < len(data):
             data = data[int(part)]
@@ -93,12 +91,18 @@ class HttpChatAdapter(Adapter):
         transport: httpx.AsyncBaseTransport | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         health_url: str | None = None,
+        body: dict | None = None,
+        key_header: str = "Authorization",
+        key_prefix: str = "Bearer",
+        headers: dict[str, str] | None = None,
     ):
         self.endpoint_url = endpoint_url
         self.health_url = health_url or urljoin(endpoint_url, "/health")
         self.auth_env_var = check_auth_env_var(auth_env_var)
         self.request_map = request_map or DEFAULT_REQUEST_MAP
         self.response_map = {**DEFAULT_RESPONSE_MAP, **(response_map or {})}
+        self.body, self.headers = body, headers or {}
+        self.key_header, self.key_prefix = key_header, key_prefix
         self.timeout_s = timeout_s
         self.max_retries, self.backoff_s = max_retries, backoff_s
         self._sleep = sleep
@@ -115,37 +119,51 @@ class HttpChatAdapter(Adapter):
         key = get_secret(self.auth_env_var)
         if not key:
             return AdapterResponse(error=f"{self.auth_env_var} is not set")
-        body = {field: case_input.get(k) for k, field in self.request_map.items()}
         async with self._slots:
             tries, warmed = 0, False
             while True:
+                await self.before_request()
                 tries += 1
-                response, kind, asked = await self._attempt(body, key)
+                response, kind, asked = await self._attempt(case_input, key)
                 # Other 5xx errors get two retries and no warm-up.
                 limit = {"warm": self.max_retries, "server": min(2, self.max_retries)}
                 if tries > limit.get(kind, 0):
                     break
                 if kind == "warm" and not warmed:
+                    await self.before_request()
                     await self._warm_up()
                     warmed = True
                 delay = self.backoff_s * 2 ** (tries - 1) * (1 + random.random() / 2)
                 await self._sleep(min(max(delay, asked or 0.0), MAX_DELAY_S))
         response.tries = tries
-        response.text = _scrub(response.text, key)
-        response.raw = _scrub(response.raw, key)
-        response.debug = _scrub(response.debug, key)
-        response.error = _scrub(response.error, key)
+        response.text = scrub(response.text, key)
+        response.raw = scrub(response.raw, key)
+        response.debug = scrub(response.debug, key)
+        response.error = scrub(response.error, key)
         return response
 
-    async def _post(self, body: dict, key: str) -> httpx.Response:
-        """One POST with a deadline on the whole exchange, not just each read."""
-        task = asyncio.ensure_future(
-            self._client.post(
-                self.endpoint_url,
-                json=body,
-                headers={"Authorization": f"Bearer {key}"},
-            )
-        )
+    def key_line(self, key: str) -> str:
+        """The value of the key header. A word gets a space after it, as in
+        "Bearer <key>"; a prefix such as "key=" does not."""
+        return f"{self.key_prefix}{' ' if self.key_prefix[-1:].isalnum() else ''}{key}"
+
+    def request(self, case_input: dict, key: str, **kwargs) -> httpx.Request:
+        """The POST that asks one question."""
+        if self.body is None:
+            body = {field: case_input.get(k) for k, field in self.request_map.items()}
+        else:
+            body = filled(self.body, case_input)
+        return self._client.build_request(
+            "POST", self.endpoint_url, json=body,
+            headers={**self.headers, self.key_header: self.key_line(key)}, **kwargs)
+
+    async def start(self, request: httpx.Request) -> httpx.Response:
+        """Send it and return as soon as the reply begins. Its body is not read."""
+        return await self._client.send(request, stream=True)
+
+    async def in_time(self, work: Coroutine) -> Any:
+        """A deadline on the whole exchange, not just on each read."""
+        task = asyncio.ensure_future(work)
         done, _ = await asyncio.wait({task}, timeout=self.timeout_s)
         if not done:
             task.cancel()
@@ -156,12 +174,13 @@ class HttpChatAdapter(Adapter):
     async def _warm_up(self) -> None:
         """One GET, without the key, to wake a sleeping app. The result is ignored."""
         try:
-            await asyncio.wait_for(self._client.get(self.health_url), self.timeout_s)
+            await asyncio.wait_for(
+                self._client.get(self.health_url, headers=self.headers), self.timeout_s)
         except Exception:
             pass
 
     async def _attempt(
-        self, body: dict, key: str
+        self, case_input: dict, key: str
     ) -> tuple[AdapterResponse, str | None, float | None]:
         """The outcome, how to retry it ("warm", "server" or not at all) and the
         delay the app asked for. Timeouts are never retried (Q6)."""
@@ -174,7 +193,7 @@ class HttpChatAdapter(Adapter):
         # Error text holds only types and status codes: exception messages can
         # quote request headers.
         try:
-            response = await self._post(body, key)
+            response = await self.in_time(self._client.send(self.request(case_input, key)))
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError,
                 httpx.WriteError, httpx.RemoteProtocolError) as exc:
             return outcome(error=f"connection error: {type(exc).__name__}"), "warm", None
@@ -189,14 +208,14 @@ class HttpChatAdapter(Adapter):
         except ValueError:
             data = None
         raw = data if isinstance(data, dict) else {"body": response.text[:10_000]}
-        if status != 200:
+        if not response.is_success:
             kind = "warm" if status in WARM_UP_STATUSES else "server" if status >= 500 else None
             asked = _retry_after(response.headers.get("retry-after"))
             return outcome(raw=raw, error=f"HTTP {status}"), kind, asked
-        reply = _lookup(data, self.response_map["reply"])
+        reply = lookup(data, self.response_map["reply"])
         if not isinstance(reply, str):
             return outcome(raw=raw, error="reply field missing in response"), None, None
-        debug = _lookup(data, self.response_map["debug"])
+        debug = lookup(data, self.response_map["debug"])
         return outcome(
             text=reply, raw=raw, debug=debug if isinstance(debug, dict) else {}
         ), None, None
