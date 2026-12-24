@@ -25,6 +25,9 @@ from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # no
 
 EXIT = {"pass": 0, "block": 1}
 POLL_SECONDS = 5
+# uvicorn closes a connection after 5 idle seconds. Reusing one at that moment
+# fails, and a failed POST /runs must not be repeated, so drop idle ones sooner.
+KEEPALIVE_SECONDS = 2
 
 
 class CliError(Exception):
@@ -42,7 +45,8 @@ class Api:
         if key and parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "localhost", "::1"):
             progress("warning: sending the admin key over plain http")
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        self.http = httpx.Client(base_url=url, headers=headers, timeout=120, transport=transport)
+        self.http = httpx.Client(base_url=url, headers=headers, timeout=120, transport=transport,
+                                 limits=httpx.Limits(keepalive_expiry=KEEPALIVE_SECONDS))
 
     def call(self, method: str, path: str, **kwargs):
         try:

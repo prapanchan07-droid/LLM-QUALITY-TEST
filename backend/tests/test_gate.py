@@ -290,3 +290,10 @@ def test_inconclusive_reason_mentions_groups():
     few_groups = {**metric("inconclusive", cases=200), "groups_scored": 4}
     result = evaluate(report({"contains": few_groups}), make_policy({}))
     assert "200 comparable cases in 4 independent groups" in result["reasons"][0]["message"]
+
+
+def test_idle_connections_are_dropped_before_the_server_closes_them():
+    # uvicorn's default is 5 s. Polling at that pace reused dying connections.
+    assert cli.KEEPALIVE_SECONDS < 5
+    pool = cli.Api("http://127.0.0.1:1").http._transport._pool
+    assert pool._keepalive_expiry == cli.KEEPALIVE_SECONDS
