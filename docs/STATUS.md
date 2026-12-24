@@ -11,9 +11,9 @@ Status values: todo, in progress, review, done.
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
 | CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
 | T04 | done | Claude Code | t04-runner (merged, PR #9) | 2026-12-23 |
-| T04b | review | Claude Code | t04b-resilience | 2026-12-24 |
+| T04b | done | Claude Code | t04b-resilience | 2026-12-24 |
 | T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
-| T06 | todo | - | - | - |
+| T06 | review | Claude Code | t06-generator | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |

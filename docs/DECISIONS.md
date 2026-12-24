@@ -51,3 +51,6 @@ Newest first.
 | 2026-12-24 | App and version and suite creation are not retried | A repeat could create a second row | Client ids there too (not needed for runs or gates) |
 | 2026-12-24 | Other 5xx keep T04's two retries; a warm-up goes to `/health` without the key | The brief lists 429, 502, 503, 504 and connection errors | Treating every 5xx alike |
 | 2026-12-24 | Comparison and summary read through `load_runs` (one connection, pipeline mode, no replies); the report and its rows are one SQL statement | `POST /gate` took 17 to 20 s; the bootstrap was only 0.3 s of it | Vectorising the bootstrap; caching across requests |
+| 2026-12-24 | Generator: the model proposes questions; code sets the checks. `must_contain` strings must occur in the seed fact, forbidden markers are added by code and never sent to the LLM | A model-written expectation could be wrong or leak a secret | Letting the model write `expected` |
+| 2026-12-24 | A case the app fails with no fault is stored with `excluded = true`; runs skip excluded cases and `dataset_version` covers the included ones | Suspects stay reviewable without failing every gate | Deleting them; a second suite |
+| 2026-12-24 | Gemini generate model is `gemini-3.6-flash` | `gemini-3.8-flash` answered HTTP 503 | Waiting; Groq or OpenRouter (no keys) |

@@ -125,6 +125,36 @@ Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves 
 ### Command line
 `python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run.
 
+## Suite generator API (T06)
+
+### POST /apps/{id}/generate-suite
+Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`.
+
+Body (all optional, but give `seed_text` or `allow_external_llm`):
+
+| Field | Default | Meaning |
+|---|---|---|
+| `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
+| `allow_external_llm` | false | Required without `seed_text`. Discovery mode sends the app's replies to a free-tier LLM provider. Never use it with real user data |
+| `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
+| `size` | 240 | Cases to aim for, 20 to 1000 |
+| `seed` | 7 | Random seed |
+| `keep_suspect` | false | Include cases the app failed |
+| `use_llm` | true | false: templates only |
+| `max_llm_calls` | 10 | Batches of at most 20 cases |
+| `name` | `generated (seed N)` | Suite name |
+
+`404` unknown app; `422` no seed and no flag, a bad seed file or unknown category.
+
+### GET /suites/{id}/generation
+`{"suite_id", "status": "running"|"done"|"failed"|null, "error", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, counts per metric, warnings and `review` (the text of `suite-review.md`). `null` status: the suite was not generated.
+
+### Command line
+`python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--review suite-review.md]`. Exit 0 on success, 1 on failure. It prints `suite_id=...`.
+
+### Seed file
+Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
+
 ## Internal: llm_client
 
 Every platform LLM call goes through `backend/app/core/llm_client.py`. Send synthetic data only.
