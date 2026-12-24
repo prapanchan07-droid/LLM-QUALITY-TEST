@@ -11,7 +11,8 @@ Status values: todo, in progress, review, done.
 | T03 | done | Claude Code | t03-llm-client (merged, PR #4) | 2026-12-23 |
 | CI | done | Claude Code | ci-setup (merged, PR #6) | 2026-12-23 |
 | T04 | done | Claude Code | t04-runner (merged, PR #9) | 2026-12-23 |
-| T05 | todo | - | - | - |
+| T04b | todo (retry, Postgres integration test) | - | - | - |
+| T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
 | T06 | todo | - | - | - |
 | T07 | todo | - | - | - |
 | T08 | todo | - | - | - |

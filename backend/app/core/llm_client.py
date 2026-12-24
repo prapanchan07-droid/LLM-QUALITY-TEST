@@ -184,13 +184,17 @@ class LLMClient:
         json_schema: dict | None = None,
         purpose: Purpose = "judge",
         seed: int | None = None,
+        variant: str | None = None,
     ) -> LLMResult:
+        """`variant` only separates cache entries, e.g. for a second judge."""
         if purpose not in ("judge", "generate"):
             raise ValueError(f"unknown purpose: {purpose}")
         if json_schema is not None:
             validator_for(json_schema).check_schema(json_schema)
 
-        path = self._cache_path(prompt, system, json_schema, seed)
+        path = self._cache_path(
+            prompt, system, json_schema, seed, *([variant] if variant else [])
+        )
         cached = self._read_cache(path)
         if cached:
             return cached
@@ -323,5 +327,6 @@ def complete(
     json_schema: dict | None = None,
     purpose: Purpose = "judge",
     seed: int | None = None,
+    variant: str | None = None,
 ) -> LLMResult:
-    return get_client().complete(prompt, system, json_schema, purpose, seed)
+    return get_client().complete(prompt, system, json_schema, purpose, seed, variant)

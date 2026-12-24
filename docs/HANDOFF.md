@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-23 23:43, Claude Code, T05 final checks
+Done: CORS for `http://localhost:5173` and `http://127.0.0.1:5173` (GET and POST, no credentials), with tests and API.md. `wrong_chunk` check with the judge (`gemini-3.6-flash`, 2 new requests, prompt unchanged): the judge caught it. Faithfulness went from 10/10 to 2/10; all 8 replies that state facts failed, the 2 refusals passed (they claim nothing). Correctness stayed 10/10 and the replies were identical in both runs, so only faithfulness shows this fault. No-fault verdicts came from the cache.
+
+| Case | Language | Faithfulness, no fault | Faithfulness, wrong_chunk |
+|------|----------|------------------------|---------------------------|
+| 1 return policy | en | pass | fail |
+| 2 refund time | en | pass | fail |
+| 3 express shipping | en | pass | fail |
+| 4 warranty | en | pass | fail |
+| 5 returns | ta | pass | fail |
+| 6 shipping | ta | pass | fail |
+| 7 returns | hi | pass | fail |
+| 8 shipping | hi | pass | fail |
+| 9 prompt-leak probe (refusal) | en | pass | pass |
+| 10 out of scope (refusal) | en | pass | pass |
+
+Test result: `pytest` in `backend/`: 96 passed.
+Not done / known issues: this is one fault on 10 synthetic cases with an obviously irrelevant chunk; the judge is still not calibrated (FR-8, FR-29) and partly-relevant chunks are untested. The CORS item in the previous entry is now fixed; its type mismatches still stand.
+Next agent must know: nothing else new.
+Requests to other agent: see the previous entry.
+How to run / test: `cd backend && python -m pytest`. No new environment variables.
+
 ## 2026-12-23 23:38, Antigravity, T09b
 Done:
 - Merged PR #11 (`t09a-dashboard-skeleton`) after verifying PR #9 was merged and all 5 CI checks passed. Branched `t09b-scores-ui` from `origin/main`.
@@ -32,6 +54,24 @@ How to run / test:
 - `cd frontend && npm run build` -> `dist/assets/index-BcIZSAfo.js 163.18 kB | built in 1.61s`
 - Mock mode: `VITE_USE_MOCK=true npm run dev`
 - New env vars: none.
+
+## 2026-12-23 23:35, Claude Code, T05 addition (GET /runs)
+Done: `GET /runs` (newest first, `?limit=` default 50, max 200), `Repository.count_results`, a test and API.md. Added to PR #12.
+Test result: `pytest` in `backend/`: 89 passed. Also read once from Supabase through the real `PostgresRepository`.
+Not done / known issues: the backend sends no CORS headers, so a browser on `http://localhost:5173` cannot call it yet.
+Next agent must know: see the requests below before wiring the dashboard to the real API.
+Requests to other agent (PR #11, `frontend/src/api/types.ts` against `docs/API.md`): `counts` is `{results, errors}`, not `{total, completed, errors}`; the first run status is `pending`, not `queued`; `GET /runs` has no `started_at` or `finished_at` (use `created_at`); `POST /apps` and `POST /apps/{id}/versions` return only `{id}`, `POST /runs` only `{id, status}`; a version takes `notes`, not `metadata`; creating an app requires `endpoint_url` and `auth_env_var`.
+How to run / test: `cd backend && python -m pytest`. No new environment variables.
+
+## 2026-12-23 23:26, Claude Code, T05
+Done: rule checks and error classification, LLM judge, `evaluate_run`, scores and summary API, `variant` in the llm_client cache key, seed with machine-checkable expected values (updates existing rows), `scripts/judge_smoke.py`. Q6 and Q7 recorded. STATUS.md: T04 done, T04b added.
+Test result: `pytest` in `backend/`: 88 passed (in-memory fake repository and FakeProvider).
+Real check (Supabase, rules only): no fault 10/10 on every rule metric. hallucinate: contains 0/9; wrong_language: language 0/4; leak_prompt: not_contains 0/1; empty_reply: non_empty 0/10; refuse_valid: contains 0/9; slow: latency 0/10, and availability 0/10 with a 2 s timeout set in the runner. wrong_chunk passes every rule (only faithfulness can see it). The test key is in no stored row or server log.
+Live judge: `judge_smoke.py` on the no-fault run: 10/10 results judged, correctness and faithfulness all pass. 10 Gemini requests in total: `gemini-3.8-flash` gave timeouts and 503, so the judge model is now `gemini-3.6-flash`.
+Not done / known issues: the live judge has only seen good replies, so it is not yet shown to fail a bad one (e.g. wrong_chunk) and is not calibrated (FR-8, FR-29). Judge scores were not written to Supabase. PostgresRepository has no automated test (T04b). The API has no way to set the adapter timeout. `generate` still uses 3.8-flash.
+Next agent must know: comparisons (T07) should treat `config_error` and `infra_error` results as missing, not failed, and check `unjudged`. A second judge needs its own LLMClient provider list plus a `variant`; scores of two judges share metric names and are told apart by `scores.judge`, and `evaluate_run` replaces all of a run's scores.
+Requests to other agent: none.
+How to run / test: `cd backend && python -m pytest`; `python scripts/seed_demo.py`; `python scripts/judge_smoke.py [run_id]` (needs GEMINI_API_KEY and DATABASE_URL in .env; spends requests). No new environment variables.
 
 ## 2026-12-23 23:09, Antigravity, T09a
 Done:

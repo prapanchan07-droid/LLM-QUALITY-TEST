@@ -66,7 +66,7 @@ def _schema_instruction(schema: dict) -> str:
 def _post(name: str, url: str, headers: dict, body: dict) -> dict:
     # Error messages carry no headers or bodies, so keys cannot leak into logs.
     try:
-        response = httpx.post(url, headers=headers, json=body, timeout=60)
+        response = httpx.post(url, headers=headers, json=body, timeout=120)
     except httpx.HTTPError as exc:
         raise ProviderError(f"{name}: {type(exc).__name__}") from None
     status = response.status_code
