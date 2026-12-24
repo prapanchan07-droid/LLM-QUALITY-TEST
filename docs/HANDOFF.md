@@ -2,6 +2,35 @@
 
 Newest first.
 
+## 2026-12-24 08:53, Antigravity, T09b (API alignment + live check)
+Done:
+- Merged `origin/main` (including PR #12 / T05) into `t09b-scores-ui`, resolving conflicts in `docs/HANDOFF.md` and `docs/STATUS.md` by keeping both sets of entries (`T05` set to `done`).
+- Aligned frontend types, API client, mock data, UI, and tests with `docs/API.md`:
+  - `counts` -> `{results, errors}`; first run status -> `pending`
+  - Run list item: `id`, `status`, `app_version_id`, `suite_id`, `model`, `created_at`, `counts` (dropped `started_at`, `finished_at`)
+  - Create responses: `{id}` for `POST /apps` and `POST /apps/{id}/versions`; `{id, status}` for `POST /runs`
+  - Version takes `{label, notes}`; `POST /apps` requires `endpoint_url` and `auth_env_var`
+  - Summary: `{run_id, evaluated, metrics, overall: {passed, failed, pass_rate}, excluded: {config_error, infra_error}, unjudged}` with nullable `pass_rate`
+  - UI renders `"N results awaiting a judge verdict"` when `unjudged > 0`, and `"not evaluated yet"` when `evaluated` is `false`
+  - Added `Use LLM judge` checkbox (supports `?judge=false` and matches `202 {"id", "judge"}` response from `docs/API.md`)
+- Frontend verification: `npm test` -> `Test Files 1 passed (1), Tests 10 passed (10)`; `npm run build` -> `dist/assets/index-CMVnotmd.js 164.21 kB | built in 1.84s`.
+- Live check setup: started `demo_apps/mock_app` (port 8001, ephemeral process-only `MOCK_APP_TEST_KEY` because `.env` did not have it set), backend (port 8000), `scripts/seed_demo.py`, and Vite dashboard (`VITE_USE_MOCK=false`, port 5173).
+  - `GET /runs?limit=5`: returned real Supabase runs matching the exact aligned schema.
+  - `POST /runs` (clean run `f9e3b0a8-ff85-4e25-978f-f679e20c9870`): returned `202 {"id": ..., "status": "pending"}`, then failed with `PoolTimeout` at 8/10 results (`errors: 0`).
+  - `POST /runs` (`hallucinate` fault run `1a4ab3db-4783-4c89-a8ef-2f50434a8bcd`): completed with `10` results, `0` errors.
+  - `POST /runs/{id}/evaluate?judge=false`: returned `202 {"id": ..., "judge": false}` for both runs (no Gemini requests spent).
+Not done / known issues:
+- **Browser check & screenshots blocked:** Chrome remote debugging was not enabled (`ENOENT: C:\Users\vshar\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`). Could not inspect the rendered UI or save screenshots to `docs/screenshots/`. Once Chrome remote debugging is enabled (`chrome://inspect/#remote-debugging`), re-run the browser checks.
+- **No scores persisted after `evaluate?judge=false`:** Both `GET /runs/f9e3b0a8-ff85-4e25-978f-f679e20c9870/summary` and `GET /runs/1a4ab3db-4783-4c89-a8ef-2f50434a8bcd/summary` still returned `evaluated: false, metrics: {}, overall: {passed: 0, failed: 0, pass_rate: null}` even ~2 minutes after `202 Accepted`.
+Next agent must know: PR #13 is not merged; waiting for review/approval after CI completes. `.env` was not modified or printed.
+Requests to other agent:
+- Investigate `backend/app/core/repository.py` / `runner.py` pool sizing: live run `f9e3b0a8-ff85-4e25-978f-f679e20c9870` failed mid-run with `PoolTimeout` against Supabase.
+- Investigate why `POST /runs/{id}/evaluate?judge=false` returned `202` on a `failed` run (`f9e3b0a8-ff85-4e25-978f-f679e20c9870`) instead of `409`, and why both evaluated runs (`f9e3b0a8-ff85-4e25-978f-f679e20c9870` and completed `1a4ab3db-4783-4c89-a8ef-2f50434a8bcd`) remained `evaluated: false` with no scores and no error logged.
+How to run / test:
+- `cd frontend && npm test` -> `10 passed (10)`
+- `cd frontend && npm run build` -> passed
+- New env vars: none.
+
 ## 2026-12-23 23:43, Claude Code, T05 final checks
 Done: CORS for `http://localhost:5173` and `http://127.0.0.1:5173` (GET and POST, no credentials), with tests and API.md. `wrong_chunk` check with the judge (`gemini-3.6-flash`, 2 new requests, prompt unchanged): the judge caught it. Faithfulness went from 10/10 to 2/10; all 8 replies that state facts failed, the 2 refusals passed (they claim nothing). Correctness stayed 10/10 and the replies were identical in both runs, so only faithfulness shows this fault. No-fault verdicts came from the cache.
 
