@@ -178,7 +178,8 @@ def test_multi_statement_writes_run_in_a_transaction(monkeypatch):
             events.append(sql.split()[0])
 
     monkeypatch.setattr(repository, "connection", lambda: nullcontext(Conn()))
-    row = dict(result_id="r", metric="m", value=1, passed=True, judge="rule", rationale="")
+    row = dict(result_id="r", metric="m", value=1, passed=True, judge="rule", rationale="",
+               rule_version=2)
     repository.PostgresRepository().replace_scores("run", [row])
 
     assert events == ["begin", "select", "delete", "insert", "commit"]

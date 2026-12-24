@@ -10,7 +10,8 @@ DEFAULT_POLICY keys, each of which a request may override:
   min_judged_cases     paired judged cases needed (Q9). The comparator itself
                        gives no regression verdict under 10.
   on_inconclusive      block | warn | pass, when the gated metrics as a whole
-                       are inconclusive
+                       are inconclusive, or the runs were scored with different
+                       rule versions
   on_incomplete        block | warn | pass, when a run is missing results
   on_config_errors     block | warn | pass, on any 401, 403 or 404 from the app
   on_infra_errors      block | warn | pass, when a run has more than
@@ -19,6 +20,8 @@ DEFAULT_POLICY keys, each of which a request may override:
   max_new_flaky_rate   this share of cases is flaky only in the candidate
   min_effect, confidence   passed to the comparison
 """
+
+from app.judge.rules import version_conflict
 
 DEFAULT_POLICY = {
     "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language"],
@@ -140,7 +143,14 @@ def _evaluate(report: dict, policy: dict) -> dict:
         for n in unsure
     ) or "no gated metric was scored"
     message = f"the runs cannot show that quality held: inconclusive for {detail}"
-    if "regression" not in verdicts and "improvement" not in verdicts and (
+    # Reports from before T12b have no versions; all their scores are version 1.
+    conflict = version_conflict(report.get("rule_versions") or {})
+    if conflict:
+        # The comparison already warns about it, so only a block adds anything.
+        if policy["on_inconclusive"] == "block":
+            apply("block", "inconclusive", "high", conflict)
+            warnings = [w for w in warnings if w != conflict]
+    elif "regression" not in verdicts and "improvement" not in verdicts and (
         unsure or not verdicts
     ):
         apply(policy["on_inconclusive"], "inconclusive", "medium", message)

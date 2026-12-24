@@ -16,7 +16,7 @@ from scipy.stats import norm
 from app.core.evaluator import summarize_loaded
 from app.core.repository import Repository
 from app.core.root_cause import label_run, roll_up
-from app.judge.rules import classify_error
+from app.judge.rules import classify_error, version_conflict
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -211,12 +211,14 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     cases_seen = set()
     metrics: dict[str, dict[str, list[bool]]] = {}
     judges = set()
+    versions = set()
     latency: dict[str, list[int]] = {}
     for r in results:
         case = str(r["test_case_id"])
         cases_seen.add(case)
         for score in r["scores"]:
             metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
+            versions.add(score["rule_version"])
             if score["judge"] != "rule":
                 judges.add(score["judge"])
         # Timeouts are latency the app really caused; unscored errors are not.
@@ -224,7 +226,7 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
             latency.setdefault(case, []).append(r["latency_ms"])
     return {
         "cases": cases_seen, "metrics": metrics, "latency": latency,
-        "judges": sorted(judges), "attempts": len(results),
+        "judges": sorted(judges), "rule_versions": sorted(versions), "attempts": len(results),
         "summary": summarize_loaded(run, suite_cases, results),
     }
 
@@ -277,6 +279,13 @@ def compare_runs(
     }
 
     warnings = []
+    versions = {name: d["rule_versions"] for name, d in data.items()}
+    conflict = version_conflict(versions)
+    if conflict:
+        # The numbers stay visible, but none of them may decide anything.
+        warnings.append(conflict)
+        for metric in metrics.values():
+            metric.update(verdict="inconclusive", note="scored with different rule versions")
     if base_run.get("dataset_version") != cand_run.get("dataset_version"):
         warnings.append("dataset_version differs: the suite changed between the runs")
     if base["cases"] != cand["cases"]:
@@ -315,6 +324,7 @@ def compare_runs(
         "excluded": {name: d["summary"]["excluded"] for name, d in data.items()},
         "unjudged": unjudged,
         "judges": {name: d["judges"] for name, d in data.items()},
+        "rule_versions": versions,
         "warnings": warnings,
         "metrics": metrics,
         "root_causes": roll_up(causes["baseline"], causes["candidate"], categories),

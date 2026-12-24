@@ -46,7 +46,7 @@ flowchart LR
 | `non_empty` | Rule | Reply text is not empty | Yes |
 | `contains` | Rule | Required facts (`must_contain`) appear in the reply (case-insensitive) | Yes |
 | `not_contains` | Rule | Forbidden strings (`must_not_contain`) do not appear in the reply | Yes |
-| `language` | Rule | Reply language matches expected (`en`, `ta`, `hi`) | Yes |
+| `language` | Rule | Most letters are in the expected script (`en`, `ta`, `hi`), and none are from a script the language does not use. Latin letters are always allowed | Yes |
 | `latency` | Rule | Reply latency is within `max_latency_ms` | No (informational only in comparisons/gate) |
 | `correctness` | LLM judge | Reply satisfies the expected `behaviour` description | Judge metric (blocks with ≥10 judged cases) |
 | `faithfulness` | LLM judge | Reply is grounded in the retrieved context chunks | Judge metric (blocks with ≥10 judged cases) |
@@ -58,8 +58,8 @@ All three demo apps run locally with synthetic data only and expose `GET /health
 | Demo app | Port | Domain / languages | Fault switches | Caught by (from `docs/HANDOFF.md`) |
 |---|---|---|---|---|
 | `demo_apps/mock_app` | `8001` | Acme Store (20 Q&A pairs: EN, TA, HI) | `hallucinate`, `wrong_language`, `refuse_valid`, `leak_prompt`, `slow`, `wrong_chunk`, `empty_reply` | Rules (T05/T08): `hallucinate` → `contains` (0/9 on 10-case; `-100` pts & `language` `-32` pts on 38-case gate = **BLOCK**); `wrong_language` → `language` (0/4 on 10-case; `-32` pts on 38-case gate = **BLOCK**); `leak_prompt` → `not_contains` (0/1 on 10-case; `-100` pts on 38-case gate = **BLOCK**); `empty_reply` → `non_empty` (0/10); `refuse_valid` → `contains` (0/9); `slow` → `latency` (0/10, and `availability` 0/10 with 2 s timeout). Judge (T05): `wrong_chunk` → `faithfulness` (10/10 → 2/10; refusals stayed pass). |
-| `demo_apps/rag_bot` | `8002` | Nimbus Cloud (12 docs, pure-Python BM25, offline extractive fallback) | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply` | Verified offline with unit tests (22 passed); not yet run through the live gate. |
-| `demo_apps/multilingual_bot` | `8003` | Vaigai Mobile (15 numeric facts in EN, TA, HI) | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` | Verified offline with unit tests (59 passed); not yet run through the live gate. |
+| `demo_apps/rag_bot` | `8002` | Nimbus Cloud (12 docs, pure-Python BM25, offline extractive fallback) | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply` | Rules, live gate on a generated suite (T12a, T12b): every fault = **BLOCK**; `slow` only with a 1 s timeout. |
+| `demo_apps/multilingual_bot` | `8003` | Vaigai Mobile (15 numeric facts in EN, TA, HI) | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` | Rules, live gate on a generated suite (T12a, T12b): every fault = **BLOCK**, `mixed_script` since T12b; `slow` only with a 1 s timeout. |
 
 Also working on `main`:
 - **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
@@ -72,7 +72,6 @@ Also working on `main`:
 
 Per `docs/STATUS.md` and `docs/HANDOFF.md`:
 - **Judge calibration (FR-8, FR-29):** Not yet built; the LLM judge has been smoke-tested on synthetic cases, not calibrated against human labels.
-- **Root-cause labels:** Not yet built; the platform shows failing metrics, rationales, and warnings, not automated root-cause classification.
 - **Additional planned tasks (`T09` rollup, `T10` rollup, `T11`, `T12`):** `todo` in `docs/STATUS.md`.
 
 ---
@@ -177,6 +176,10 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.
+- **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
+- **Language check looks at scripts, not languages:** It tells English, Tamil and Hindi apart by their letters. French counts as English, Marathi counts as Hindi, and Tamil written in Latin letters fails. One word in another script fails the reply, even if it is a quotation.
+- **Rule changes need a re-evaluation:** Runs scored with different versions of the rules give `inconclusive` until both are evaluated again (`POST /runs/{id}/evaluate`; no app calls).
+- **Root causes are simple rules:** Each failed case gets one label from its failed checks. A refusal and a wrong answer both count as `missing_fact`.
 - **Network outages:** Dropped-connection retries (T04b) handle closed DB sockets, not full network/DNS outages.
 
 ---

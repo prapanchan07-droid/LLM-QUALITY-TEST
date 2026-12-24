@@ -2,6 +2,52 @@
 
 Newest first.
 
+## 2026-12-24 21:54, Claude Code, T12b
+
+Done: the `language` check also fails on letters of a script that the expected language does not use (Q13). Every score stores its rule version (migration 008, applied to Supabase), and a comparison or gate that mixes versions is inconclusive with the reason. T12a flipped to done.
+
+Test result: `pytest` in `backend/`: 312 passed (293, and 19 against a temporary local Postgres). The golden files are unchanged.
+
+**False alarms: none.** Before writing any score I compared old and new rules in memory on every evaluated run: 106 runs, 30,833 replies. The only difference was `mixed_script`.
+
+| No-fault baseline | Cases (en / ta / hi) | Changed from pass to fail |
+|---|---|---|
+| mock_app | 211 (151 / 23 / 37) | 0 |
+| rag_bot | 206 (206 / 0 / 0) | 0 |
+| multilingual_bot | 232 (153 / 43 / 36) | 0 |
+| multilingual_bot with `mixed_script` | 232 | 232 |
+
+Examples from `mixed_script`, with the stored reason:
+
+| Expected | Reply | Reason |
+|---|---|---|
+| en | You have 15 days after bill generation to complete payment. — நன்றி धन्यवाद | expected en, got en; also Tamil ['நன்றி'], Devanagari ['धन्यवाद'] |
+| ta | போஸ்ட்பெய்ட் பில்கள் ஒவ்வொரு மாதமும் 5 அன்று உருவாக்கப்படும். — धन्यवाद (extra details) | expected ta, got ta; also Devanagari ['धन्यवाद'] |
+| hi | आप वैगई मोबाइल कस्टमर केयर से 1984 डायल करके संपर्क कर सकते हैं। — நன்றி (extra details) | expected hi, got hi; also Tamil ['நன்றி'] |
+
+Re-evaluated on Supabase from the stored replies, with rules only: 103 runs, no app or LLM calls. Three runs of the 10-case suite keep version 1, because a rules-only evaluation would delete their judge verdicts.
+
+Real check through the API and `qe_gate.py`, on the stored runs:
+
+| App | No fault | Faults of T06b | Others |
+|---|---|---|---|
+| mock_app | pass | `hallucinate`, `wrong_language`, `leak_prompt`: block | `refuse_valid`, `empty_reply`, `slow`: block |
+| rag_bot | pass | `wrong_retrieval`, `ignore_context`: block | `leak_prompt`, `empty_reply`, `slow`: block |
+| multilingual_bot | pass | `wrong_language`, `wrong_number`: block | **`mixed_script`: block** on `language` (label `wrong_language`); `refuse_valid`, `empty_reply`, `slow`: block |
+
+- `slow` blocks only because those runs used a 1 s timeout. Latency itself is reported, never gated (now in the README limits).
+- An old baseline against a re-evaluated candidate gave `inconclusive`: "the scores come from different versions of the rules (baseline 1, candidate 2), so the runs cannot be compared: evaluate both again".
+
+Not done / known issues:
+- The Tamil and Hindi replies of the demo apps have no Latin letters at all, so "Latin is allowed" is covered by unit tests only, not by real replies.
+- A real app may quote a Tamil or Hindi word in an English answer. That now fails `language`.
+
+Next agent must know: update to this code before evaluating new runs. Older code writes version 1 and does not look at versions when it compares.
+
+Requests to other agent (Antigravity): after the merge, restart your API server from the new `main`. The Compare page could show a metric's `note`, which now explains mixed versions.
+
+How to run / test: `cd backend && python -m pytest`. New env vars: none.
+
 ## 2026-12-24 21:47, Antigravity, T12c
 Done:
 - Verified PR #28 (`T12a`) was `MERGED`; branched `t12c-root-causes` from `origin/main` (`0216998`) in `C:/Users/vshar/AIML/Ai training/qe-t02`. Did not touch `backend/` or `demo_apps/`. No LLM calls or suite generation.
