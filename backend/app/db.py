@@ -3,13 +3,19 @@
 Connections are in autocommit mode: a single statement costs one round trip
 instead of three (begin, statement, commit). Anything that needs several
 statements to succeed together must use `conn.transaction()`.
+
+Statements are cancelled after STATEMENT_TIMEOUT_MS. Supabase's transaction
+pooler ignores the startup option for this, and a session-level SET would leak
+to other clients, so the value is set for each transaction with
+`set_config(..., true)`, sent in the same round trip as the statement.
 """
 
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from psycopg import Connection, OperationalError
+from psycopg import Connection, Cursor, OperationalError
+from psycopg.pq import PipelineStatus, TransactionStatus
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.config import get_settings
@@ -23,6 +29,54 @@ STAT_NAMES = ("pool_size", "pool_available", "requests_waiting", "connections_er
 
 # Recycle connections before a pooler or firewall drops them.
 MAX_LIFETIME_S, MAX_IDLE_S = 600, 120
+CONNECT_TIMEOUT_S, STATEMENT_TIMEOUT_MS = 10, 30_000
+# Notice a connection whose other end has silently gone.
+KEEPALIVES = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 5,
+              "keepalives_count": 3}
+
+
+def _limit_statements(conn: Connection) -> None:
+    # A plain cursor: the timed one would call back in here.
+    Cursor(conn).execute("select set_config('statement_timeout', %s, true)",
+                         (str(STATEMENT_TIMEOUT_MS),))
+
+
+def _idle(conn: Connection) -> bool:
+    """Outside any transaction and pipeline."""
+    return (conn.info.pipeline_status == PipelineStatus.OFF
+            and conn.info.transaction_status == TransactionStatus.IDLE)
+
+
+class TimedCursor(Cursor):
+    def execute(self, query, params=None, **kwargs):
+        conn = self.connection
+        if not query or not _idle(conn):  # empty: the liveness ping
+            return super().execute(query, params, **kwargs)
+        with conn.pipeline():  # one implicit transaction with the limit
+            super().execute(query, params, **kwargs)
+        return self
+
+
+class TimedConnection(Connection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cursor_factory = TimedCursor
+
+    @contextmanager
+    def pipeline(self):
+        first = _idle(self)
+        with super().pipeline() as pipeline:
+            if first:
+                _limit_statements(self)
+            yield pipeline
+
+    @contextmanager
+    def transaction(self, *args, **kwargs):
+        outermost = self.info.transaction_status == TransactionStatus.IDLE
+        with super().transaction(*args, **kwargs) as transaction:
+            if outermost:
+                _limit_statements(self)
+            yield transaction
 
 
 def open_pool() -> ConnectionPool | None:
@@ -32,12 +86,14 @@ def open_pool() -> ConnectionPool | None:
     if _pool is None and url and url.get_secret_value():
         _pool = ConnectionPool(
             url.get_secret_value(),
+            connection_class=TimedConnection,
             min_size=1,
             max_size=5,
             max_lifetime=MAX_LIFETIME_S,
             max_idle=MAX_IDLE_S,
             # Supabase's transaction pooler does not support prepared statements.
-            kwargs={"prepare_threshold": None, "autocommit": True},
+            kwargs={"prepare_threshold": None, "autocommit": True,
+                    "connect_timeout": CONNECT_TIMEOUT_S, **KEEPALIVES},
             open=False,
         )
         _pool.open(wait=False)

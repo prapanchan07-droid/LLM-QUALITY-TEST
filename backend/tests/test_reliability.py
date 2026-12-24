@@ -1,5 +1,6 @@
 """T07b: pool timeouts, failed evaluations, partial runs and the doctor."""
 
+import threading
 import asyncio
 import importlib.util
 import logging
@@ -211,11 +212,13 @@ def test_a_lost_database_leaves_a_failed_partial_run_that_can_be_evaluated(monke
 
     class Dropped(FakeRepository):
         status_failures = 2
+        lock = threading.Lock()  # results are stored from several threads
 
         def add_result(self, fields):
-            if len(self.results) >= 6:
-                raise OperationalError(SECRET)
-            return super().add_result(fields)
+            with self.lock:
+                if len(self.results) >= 6:
+                    raise OperationalError(SECRET)
+                return super().add_result(fields)
 
         def set_run_status(self, run_id, status):
             if status == "failed" and self.status_failures:

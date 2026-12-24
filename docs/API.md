@@ -14,6 +14,8 @@ Every path except `/health` needs `Authorization: Bearer <QE_ADMIN_KEY>`; a miss
 
 CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials.
 
+Database limits (T06b): 10 s to connect, 30 s per statement. A request that still times out after any retry returns `503 {"detail": "database timed out"}`.
+
 Every request needs the admin key (see Authentication). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
 ### POST /apps
@@ -76,7 +78,7 @@ Same rules as the runs API.
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
-- Each metric: `verdict`, `cases_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired bootstrap, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
+- Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
@@ -89,6 +91,7 @@ Same rules as the runs API.
 
 ### How to read a verdict
 - Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
+- **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
 - Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
 - Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
 - Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.

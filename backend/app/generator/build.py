@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 # Q8: per gated metric.
 TARGET_PER_METRIC, MINIMUM_PER_METRIC = 100, 50
 TOP_UP_ROUNDS = 3
+# Under this many groups a metric's interval is coarse (under 10 gives no verdict).
+FEW_GROUPS = 30
 
 
 @dataclass
@@ -79,6 +81,19 @@ def metric_counts(cases: list[dict]) -> dict[str, int]:
         "not_contains": sum("must_not_contain" in e for e in expected),
         "language": sum("language" in e for e in expected),
     }
+
+
+def group_counts(cases: list[dict]) -> dict[str, int]:
+    """Independent groups behind each gated metric."""
+    keyed = [(c.get("group_key") or f"case:{i}", c["expected"]) for i, c in enumerate(cases)]
+    measured = {
+        "availability": lambda e: True,
+        "non_empty": lambda e: e.get("non_empty", True),
+        "contains": lambda e: "must_contain" in e,
+        "not_contains": lambda e: "must_not_contain" in e,
+        "language": lambda e: "language" in e,
+    }
+    return {m: len({g for g, e in keyed if wants(e)}) for m, wants in measured.items()}
 
 
 def create_suite_shell(repo: Repository, app_id: str, name: str | None, options: Options) -> str:
@@ -162,7 +177,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
     included = [c for c in pool.cases if options.keep_suspect or not c["suspect"]]
     rows = [
         {"category": c["category"], "input": c["input"], "expected": c["expected"],
-         "tags": c["tags"], "suspect_reason": c["suspect"],
+         "tags": c["tags"], "group_key": c["group_key"], "suspect_reason": c["suspect"],
          "excluded": bool(c["suspect"]) and not options.keep_suspect}
         for c in pool.cases
     ]
@@ -172,6 +187,12 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
     warnings = [
         f"only {n} cases for '{metric}' ({'below the minimum of ' + str(MINIMUM_PER_METRIC) if n < MINIMUM_PER_METRIC else 'target ' + str(TARGET_PER_METRIC)})"
         for metric, n in counts.items() if n < TARGET_PER_METRIC
+    ]
+    groups = group_counts(included)
+    warnings += [
+        f"only {n} independent groups for '{metric}' (under {FEW_GROUPS}): add more facts "
+        "to the seed file" + (", or no verdict is possible" if n < 10 else "")
+        for metric, n in groups.items() if n < FEW_GROUPS
     ]
     if gave_up:
         warnings.append(f"an LLM batch failed ({gave_up}, {calls} tried); templates filled the gap")
@@ -185,7 +206,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         "dataset_version": dataset_version(
             [c for c in repo.list_cases(suite_id) if not c.get("excluded")]),
         "generated": len(pool.cases), "included": len(included), "suspect": len(suspects),
-        "cases_from": dict(sources), "metric_counts": counts, "warnings": warnings,
+        "cases_from": dict(sources), "metric_counts": counts, "group_counts": groups,
+        "warnings": warnings,
     }
     metadata["review"] = review(metadata, included, suspects, options.seed)
     return metadata
@@ -204,7 +226,8 @@ def review(metadata: dict, included: list[dict], suspects: list[dict], seed: int
              "", "## Cases per category", "", "| Category | Included |", "|---|---|"]
     lines += [f"| {name} | {n} |" for name, n in sorted(by_category.items())]
     lines += ["", "## Cases per gated metric", ""]
-    lines += [f"- {metric}: {n}" for metric, n in metadata["metric_counts"].items()]
+    lines += [f"- {metric}: {n} cases in {metadata['group_counts'][metric]} groups"
+              for metric, n in metadata["metric_counts"].items()]
     lines += ["", "## Warnings", ""] + ([f"- {w}" for w in metadata["warnings"]] or ["None."])
     lines += ["", "## Suspect cases", "",
               "The app failed these with no fault on. Either the expectation or the app is wrong.", ""]

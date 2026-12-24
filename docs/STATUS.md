@@ -14,6 +14,7 @@ Status values: todo, in progress, review, done.
 | T04b | done | Claude Code | t04b-resilience (merged, PR #20) | 2026-12-24 |
 | T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
 | T06 | done | Claude Code | t06-generator (merged, PR #22) | 2026-12-24 |
+| T06b | done | Claude Code | t06b-clusters (merged, PR #23) | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |
