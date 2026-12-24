@@ -1,0 +1,189 @@
+# Quality Engineering Platform for LLM-Enabled Systems
+
+A pre-release quality testing platform for chatbots and applications powered by large language models (LLMs). Instead of guessing whether a prompt, model, or retrieval change helped or broke something, this platform runs a repeatable test suite against your app, checks every reply with rules and an LLM judge, compares versions with confidence intervals, and returns a clear **pass** or **block** release-gate verdict.
+
+It is designed for **pre-release checks** before shipping a change—it is **not** live production monitoring.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    App["App Under Test (HTTP + Bearer test key)"]
+    Conn["Connector (adapters/http_chat.py)"]
+    Runner["Suite Runner (core/runner.py)"]
+    Eval["Evaluator (judge/rules.py + judge/llm_judge.py)"]
+    Cmp["Comparator (core/comparator.py + Wilson / Bootstrap CIs)"]
+    Gate["Release Gate (API /gate, CLI qe_gate.py, GitHub Action)"]
+    UI["Dashboard (frontend/ React + Vite)"]
+
+    Runner --> Conn --> App
+    App --> Conn --> Runner
+    Runner --> Eval
+    Eval --> Cmp
+    Cmp --> Gate
+    Eval --> UI
+    Cmp --> UI
+    Gate --> UI
+```
+
+1. **Connector:** Calls any HTTP chat endpoint with `Authorization: Bearer <test key>` and maps request/response fields via `apps.profile.http`.
+2. **Runner:** Executes a test suite (with configurable `repeats`) in the background and stores every reply, raw body, debug metadata, latency, and error in Postgres.
+3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (through `llm_client` with caching, rate limiting, and free-tier fallback) on replies that passed all rules.
+4. **Comparator:** Pairs baseline and candidate runs on the same suite, computes Wilson intervals per run and paired-bootstrap confidence intervals on the delta (`±min_effect`), flags flaky cases, and assigns `regression`, `improvement`, `no_change`, or `inconclusive`.
+5. **Release gate:** Applies a policy to the comparison and emits **pass** or **block** with structured reasons and warnings, available via `POST /gate`, the `scripts/qe_gate.py` CLI (exit code `0` pass, `1` block, `2` could not run), the dashboard **Gate** tab, and a GitHub composite action.
+
+---
+
+## What is built and working today
+
+### Evaluation metrics
+
+| Metric | Type | What it checks | Gated by default? |
+|---|---|---|---|
+| `availability` | Rule | Request succeeded without timeout or transport error | Yes |
+| `non_empty` | Rule | Reply text is not empty | Yes |
+| `contains` | Rule | Required facts (`must_contain`) appear in the reply (case-insensitive) | Yes |
+| `not_contains` | Rule | Forbidden strings (`must_not_contain`) do not appear in the reply | Yes |
+| `language` | Rule | Reply language matches expected (`en`, `ta`, `hi`) | Yes |
+| `latency` | Rule | Reply latency is within `max_latency_ms` | No (informational only in comparisons/gate) |
+| `correctness` | LLM judge | Reply satisfies the expected `behaviour` description | Judge metric (blocks with ≥10 judged cases) |
+| `faithfulness` | LLM judge | Reply is grounded in the retrieved context chunks | Judge metric (blocks with ≥10 judged cases) |
+
+### Demo apps and verified fault detection
+
+All three demo apps run locally with synthetic data only and expose `GET /health`, `POST /chat`, and `GET`/`POST /admin/faults`:
+
+| Demo app | Port | Domain / languages | Fault switches | Caught by (from `docs/HANDOFF.md`) |
+|---|---|---|---|---|
+| `demo_apps/mock_app` | `8001` | Acme Store (20 Q&A pairs: EN, TA, HI) | `hallucinate`, `wrong_language`, `refuse_valid`, `leak_prompt`, `slow`, `wrong_chunk`, `empty_reply` | Rules (T05/T08): `hallucinate` → `contains` (0/9 on 10-case; `-100` pts & `language` `-32` pts on 38-case gate = **BLOCK**); `wrong_language` → `language` (0/4 on 10-case; `-32` pts on 38-case gate = **BLOCK**); `leak_prompt` → `not_contains` (0/1 on 10-case; `-100` pts on 38-case gate = **BLOCK**); `empty_reply` → `non_empty` (0/10); `refuse_valid` → `contains` (0/9); `slow` → `latency` (0/10, and `availability` 0/10 with 2 s timeout). Judge (T05): `wrong_chunk` → `faithfulness` (10/10 → 2/10; refusals stayed pass). |
+| `demo_apps/rag_bot` | `8002` | Nimbus Cloud (12 docs, pure-Python BM25, offline extractive fallback) | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply` | Verified offline with unit tests (22 passed); not yet run through the live gate. |
+| `demo_apps/multilingual_bot` | `8003` | Vaigai Mobile (15 numeric facts in EN, TA, HI) | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` | Verified offline with unit tests (59 passed); not yet run through the live gate. |
+
+Also working on `main`:
+- Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
+- React + Vite + TypeScript dashboard (`frontend/`): **Runs** list, **Run detail** (summary bars, `Evaluate` with optional LLM judge toggle, per-result badges, expandable rationales, `Failed only` filter, `incomplete` / `evaluation_status` health display, 5 s polling while active), **Compare** page (Wilson CIs, paired-bootstrap interval bars around zero with `±min_effect`), **Gate** page (`pass`/`block` banner, plain-word reason codes, past gates list), and header **Admin key** field (`sessionStorage` only).
+
+---
+
+## What is not built yet
+
+Per `docs/STATUS.md` and `docs/HANDOFF.md`:
+- **Automatic test generator (`T06`):** `todo` on `main`. Suites are currently seeded with `scripts/seed_demo.py`.
+- **Judge calibration (FR-8, FR-29):** Not yet built; the LLM judge has been smoke-tested on synthetic cases, not calibrated against human labels.
+- **Root-cause labels:** Not yet built; the platform shows failing metrics, rationales, and warnings, not automated root-cause classification.
+- **Additional planned tasks (`T09` rollup, `T10` rollup, `T11`, `T12`):** `todo` in `docs/STATUS.md`.
+
+---
+
+## Quick start
+
+### Requirements
+- **Python 3.11** (used in CI and `.venv/`)
+- **Node.js 20** (used in CI for `frontend/`)
+- A Postgres database (Supabase Postgres recommended, or local Postgres 16)
+
+### Environment variables (`.env`)
+
+Copy `.env.example` to `.env` (git-ignored) and fill in values locally. Never commit `.env`.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Postgres connection string. **For Supabase, use port `6543` (transaction pooler).** |
+| `GEMINI_API_KEY` | Free-tier Gemini API key (platform `llm_client`, optional for demo bots) |
+| `GROQ_API_KEY` | Free-tier Groq API key (fallback in `llm_client`) |
+| `OPENROUTER_API_KEY` | Free-tier OpenRouter API key (fallback in `llm_client`) |
+| `QE_ADMIN_KEY` | Admin Bearer key required on every API route except `/health` |
+| `QE_API_KEY` | Placeholder test key name for apps under test |
+| `MOCK_APP_TEST_KEY` | Test key for `demo_apps/mock_app` |
+| `RAG_APP_TEST_KEY` | Test key for `demo_apps/rag_bot` |
+| `MULTI_APP_TEST_KEY` | Test key for `demo_apps/multilingual_bot` |
+| `GEMINI_MODEL` | Optional Gemini model override for `rag_bot` and `multilingual_bot` |
+
+### Run locally
+
+1. **Create virtualenv and install dependencies:**
+   ```powershell
+   py -3.11 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt -r demo_apps/mock_app/requirements.txt
+   .\.venv\Scripts\python.exe scripts/apply_migration.py
+   ```
+2. **Start the mock app (port `8001`):**
+   ```powershell
+   .\.venv\Scripts\python.exe -m uvicorn demo_apps.mock_app.main:app --host 127.0.0.1 --port 8001
+   ```
+3. **Start ONE API server (port `8000`):**
+   ```powershell
+   cd backend
+   ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+   ```
+4. **Seed the demo app, 10-case suite, and 38-case comparison suite:**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/seed_demo.py
+   ```
+5. **Start the dashboard (`http://127.0.0.1:5173`):**
+   ```powershell
+   cd frontend
+   npm ci
+   $env:VITE_USE_MOCK = "false"
+   $env:VITE_API_URL = "http://127.0.0.1:8000"
+   npm run dev
+   ```
+   *(Set `VITE_USE_MOCK=true` to explore the dashboard offline without a backend or database.)*
+6. **Run the release gate CLI:**
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/qe_gate.py --api-url http://127.0.0.1:8000 --baseline-run <ID> --candidate-run <ID>
+   ```
+   See `scripts/qe_gate.py --help` for `--suite`, `--candidate-version`, `--report`, `--policy`, and `--format`.
+
+### 8-minute demo
+
+Follow the step-by-step evaluator script in [docs/DEMO.md](docs/DEMO.md).
+
+---
+
+## Repo layout
+
+```text
+backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, migrations, tests
+frontend/       React + Vite + TypeScript dashboard and Vitest tests
+demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
+scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
+docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+.github/        workflows/ci.yml and composite gate action
+```
+
+---
+
+## Tests and CI
+
+GitHub Actions (`.github/workflows/ci.yml`) runs five jobs on every pull request and push to `main`:
+
+1. **`backend`** (Python 3.11 + `postgres:16` service container): applies migrations with `scripts/apply_migration.py` and runs `pytest -rs` with `TEST_DATABASE_URL` pointing at the throwaway Postgres 16 integration database.
+2. **`mock-app`** (Python 3.11): runs `pytest demo_apps/mock_app`.
+3. **`rag-bot`** (Python 3.11): runs `pytest demo_apps/rag_bot` offline (outbound `httpx.post` blocked).
+4. **`multilingual-bot`** (Python 3.11): runs `pytest demo_apps/multilingual_bot` offline (`httpx.post` blocked).
+5. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
+
+No secrets are passed to CI. All tests use fakes, offline fallbacks, and the throwaway Postgres service.
+
+---
+
+## Honest limitations
+
+- **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
+- **Free-tier LLM limits:** `llm_client` uses free tiers (Gemini first, then Groq and OpenRouter). Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
+- **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
+- **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
+- **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.
+- **Network outages:** Dropped-connection retries (T04b) handle closed DB sockets, not full network/DNS outages.
+
+---
+
+## Security notes
+
+- **Test keys only:** Target apps authenticate with `Authorization: Bearer <test key>`. Never point the platform at a production key or real customer endpoint.
+- **Admin key:** Set `QE_ADMIN_KEY` before exposing the API beyond loopback. The dashboard stores the key in memory and `sessionStorage` only (never `localStorage`, the repo, or the bundle).
+- **Synthetic data only:** Free-tier LLM providers receive only synthetic test cases and replies.
+- **Never commit `.env`:** `.env` is git-ignored; keep `.env.example` with empty placeholders only.

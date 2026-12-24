@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 16:06, Antigravity, T09f
+Done:
+- Docs-only task in `C:/Users/vshar/AIML/Ai training/qe-t02` on branch `t09f-readme` (did not touch `backend/`, `frontend/`, or `demo_apps/`).
+- Created root `README.md` with all 9 required sections grounded strictly in the repo and `docs/` (`SRS.md`, `API.md`, `DEMO.md`, `STATUS.md`, `HANDOFF.md`): plain-words overview, Mermaid architecture diagram, metrics & verified demo-app fault table, what is not built yet, quick start (Python 3.11, Node 20, `.env` variable names only, Supabase port `6543`, one API server, link to `docs/DEMO.md`), repo layout, 5 CI jobs including `postgres:16` integration test, honest limitations, and security notes.
+- Created `docs/tasks/T09f.md` and updated `docs/STATUS.md` (`T09e` -> `done`, `T09f` -> `review`).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: docs only; no code changed. New env vars: none.
+
 ## 2026-12-24 14:46, Claude Code, T04b
 Done: dropped-connection handling, FR-30 retries, transaction pooler (Q10), Postgres integration test with a CI service, faster `POST /gate` and `POST /comparisons`, migration 005 (applied to Supabase). STATUS.md: T08 done, T04b review.
 Test result: `pytest` in `backend/`: 211 passed with `TEST_DATABASE_URL` set to a temporary local Postgres 16; without it the integration tests are skipped.
