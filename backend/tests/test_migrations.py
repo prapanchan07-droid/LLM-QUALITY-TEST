@@ -37,6 +37,15 @@ def test_002_adds_reproducibility_columns():
     )
 
 
+def test_003_adds_comparison_reports_with_rls():
+    sql = (ROOT / "backend" / "migrations" / "003_comparison_reports.sql").read_text(
+        encoding="utf-8"
+    )
+    assert "create table comparison_reports (" in sql
+    assert "add column report_id uuid references comparison_reports" in sql
+    assert "alter table comparison_reports enable row level security;" in sql
+
+
 class FakeConn:
     def __init__(self, done=()):
         self.done = [(name,) for name in done]

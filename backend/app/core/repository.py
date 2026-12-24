@@ -35,6 +35,9 @@ class Repository(Protocol):
     def set_case_expected(self, case_id: str, expected: dict) -> None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
+    def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
+    def get_comparison(self, comparison_id: str) -> dict | None: ...
+    def list_comparisons(self, limit: int) -> list[dict]: ...
 
 
 def _plain(row: dict | None) -> dict | None:
@@ -185,8 +188,16 @@ class PostgresRepository:
                 "(select id from results where run_id = %s)",
                 (run_id,),
             )
-            for row in rows:
-                self._insert("scores", row, conn)
+            # One statement: a row per round trip takes minutes on a remote database.
+            columns = ("result_id", "metric", "value", "passed", "judge", "rationale")
+            marks = "(" + ", ".join(["%s"] * len(columns)) + ")"
+            for start in range(0, len(rows), 1000):
+                batch = rows[start:start + 1000]
+                conn.execute(
+                    f"insert into scores ({', '.join(columns)}) values "
+                    + ", ".join([marks] * len(batch)),
+                    [row[c] for row in batch for c in columns],
+                )
 
     def list_scores(self, run_id):
         return self._all(
@@ -194,3 +205,32 @@ class PostgresRepository:
             "where r.run_id = %s order by r.test_case_id, r.repeat_index, s.metric",
             (run_id,),
         )
+
+    @staticmethod
+    def _comparison(row: dict) -> dict:
+        return {"id": row["id"], "created_at": row["created_at"].isoformat(), **row["report"]}
+
+    def create_comparison(self, report, rows):
+        """The report and its per-metric rows are written in one transaction."""
+        with get_pool().connection() as conn:
+            report_id = self._insert("comparison_reports", {
+                "run_a_id": report["baseline_run_id"],
+                "run_b_id": report["candidate_run_id"],
+                "verdict": report["verdict"],
+                "report": report,
+            }, conn)
+            for row in rows:
+                self._insert("comparisons", {**row, "report_id": report_id}, conn)
+        return self.get_comparison(report_id)
+
+    def get_comparison(self, comparison_id):
+        row = self._one("select * from comparison_reports where id = %s", (comparison_id,))
+        return self._comparison(row) if row else None
+
+    def list_comparisons(self, limit):
+        """Newest first."""
+        rows = self._all(
+            "select * from comparison_reports order by created_at desc, id desc limit %s",
+            (limit,),
+        )
+        return [self._comparison(r) for r in rows]
