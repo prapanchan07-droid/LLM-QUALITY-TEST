@@ -19,7 +19,9 @@ from app.judge.llm_judge import BATCH_SIZE, JudgeItem, judge
 
 TASKS = ("QA", "Summary", "Data2txt")
 SAMPLE_SEED = 20261224
-PER_CELL = 25  # answers per split, task and label: 2 x 3 x 2 x 25 = 300
+# Answers per task and label, so 6 cells a split: 60 for dev, 90 for test.
+PER_CELL = {"dev": 10, "test": 15}
+REPEATED = 30  # test answers judged twice: the first ones, 5 per task and label
 TARGET_KAPPA = 0.6
 RESAMPLES = 10_000
 
@@ -57,7 +59,7 @@ def to_item(answer: dict, source: dict) -> JudgeItem:
                      "answers the request using only the retrieved chunks", chunks)
 
 
-def sample(answers: list[dict], sources: list[dict], per_cell: int = PER_CELL,
+def sample(answers: list[dict], sources: list[dict], per_cell: dict[str, int] = PER_CELL,
            seed: int = SAMPLE_SEED) -> list[Labelled]:
     """A fixed sample, balanced over split, task and label. Each document is
     used once, so none is in both splits and the answers are independent. Any
@@ -78,15 +80,15 @@ def sample(answers: list[dict], sources: list[dict], per_cell: int = PER_CELL,
         source = by_id[answer["source_id"]]
         document = _document(source)
         cell = cells[(split_of[document], source["task_type"], bool(answer["labels"]))]
-        if document in used or len(cell) >= per_cell:
+        if document in used or len(cell) >= per_cell[split_of[document]]:
             continue
         used.add(document)
         cell.append(Labelled(answer["id"], split_of[document], source["task_type"], document,
                              bool(answer["labels"]), to_item(answer, source)))
-    short = [cell for cell, found in cells.items() if len(found) < per_cell]
+    short = [cell for cell, found in cells.items() if len(found) < per_cell[cell[0]]]
     if short:
         raise ValueError(f"not enough answers for {short}")
-    return [found[i] for split in ("dev", "test") for i in range(per_cell)
+    return [found[i] for split in ("dev", "test") for i in range(per_cell[split])
             for (s, _, _), found in cells.items() if s == split]
 
 
@@ -205,7 +207,7 @@ def compare_to_humans(items: list[Labelled], progress: Progress, prompt: str,
 
 
 def compare_passes(items: list[Labelled], progress: Progress, prompt: str) -> dict:
-    """The judge against itself: the first pass and the repeat."""
+    """The judge against itself, over the answers that both passes judged."""
     pairs = [tuple(progress.verdicts.get((prompt, name, s.id), {}).get("hallucinated")
                    for name in ("main", "repeat")) for s in items]
     pairs = [p for p in pairs if None not in p]

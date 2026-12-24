@@ -3,10 +3,10 @@
     python scripts/calibrate_judge.py              # continue; run once a day
     python scripts/calibrate_judge.py --report     # print results, no requests
 
-Gemini's free tier allows 20 requests a day for the judge's model, so a full
-calibration takes several days. Progress is kept in backend/.calibration/.
-Order: dev set; if kappa is at least 0.6 (or with --final), the test set once,
-then the test set again to see whether the judge agrees with itself.
+Gemini's free tier allows 20 requests a day for the judge's model, and a full
+calibration needs 36. Progress is kept in backend/.calibration/.
+Order: 60 dev answers; if kappa is at least 0.6 (or with --final), the 90 test
+answers once, then 30 of them again to see whether the judge agrees with itself.
 Exit code 0: finished or nothing left to do today. 1: an error. 3: kappa on dev
 is under 0.6, so a decision about the prompt is needed.
 """
@@ -68,8 +68,8 @@ def advance(client, sample, progress, prompt: str, system: str, final: bool = Fa
     first = client.budget.run_count
     dev = [s for s in sample if s.split == "dev"]
     test = [s for s in sample if s.split == "test"]
-    for items, name in ((dev, "main"), (test, "main"), (test, "repeat")):
-        if items is test and not final and not seen:
+    for items, name in ((dev, "main"), (test, "main"), (test[:cal.REPEATED], "repeat")):
+        if items is not dev and not final and not seen:
             kappa = cal.compare_to_humans(dev, progress, prompt)["overall"].get("kappa", 0)
             if kappa < cal.TARGET_KAPPA:
                 return "prompt"

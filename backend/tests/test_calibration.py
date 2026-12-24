@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -30,7 +31,7 @@ def source(n, task):
     return {"source_id": f"{task}-{n}", "task_type": task, "source_info": info, "prompt": prompt}
 
 
-def corpus(documents=40):
+def corpus(documents=80):
     """Six answers per document, as in RAGTruth. "BAD" replies are labelled."""
     sources = [source(n, task) for task in cal.TASKS for n in range(documents)]
     answers = [
@@ -43,7 +44,7 @@ def corpus(documents=40):
 
 @pytest.fixture
 def sample():
-    return cal.sample(*corpus(), per_cell=5)
+    return cal.sample(*corpus())
 
 
 class Judge(FakeProvider):
@@ -74,27 +75,31 @@ def make_client(tmp_path, fake):
 def test_splits_share_no_document_and_are_balanced(sample):
     documents = {s: {x.document for x in sample if x.split == s} for s in ("dev", "test")}
     assert not documents["dev"] & documents["test"]
-    assert len(sample) == 60 == len({x.document for x in sample})
+    assert {s: len(d) for s, d in documents.items()} == {"dev": 60, "test": 90}
+    assert len(sample) == 150
     for split in documents:
         first = [x for x in sample if x.split == split][:12]
         assert sorted((x.task, x.hallucinated) for x in first) == sorted(
             (task, label) for task in cal.TASKS for label in (True, False) for _ in range(2))
+    repeated = [x for x in sample if x.split == "test"][:cal.REPEATED]
+    assert Counter((x.task, x.hallucinated) for x in repeated) == {
+        (task, label): 5 for task in cal.TASKS for label in (True, False)}
 
 
 def test_the_same_text_under_two_ids_is_one_document():
     answers, sources = corpus()
     twins = [{**s, "source_id": s["source_id"] + "-twin"} for s in sources]
     more = [{**a, "id": a["id"] + "-twin", "source_id": a["source_id"] + "-twin"} for a in answers]
-    sample = cal.sample(answers + more, sources + twins, per_cell=5)
+    sample = cal.sample(answers + more, sources + twins)
     texts = [str(x.item.chunks) for x in sample]
     assert len(set(texts)) == len(texts)
 
 
 def test_the_sample_is_fixed_and_skips_bad_quality():
     answers, sources = corpus()
-    assert cal.sample(answers, sources, 5) == cal.sample(answers[::-1], sources[::-1], 5)
+    assert cal.sample(answers, sources) == cal.sample(answers[::-1], sources[::-1])
     with pytest.raises(ValueError, match="not enough"):
-        cal.sample([{**a, "quality": "truncated"} for a in answers], sources, 5)
+        cal.sample([{**a, "quality": "truncated"} for a in answers], sources)
 
 
 def test_answers_are_mapped_to_the_judges_input():
@@ -135,6 +140,7 @@ def test_extreme_agreement():
 # --- running and resuming
 
 def advance(tmp_path, fake, sample, **kwargs):
+    kwargs.setdefault("allowance", 100)  # in one go, not over several days
     progress = cal.Progress(tmp_path / "progress.jsonl")
     outcome = script.advance(make_client(tmp_path, fake), sample, progress,
                              kwargs.pop("prompt", PROMPT_VERSION), SYSTEM, **kwargs)
@@ -144,12 +150,13 @@ def advance(tmp_path, fake, sample, **kwargs):
 def test_a_full_calibration(tmp_path, sample):
     fake = Judge()
     outcome, progress = advance(tmp_path, fake, sample)
-    assert outcome == "done" and len(fake.calls) == progress.requests == 18  # 3 passes of 6
+    assert outcome == "done" and len(fake.calls) == progress.requests == 36  # 12 dev + 18 test + 6 again
     test = [s for s in sample if s.split == "test"]
     assert cal.compare_to_humans(test, progress, PROMPT_VERSION)["overall"]["kappa"] == 1
+    assert {k[2] for k in progress.verdicts if k[1] == "repeat"} == {s.id for s in test[:30]}
     assert cal.compare_passes(test, progress, PROMPT_VERSION)["n"] == 30
     text = script.report(sample, progress)
-    assert "test set (0 of 30 not judged)" in text and "Judge against itself: 100%" in text
+    assert "test set (0 of 90 not judged)" in text and "Judge against itself: 100%" in text
 
 
 def test_a_stopped_run_continues_without_repeating_requests(tmp_path, sample):
@@ -160,8 +167,8 @@ def test_a_stopped_run_continues_without_repeating_requests(tmp_path, sample):
         file.write('{"prompt": "judge-1", "pa')  # stopped while writing
     second = Judge()
     outcome, progress = advance(tmp_path, second, sample)
-    assert outcome == "done" and len(first.calls) + len(second.calls) == 18
-    assert len(cal.Progress(tmp_path / "progress.jsonl").verdicts) == 90
+    assert outcome == "done" and len(first.calls) + len(second.calls) == 36
+    assert len(cal.Progress(tmp_path / "progress.jsonl").verdicts) == 60 + 90 + 30
 
 
 def test_the_daily_allowance_and_the_total_cap(tmp_path, sample, monkeypatch):
@@ -175,7 +182,7 @@ def test_the_daily_allowance_and_the_total_cap(tmp_path, sample, monkeypatch):
 def test_a_poor_dev_score_never_reaches_the_test_set(tmp_path, sample):
     lazy = Judge(always="pass")
     outcome, progress = advance(tmp_path, lazy, sample)
-    assert outcome == "prompt" and len(lazy.calls) == 6 and not progress.test_prompts(sample)
+    assert outcome == "prompt" and len(lazy.calls) == 12 and not progress.test_prompts(sample)
     assert advance(tmp_path, lazy, sample, final=True)[0] == "done"
 
 
@@ -191,7 +198,7 @@ def test_a_skipped_answer_is_reported_not_counted(tmp_path, sample):
     progress.append([{"prompt": "p", "pass": "main", "id": s.id,
                       "hallucinated": None if s is dev[0] else s.hallucinated} for s in dev])
     result = cal.compare_to_humans(dev, progress, "p")
-    assert result["unjudged"] == 1 and result["overall"]["n"] == 29
+    assert result["unjudged"] == 1 and result["overall"]["n"] == 59
 
 
 # --- the reason for a 429
