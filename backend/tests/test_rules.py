@@ -28,6 +28,7 @@ def test_classify_error(error, kind):
     ("takes 5  TO\n7 days", "5 to 7", True),
     ("a 1\u2011year warranty", "1-year", True),
     ("no number here", "30", False),
+    ("within thirty days", "30 days", True),
 ])
 def test_contains(reply, needle, found):
     assert contains(reply, needle) is found
@@ -37,9 +38,9 @@ def test_contains(reply, needle, found):
     "It takes {} hours.", "இதற்கு {} மணி நேரம் ஆகும்.", "இதற்கு {}மணி ஆகும்.", "इसमें {} घंटे लगते हैं।"])
 @pytest.mark.parametrize("digits", ["0123456789", "௦௧௨௩௪௫௬௭௮௯", "०१२३४५६७८९"])
 @pytest.mark.parametrize("required, others", [
-    ("2", ["12", "25", "2024", "2.5", "1.2", "1,200", "20"]),
-    ("5", ["15", "25", "50", "2025", "5.5", "0.5", "1,500"]),
-    ("9", ["19", "90", "2019", "9.5", "1.9", "10,900"]),
+    ("2", ["12", "25", "2024", "2.5", "1.2", "1,200", "20", "2,500", "2:30", "12:02"]),
+    ("5", ["15", "25", "50", "2025", "5.5", "0.5", "1,500", "5,000", "5:15"]),
+    ("9", ["19", "90", "2019", "9.5", "1.9", "10,900", "9,99,999", "9:30"]),
 ])
 def test_a_required_number_is_not_found_in_another_number(sentence, digits, required, others):
     say = lambda number: sentence.format(number.translate(str.maketrans("0123456789", digits)))
@@ -89,8 +90,8 @@ def test_the_language_rationale_shows_the_foreign_words():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 2
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {2}
+    assert RULE_VERSION == 3
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {3}
 
 
 def test_version_conflict():
@@ -115,6 +116,24 @@ def test_check_yields_one_row_per_rule():
     }
     assert "refund" in scores["contains"].rationale
     assert {(s.value, s.judge) for s in scores.values()} == {(1.0, "rule"), (0.0, "rule")}
+
+
+@pytest.mark.parametrize("reply, passed, why", [
+    ("You can return it within 30 days.", True, "all required text found"),
+    ("Refunds: thirty days.", True, "all required text found"),
+    ("You can exchange it within 30 days.", False, "none of: ['return', 'refund']"),
+    ("You can return it.", False, "missing: ['30 days']"),
+    ("You can exchange it.", False, "missing: ['30 days']; none of: ['return', 'refund']"),
+])
+def test_one_of_several_topic_words_is_enough(reply, passed, why):
+    expected = {"must_contain": ["30 days"], "must_contain_any": ["return", "refund"]}
+    score = {s.metric: s for s in check(expected, reply, 1)}["contains"]
+    assert (score.passed, score.rationale) == (passed, why)
+
+
+def test_topic_words_alone_are_checked_too():
+    scores = check({"must_contain_any": ["return"]}, "No idea", 1)
+    assert [(s.metric, s.passed) for s in scores] == [("non_empty", True), ("contains", False)]
 
 
 def test_non_empty_is_on_by_default_and_can_be_off():
