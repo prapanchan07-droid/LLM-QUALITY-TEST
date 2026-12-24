@@ -2,6 +2,30 @@
 
 Newest first.
 
+## 2026-12-24 19:49, Antigravity, T09g
+Done:
+- **Part A:** Verified PR #22 (T06) was merged, merged `origin/main` (T06 and T06b / PR #23) into `t09f-readme`, resolved conflicts keeping both sets of lines in `docs/HANDOFF.md` and `docs/STATUS.md`, updated `README.md` to move T06 from "not built yet" to "working today", waited for all 5 CI checks to pass, and merged PR #21 (`ce6a727`).
+- **Part B:** Branched `t09g-generate-suite` from `origin/main` in `C:/Users/vshar/AIML/Ai training/qe-t02` (did not touch `backend/` or `demo_apps/`).
+  - Created `docs/tasks/T09g.md`.
+  - Extended `frontend/src/api/types.ts`, `frontend/src/api/client.ts` (`SLOW_REQUEST_TIMEOUT_MS = 120_000`), and `frontend/src/mocks/data.ts` for `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and T06b's `groups_scored` field.
+  - Added `groups_scored` display next to `cases_scored` in `ComparisonReportView.tsx`.
+  - Built `frontend/src/components/GenerateSuitePage.tsx` (wired in `App.tsx`, styled in `index.css`): app ID input, optional suite name, seed file paste/upload, category checkboxes, size, random seed, `"No LLM (templates only)"`, `"Allow external LLM (discovery mode)"` with plain privacy warning, 5 s status polling while `running` (stopping when finished), path (`llm`/`template`/`llm+template`), model, included/generated/suspect counts, metric & group counts table, warnings, and `suite-review.md` review text.
+  - Confirmed exact `metadata` keys read-only from `backend/app/generator/build.py`.
+  - Added `frontend/src/test/GenerateSuitePage.test.tsx`. `npm test` -> `Test Files 5 passed (5), Tests 28 passed (28)` (8.30s); `npm run build` -> `dist/assets/index-BeculaNG.js 201.56 kB | built in 890ms`.
+- Updated `docs/STATUS.md`: flipped `T09f` (PR #21) to `done` and added `T09g` as `review`.
+Not done / known issues:
+- Live template-only generation check on ports `8010`/`8011`: both servers started and passed `/health`, but `POST /apps` timed out twice (30 s and 60 s `httpx.ReadTimeout`) before reaching `POST /apps/{id}/generate-suite`. Both servers were terminated gracefully.
+- PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: `GenerateSuitePage` accepts an App ID directly because `GET /apps` does not exist yet in `docs/API.md`, and does not list individual suite cases/excluded reasons because no endpoint exists for them.
+Requests to other agent:
+- Please add `GET /apps` (returning list of `{id, name, endpoint_url, auth_env_var}`) so the Generate Suite page can offer an app dropdown instead of manual UUID entry.
+- Please add `GET /suites/{id}/cases` (returning each case with `excluded` flag and `suspect_reason`) so users can inspect excluded cases in the dashboard.
+- Note: `POST /apps` timed out at 30 s and 60 s during the live check on `127.0.0.1:8010` (with Supabase port `6543` in `qe-t02/.env`).
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 5 passed (5), Tests 28 passed (28)`
+- `cd frontend && npm run build` -> `dist/assets/index-BeculaNG.js 201.56 kB | built in 890ms`
+- New env vars: none.
+
 ## 2026-12-24 18:47, Claude Code, T06b
 
 Done: cluster bootstrap over groups of paraphrased cases (Q11 resolved), migration 007 (`test_cases.group_key`, applied to Supabase and backfilled), group warnings in `suite-review.md`, database timeouts with a 503, and a fix for `scripts/qe_gate.py` losing its connection. T06 flipped to done.

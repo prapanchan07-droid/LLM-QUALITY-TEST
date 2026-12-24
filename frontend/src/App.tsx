@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
+import { GenerateSuitePage } from "./components/GenerateSuitePage";
 import { RunDetailPage } from "./components/RunDetailPage";
 import { RunsPage } from "./components/RunsPage";
 
@@ -20,7 +21,8 @@ type View =
   | { name: "runs" }
   | { name: "detail"; runId: string }
   | { name: "compare" }
-  | { name: "gate" };
+  | { name: "gate" }
+  | { name: "generate" };
 
 export function App({ client, mockMode }: AppProps) {
   const usingMock = mockMode ?? isMockMode();
@@ -88,6 +90,15 @@ export function App({ client, mockMode }: AppProps) {
               >
                 Gate
               </button>
+              <button
+                type="button"
+                className={
+                  view.name === "generate" ? "nav-btn active" : "nav-btn"
+                }
+                onClick={() => setView({ name: "generate" })}
+              >
+                Generate suite
+              </button>
             </nav>
           </div>
         </div>
@@ -114,6 +125,13 @@ export function App({ client, mockMode }: AppProps) {
         )}
         {view.name === "gate" && (
           <GatePage key={`gate-${refreshTick}`} client={apiClient} />
+        )}
+        {view.name === "generate" && (
+          <GenerateSuitePage
+            key={`generate-${refreshTick}`}
+            client={apiClient}
+            mockMode={usingMock}
+          />
         )}
       </main>
     </div>

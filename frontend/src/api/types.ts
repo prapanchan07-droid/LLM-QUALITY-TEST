@@ -134,6 +134,7 @@ export interface ComparisonCaseRow {
 export interface ComparisonMetric {
   verdict: ComparisonVerdict;
   cases_scored: number;
+  groups_scored?: number;
   attempts: { baseline?: number; candidate?: number };
   baseline: MetricSideStats | null;
   candidate: MetricSideStats | null;
@@ -259,6 +260,64 @@ export interface CreateRunRequest {
   config?: Record<string, unknown>;
 }
 
+export type SuiteCategory =
+  | "grounded"
+  | "consistency"
+  | "multilingual"
+  | "refusal"
+  | "injection"
+  | "edge";
+
+export const ALL_SUITE_CATEGORIES: SuiteCategory[] = [
+  "grounded",
+  "consistency",
+  "multilingual",
+  "refusal",
+  "injection",
+  "edge",
+];
+
+export interface GenerateSuiteRequest {
+  seed_text?: string;
+  allow_external_llm?: boolean;
+  categories?: SuiteCategory[];
+  size?: number;
+  seed?: number;
+  keep_suspect?: boolean;
+  use_llm?: boolean;
+  max_llm_calls?: number;
+  name?: string;
+}
+
+export interface GenerateSuiteResponse {
+  suite_id: string;
+  status: "running";
+}
+
+export interface GenerationMetadata {
+  generator?: string;
+  path?: "llm" | "template" | "llm+template" | string;
+  model?: string[] | null;
+  seed?: number;
+  prompt_version?: string;
+  dataset_version?: string;
+  generated?: number;
+  included?: number;
+  suspect?: number;
+  cases_from?: Record<string, number>;
+  metric_counts?: Record<string, number>;
+  group_counts?: Record<string, number>;
+  warnings?: string[];
+  review?: string;
+}
+
+export interface SuiteGenerationStatus {
+  suite_id: string;
+  status: "running" | "done" | "failed" | null;
+  error: string | null;
+  metadata: GenerationMetadata | null;
+}
+
 export interface ApiClient {
   createApp(payload: CreateAppRequest): Promise<IdResponse>;
   createAppVersion(
@@ -281,4 +340,9 @@ export interface ApiClient {
   createGate(payload: CreateGateRequest): Promise<GateReport>;
   listGates(limit?: number): Promise<GateListItem[]>;
   getGate(gateId: string): Promise<GateReport>;
+  generateSuite(
+    appId: string,
+    payload: GenerateSuiteRequest
+  ): Promise<GenerateSuiteResponse>;
+  getSuiteGeneration(suiteId: string): Promise<SuiteGenerationStatus>;
 }
