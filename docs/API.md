@@ -75,7 +75,7 @@ Same rules as the runs API, `404` for an unknown run.
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
@@ -84,7 +84,27 @@ Same rules as the runs API, `404` for an unknown run.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
 
 ### Expected values of a test case
-`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+
+**`contains` (rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
+
+A required string that is a number, an amount or a range is compared by value:
+
+| Required | Also found in | Not found in |
+|---|---|---|
+| `2` | `2 hours` | `12`, `2.5`, `2,500`, `2:30`, `2024` |
+| `2 hours` | `two hours`, `2-hour`, `120 minutes`, `२ घंटे`, `இரண்டு மணி நேரம்` | `2`, `2 days`, `12 hours`, `2.5 hours` |
+| `5 to 7 business days` | `5-7 days`, `between five and seven days` | `5 days`, `5 to 8 days` |
+| `Rs 149` | `₹149`, `149 rupees`, `ரூ 149`, `149 रुपये` | `$149`, `Rs 1,499` |
+| `9 AM to 6 PM IST` | `9:00-18:00`, `from 9 am to 6 pm` | `9 PM to 6 AM`, `9 AM to 6 PM GMT`, `9 to 6` |
+
+- Units it knows, in English, Tamil and Hindi: seconds to weeks, months and years, money (dollar, euro, pound, rupee), percent, KB to TB, times, requests, clock times and days of the month. The tables are in `app/judge/quantities.py`. A number with another unit is a bare number.
+- Number words count only together with a unit.
+- A reply may leave out AM or PM, the time zone, "per month" or "business", but it may not state a different one.
+- These are different amounts: one month and 30 days, one year and 365 days, 2 business days and 48 hours.
+- It finds the amount, not its meaning: "no 30-day return" and "up to 30 days" both pass a required `30 days`.
+
+Any other string must be in the reply as written, apart from case and spacing.
 
 **`language` (rule version 2).** A reply passes when both hold:
 1. Most of its letters are in the expected script.
@@ -119,6 +139,7 @@ Same rules as the runs API.
 
 ### How to read a verdict
 - Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
+- At 95% confidence, one, two or three failing groups are never a `regression`: more than 2.5% of the resamples leave them all out, so the interval still reaches 0. Look at `root_causes` for the failed cases, also when a gate passes (T15, open question 16).
 - **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
 - Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
 - Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
@@ -209,8 +230,17 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 ### GET /suites/{id}/generation
 `{"suite_id", "status": "running"|"done"|"failed"|null, "error", "metadata"}`. `metadata` holds the generator, path (`llm`, `template` or `llm+template`), models, seed, prompt version, dataset version, counts per metric, warnings and `review` (the text of `suite-review.md`). `null` status: the suite was not generated. If the server stops during the generation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 
+### What a case requires (T15)
+- **The unit.** A number is required the way the seed answer writes it: `30 days`, not `30`. A range is required as a whole: `5 to 7 business days`.
+- **Topic words.** If another fact in the same language holds all the same values, the reply must also contain at least one of up to six words that only this fact's answer has (`must_contain_any`). With "Exchange within 30 days" and "Return within 30 days", a question about returns needs a word such as `return`.
+- A case that can only ask for a number of one or two digits without a unit gets a warning in the metadata and the review.
+
+`prompt_version` in the metadata is `gen-2` from T15 on.
+
 ### Command line
-`python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--review suite-review.md]`. Exit 0 on success, 1 on failure. It prints `suite_id=...`.
+`python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--copy-of SUITE_ID] [--review suite-review.md]`. Exit 0 on success, 1 on failure. It prints `suite_id=...`.
+
+`--copy-of SUITE_ID` renews an older suite without an LLM call. It needs the seed file that suite was made from. The copy has the same questions, groups and held-back cases, and the expected values described above; the old suite does not change. Every included case is checked against the app again, and held back if the app fails it. `metadata.copied_from` names the old suite. Runs of the two suites cannot be compared, so the copy needs its own baseline.
 
 ### Seed file
 Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.

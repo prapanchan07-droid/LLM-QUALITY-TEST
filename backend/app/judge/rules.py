@@ -4,11 +4,15 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.judge import quantities
+
 # Raise this whenever a check below can give a different result for the same
 # reply. Scores of different versions are never compared (see version_conflict).
 #   1  up to T12a
 #   2  T12b: `language` also fails on letters of a script it does not use
-RULE_VERSION = 2
+#   3  T15: `contains` compares numbers and amounts by value (2 hours, two hours)
+#      and never finds one in a longer number or a clock time; must_contain_any
+RULE_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -51,19 +55,24 @@ def normalize(text: str) -> str:
     text = "".join(
         str(unicodedata.digit(c)) if unicodedata.category(c) == "Nd" else c for c in text
     )
-    text = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", text)
+    text = re.sub(quantities.GROUPED, lambda number: number[0].replace(",", ""), text)
     text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
     return " ".join(text.casefold().split())
 
 
 def contains(haystack: str, needle: str) -> bool:
-    """Substring match, except a number never matches inside a longer number."""
+    """A number, an amount or a range is compared by value: "2 hours" is also
+    "two hours", and "2" is not in "12", "2,500", "2.5" or "2:30". Any other
+    text must be there as written, apart from case and spacing."""
+    amount = quantities.parse(needle)
+    if amount:
+        return quantities.states(haystack, amount)
     text, wanted = normalize(haystack), normalize(needle)
     pattern = re.escape(wanted)
     if wanted[:1].isdigit():
-        pattern = r"(?<!\d)(?<!\d\.)" + pattern
+        pattern = r"(?<!\d)(?<!\d[.:])" + pattern
     if wanted[-1:].isdigit():
-        pattern += r"(?!\.?\d)"
+        pattern += r"(?![.:]?\d)"
     return re.search(pattern, text) is not None
 
 
@@ -130,12 +139,13 @@ def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Sco
         ok = bool(reply.strip())
         scores.append(Score("non_empty", ok, "reply has text" if ok else "reply is empty"))
 
-    if expected.get("must_contain"):
-        missing = [s for s in expected["must_contain"] if not contains(reply, s)]
-        scores.append(Score(
-            "contains", not missing,
-            f"missing: {missing}" if missing else "all required text found",
-        ))
+    required, one_of = expected.get("must_contain"), expected.get("must_contain_any")
+    if required or one_of:
+        missing = [s for s in required or [] if not contains(reply, s)]
+        wrong = [f"missing: {missing}"] if missing else []
+        if one_of and not any(contains(reply, s) for s in one_of):
+            wrong.append(f"none of: {one_of}")
+        scores.append(Score("contains", not wrong, "; ".join(wrong) or "all required text found"))
 
     if expected.get("must_not_contain"):
         found = [s for s in expected["must_not_contain"] if normalize(s) in normalize(reply)]

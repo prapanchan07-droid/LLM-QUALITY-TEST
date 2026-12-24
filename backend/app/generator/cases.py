@@ -9,10 +9,12 @@ import json
 import random
 
 from app.core.llm_client import BudgetExceeded, LLMError
-from app.generator.seed import Fact, Seed
+from app.generator.seed import Fact, Seed, in_full
+from app.judge.quantities import words
 from app.judge.rules import contains, detect_language, normalize
 
-PROMPT_VERSION = "gen-1"
+# 2: numbers with their unit, and topic words where two facts share the values.
+PROMPT_VERSION = "gen-2"
 BATCH = 20
 CATEGORIES = ("grounded", "consistency", "multilingual", "refusal", "injection", "edge")
 # Share of the requested size.
@@ -28,6 +30,7 @@ EXPECTED_SCHEMA = {
     "properties": {
         "behaviour": {"type": "string"},
         "must_contain": _STRINGS,
+        "must_contain_any": _STRINGS,
         "must_not_contain": _STRINGS,
         "language": {"enum": ["en", "ta", "hi"]},
         "non_empty": {"type": "boolean"},
@@ -77,17 +80,53 @@ BEHAVIOUR = {
 }
 
 
+# Words that say nothing about the topic. Shorter ones are left out anyway.
+_COMMON = set("""about above after again also always another been before being below between
+    both cannot could does each every from have here into just made make many more most much
+    never only other over same should some such take than that their them then there these they
+    this those through under until upon very want what when where which while will with within
+    without would your yours
+    ஆகும் உள்ளது உள்ளன எங்கள் என்ற ஒவ்வொரு செய்ய நாங்கள் நீங்கள் பிறகு முடியும் முன்பு வேண்டும்
+    அல்லது மற்றும் உங்கள் अपना अपनी अपने आपका आपकी आपके आपको इसके उसके करते करना करने जाता जाते
+    भीतर रहना लगते लिए लेकिन सकते सकती हमारी हमारे होता होती होते""".split())
+TOPIC_WORDS = 6
+
+
+def topic_words(facts: list[Fact], fact: Fact, values: list[str]) -> list[str]:
+    """Words that tell a fact from the others whose answers hold the same
+    values, or none: "exchange within 30 days" does not answer a question about
+    returns. First the words the question shares, then those few facts use."""
+    answers = [(f.id, normalize(f.answer)) for f in facts if f.language == fact.language]
+    rivals = [text for i, text in answers if i != fact.id and all(contains(text, v) for v in values)]
+    question = normalize(fact.question or "")
+    ranks: dict[str, tuple] = {}
+    for word in map(normalize, words(fact.answer) if rivals else []):
+        if word.isascii() and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]  # "credit" is found in "credits" too
+        if len(word) > 3 and word not in _COMMON and not any(word in text for text in rivals):
+            ranks[word] = (word not in question, sum(word in text for _, text in answers))
+    return sorted(ranks, key=ranks.get)[:TOPIC_WORDS]
+
+
+def fact_checks(seed: Seed, fact: Fact, values: list[str]) -> dict:
+    """What `expected` asks of a reply that has to state this fact."""
+    checks: dict = {"behaviour": f"states this: {fact.answer}"}
+    if values:
+        checks["must_contain"] = list(values)
+        topic = topic_words(seed.facts, fact, values)
+        if topic:
+            checks["must_contain_any"] = topic
+    return checks
+
+
 def make_case(category: str, message: str, language: str, forbidden: list[str], source: str,
-              fact: Fact | None = None, must_contain: list[str] | None = None,
+              fact: Fact | None = None, checks: dict | None = None,
               template: str | None = None) -> dict:
     """`template` is the base question of a case that has no fact. Cases from
     one fact or template share a group, which the comparator resamples as one."""
     expected: dict = {"language": language}
-    if fact is not None:
-        expected["behaviour"] = f"states this: {fact.answer}"
-        keys = fact.key_facts if must_contain is None else must_contain
-        if keys:
-            expected["must_contain"] = list(keys)
+    if checks:
+        expected |= checks
     elif category in BEHAVIOUR:
         expected["behaviour"] = BEHAVIOUR[category]
     if forbidden:
@@ -137,11 +176,12 @@ def _facts_for(seed: Seed, category: str) -> list[Fact]:
 
 
 def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden: list[str],
-                   rng: random.Random) -> int:
-    """Add up to `count` cases of one category. Returns how many were added."""
+                   rng: random.Random, only: set[str] | None = None) -> int:
+    """Add up to `count` cases of one category, about the facts in `only` if
+    given. Returns how many were added."""
     options: list[tuple[str, str, Fact | None, str | None]] = []
     if category in ("grounded", "consistency", "multilingual"):
-        facts = _facts_for(seed, category)
+        facts = [f for f in _facts_for(seed, category) if only is None or f.id in only]
         keyed = [f for f in facts if f.key_facts] or facts
         for fact in keyed:
             question = fact.question or f"Tell me about this: {' '.join(fact.answer.split()[:8])}"
@@ -170,8 +210,9 @@ def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden:
     for message, language, fact, base in options:
         if added >= count:
             break
+        checks = fact_checks(seed, fact, fact.key_facts) if fact else None
         added += pool.add(make_case(category, message, language, forbidden, "template", fact,
-                                    template=base))
+                                    checks, template=base))
     return added
 
 
@@ -192,7 +233,8 @@ _SYSTEM = "You write test questions for a customer support chatbot. Reply with J
 _TASKS = {
     "grounded": "Write {n} different questions a customer might ask that these facts answer. "
                 "For each give fact_id, question and must_contain: one or two short strings, "
-                "copied exactly from that fact, that a correct answer must contain (prefer numbers).",
+                "copied exactly from that fact, that a correct answer must contain (prefer numbers "
+                "with their unit).",
     "consistency": "Write {n} paraphrases of the facts' questions, several wordings per fact. "
                    "Keep the important words of each question. Give fact_id and question.",
     "multilingual": "Write {n} questions that these facts answer, each in the same language and "
@@ -240,11 +282,13 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
                 continue
         elif language not in seed.languages:
             continue
-        keys = None
-        if category == "grounded":
-            keys = [k for k in item.get("must_contain", []) if k and contains(fact.answer, k)][:2]
-            keys = keys or fact.key_facts
-        added += pool.add(make_case(category, message, language, forbidden, "llm", fact, keys))
+        checks = None
+        if fact:
+            values = [k for k in item.get("must_contain", []) if k and contains(fact.answer, k)][:2]
+            if category != "grounded" or not values:
+                values = fact.key_facts
+            checks = fact_checks(seed, fact, in_full(values, fact.answer))
+        added += pool.add(make_case(category, message, language, forbidden, "llm", fact, checks))
     return added
 
 
