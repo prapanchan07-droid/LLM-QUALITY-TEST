@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
-from app.core.runner import expected_results, is_incomplete
+from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
 from app.judge.rules import Score, check, classify_error
 
@@ -139,40 +139,51 @@ def _tally(outcomes: list[bool]) -> dict:
 
 
 def summarize(repo: Repository, run_id: str) -> dict:
-    """Per-metric and overall pass rates. A result passes overall when all of
+    """Per-metric and overall pass rates of one stored run."""
+    loaded = repo.load_runs([run_id])
+    run = loaded["runs"][run_id]
+    return summarize_loaded(
+        run, loaded["cases"].get(run["suite_id"], []), loaded["results"].get(run_id, [])
+    )
+
+
+def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
+    """The summary from data already read. A result passes overall when all of
     its scores pass. `unjudged` results passed the rules but have no verdict."""
-    run = repo.get_run(run_id)
-    cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
+    cases = {str(c["id"]): c for c in suite_cases}
     by_result: dict[str, list[dict]] = {}
     by_metric: dict[str, list[bool]] = {}
-    for score in repo.list_scores(run_id):
-        by_result.setdefault(str(score["result_id"]), []).append(score)
-        by_metric.setdefault(score["metric"], []).append(score["passed"])
-
     excluded = dict.fromkeys(UNSCORED, 0)
     unjudged = 0
-    results = repo.list_results(run_id)
     for result in results:
+        own = result["scores"]
+        if own:
+            by_result[str(result["id"])] = own
+        for score in own:
+            by_metric.setdefault(score["metric"], []).append(score["passed"])
         kind = classify_error(result["error"])
         if kind in excluded:
             excluded[kind] += 1
             continue
-        own = by_result.get(str(result["id"]), [])
+        expected = cases[str(result["test_case_id"])].get("expected") or {}
         if (
             kind is None and own and all(s["passed"] for s in own)
             and not any(s["metric"] in JUDGE_METRICS for s in own)
-            and judge_item(result, cases[str(result["test_case_id"])])
+            and expected.get("behaviour")  # there was something for the judge
         ):
             unjudged += 1
 
+    stored = run.get("expected_results")
+    if stored is None:  # runs from before the column existed
+        stored = len(suite_cases) * (run["config"] or {}).get("repeats", 1)
     return {
-        "run_id": run_id,
+        "run_id": str(run["id"]),
         "evaluated": bool(by_result),
         "metrics": {m: _tally(v) for m, v in sorted(by_metric.items())},
         "overall": _tally([all(s["passed"] for s in v) for v in by_result.values()]),
         "excluded": excluded,
         "unjudged": unjudged,
-        "incomplete": is_incomplete(run, len(results), expected_results(repo, run)),
+        "incomplete": is_incomplete(run, len(results), stored),
         "evaluation_status": run.get("evaluation_status"),
         "evaluation_error": run.get("evaluation_error"),
     }

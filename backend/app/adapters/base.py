@@ -15,6 +15,7 @@ class AdapterResponse:
     debug: dict = field(default_factory=dict)
     latency_ms: int = 0
     error: str | None = None
+    tries: int = 1  # requests it took to get this outcome
 
 
 class Adapter(ABC):

@@ -7,6 +7,7 @@ Exit code 1 if a required check fails.
 
 import argparse
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -53,6 +54,18 @@ def check_mock(url: str, get=httpx.get) -> Check:
     return "OK", "mock app answers"
 
 
+def _held(pool, wait_s: float = 15.0) -> int:
+    """Connections still out. The pool counts one it is opening before it is
+    available, so give it time before calling that a leak."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        stats = pool.get_stats()
+        held = stats["pool_size"] - stats["pool_available"]
+        if not held or time.monotonic() >= deadline:
+            return held
+        time.sleep(0.2)
+
+
 def check_database() -> list[Check]:
     """Answers a query, then use every connection at once and see them all return."""
     def query(_) -> None:
@@ -67,9 +80,7 @@ def check_database() -> list[Check]:
         checks = [("OK", "database answers")]
         with ThreadPoolExecutor(pool.max_size) as threads:
             list(threads.map(query, range(pool.max_size * 2)))
-        pool.check()  # waits for the connections being checked or returned
-        stats = pool.get_stats()
-        held = stats["pool_size"] - stats["pool_available"]
+        held = _held(pool)
         db.close_pool()
         if held or not pool.closed:
             checks.append(("FAIL", f"pool leaked {held} connection(s)"))

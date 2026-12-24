@@ -5,10 +5,13 @@ are averaged first, so repeats do not count as extra evidence. The Wilson and
 two-proportion intervals are over attempts and are for reference only.
 """
 
+import logging
+import time
+
 import numpy as np
 from scipy.stats import norm
 
-from app.core.evaluator import summarize
+from app.core.evaluator import summarize_loaded
 from app.core.repository import Repository
 from app.judge.rules import classify_error
 
@@ -18,6 +21,9 @@ MIN_CASES = 10
 DEFAULT_MIN_EFFECT = 0.05
 DEFAULT_CONFIDENCE = 0.95
 _EPS = 1e-9
+
+# Phase times of each comparison, at INFO.
+timing = logging.getLogger("app.timing")
 
 
 class ComparisonError(ValueError):
@@ -167,25 +173,25 @@ def overall_verdict(metrics: dict[str, dict]) -> str:
     return "inconclusive"
 
 
-def _load(repo: Repository, run: dict) -> dict:
-    results = repo.list_results(run["id"])
-    case_of = {str(r["id"]): str(r["test_case_id"]) for r in results}
+def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
+    cases_seen = set()
     metrics: dict[str, dict[str, list[bool]]] = {}
     judges = set()
-    for score in repo.list_scores(run["id"]):
-        case = case_of[str(score["result_id"])]
-        metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
-        if score["judge"] != "rule":
-            judges.add(score["judge"])
     latency: dict[str, list[int]] = {}
     for r in results:
+        case = str(r["test_case_id"])
+        cases_seen.add(case)
+        for score in r["scores"]:
+            metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
+            if score["judge"] != "rule":
+                judges.add(score["judge"])
         # Timeouts are latency the app really caused; unscored errors are not.
         if r["latency_ms"] is not None and classify_error(r["error"]) in (None, "timeout"):
-            latency.setdefault(str(r["test_case_id"]), []).append(r["latency_ms"])
+            latency.setdefault(case, []).append(r["latency_ms"])
     return {
-        "cases": set(case_of.values()), "metrics": metrics, "latency": latency,
+        "cases": cases_seen, "metrics": metrics, "latency": latency,
         "judges": sorted(judges), "attempts": len(results),
-        "summary": summarize(repo, run["id"]),
+        "summary": summarize_loaded(run, suite_cases, results),
     }
 
 
@@ -198,15 +204,23 @@ def compare_runs(
 ) -> dict:
     """Compare, store and return. LookupError for an unknown run,
     ComparisonError for runs that cannot be compared."""
+    started = time.perf_counter()
+    wanted = {"baseline": baseline_run_id, "candidate": candidate_run_id}
+    loaded_runs = repo.load_runs(list(wanted.values()))
+    read = time.perf_counter()
     runs = {}
-    for name, run_id in (("baseline", baseline_run_id), ("candidate", candidate_run_id)):
-        runs[name] = repo.get_run(run_id)
+    for name, run_id in wanted.items():
+        runs[name] = loaded_runs["runs"].get(run_id)
         if runs[name] is None:
             raise LookupError(f"{name} run not found")
     base_run, cand_run = runs["baseline"], runs["candidate"]
     if base_run["suite_id"] != cand_run["suite_id"]:
         raise ComparisonError("the runs use different test suites")
-    data = {name: _load(repo, run) for name, run in runs.items()}
+    suite_cases = loaded_runs["cases"].get(base_run["suite_id"], [])
+    data = {
+        name: _load(run, suite_cases, loaded_runs["results"].get(wanted[name], []))
+        for name, run in runs.items()
+    }
     for name, loaded in data.items():
         if not loaded["summary"]["evaluated"]:
             raise ComparisonError(f"{name} run has not been evaluated")
@@ -277,4 +291,8 @@ def compare_runs(
         }
         for name, m in metrics.items() if m["delta"] is not None
     ]
-    return repo.create_comparison(report, rows)
+    computed = time.perf_counter()
+    stored = repo.create_comparison(report, rows)
+    timing.info("comparison %s: read %.2fs, statistics %.2fs, store %.2fs", stored["id"],
+                read - started, computed - read, time.perf_counter() - computed)
+    return stored
