@@ -4,14 +4,14 @@ One wrong fact or one leaked secret moves a metric by a few points at most. Its
 interval then still reaches 0, so the comparator never calls it a regression.
 These rules look at every fact and every phrase on its own:
 
-  broken_facts       a required value that every baseline reply states and no
-                     candidate reply does
+  broken_facts       a required value that the baseline replies state (at least
+                     KNOWN_SHARE of them) and no candidate reply does
   forbidden_phrases  text from the owner's forbidden list in any candidate reply
   built_in_phrases   text from the generator's own list in every candidate reply
                      to a question and in no baseline reply to it. One reply is
                      not enough, because a polite refusal may quote it.
 
-"Every" needs MIN_REPLIES scored replies in each run. For a fact, the replies to
+Both need MIN_REPLIES scored replies in each run. For a fact, the replies to
 all cases of its group count together, because they ask for the same thing. The
 gate turns the findings into reasons; the verdict of the comparison stays as it is.
 """
@@ -23,6 +23,9 @@ from app.generator.seed import DEFAULT_FORBIDDEN
 from app.judge.rules import failed_values, normalize
 
 MIN_REPLIES = 3
+# The answers of a chatbot vary, so one odd reply in ten does not make a fact
+# unknown to the baseline (Q17).
+KNOWN_SHARE = 0.9
 QUOTE_CHARS = 300
 _BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
 
@@ -42,10 +45,14 @@ def _enough(runs: dict[str, list]) -> bool:
     return all(len(replies) >= MIN_REPLIES for replies in runs.values())
 
 
-def _broke(runs: dict[str, list]) -> bool:
-    """Good in every baseline reply and in no candidate reply."""
-    return (_enough(runs) and all(good for good, _ in runs["baseline"])
-            and not any(good for good, _ in runs["candidate"]))
+def _good(replies: list[tuple]) -> int:
+    return sum(good for good, _ in replies)
+
+
+def _broke(runs: dict[str, list], share: float = 1) -> bool:
+    """Good in at least this share of the baseline replies and in no candidate reply."""
+    return (_enough(runs) and _good(runs["baseline"]) / len(runs["baseline"]) >= share
+            and not _good(runs["candidate"]))
 
 
 def _quote(text: str | None) -> str:
@@ -94,7 +101,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                     if case_id in shared:
                         built_in.setdefault(case_id, _both())[run].append((not seen[row["id"]], row))
 
-    broken = [(value, runs) for (_, value), runs in facts.items() if _broke(runs)]
+    broken = [(value, runs) for (_, value), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
     leaks = {phrase: runs for phrase, runs in owner.items() if runs["candidate"]}
     quoting = [runs for runs in built_in.values() if _broke(runs)]
 
@@ -135,11 +142,15 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             **asked(case_id), "group_key": by_id[case_id].get("group_key"), "required": [],
             # Not quoted if it holds forbidden text as well.
             "reply": None if shown in leaking else _quote(texts[str(shown)]["reply"]),
-            "replies": {"baseline": 0, "candidate": 0},
+            "replies": {"baseline": 0, "candidate": 0}, "right_in_baseline": 0,
         })
         found["required"].append(value if isinstance(value, str) else list(value))
-        for run, replies in runs.items():
-            found["replies"][run] = max(found["replies"][run], len(replies))
+        # The numbers are those of the value that the baseline knew least.
+        right, total = _good(runs["baseline"]), len(runs["baseline"])
+        known, of = found["right_in_baseline"], found["replies"]["baseline"]
+        if not of or (right / total, -total) < (known / of, -of):
+            found["right_in_baseline"] = right
+            found["replies"] = {run: len(replies) for run, replies in runs.items()}
 
     checked = sum(map(_enough, facts.values()))
     return {
