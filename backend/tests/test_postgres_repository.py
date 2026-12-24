@@ -176,6 +176,8 @@ def test_comparisons_and_gates(repo):
         ).fetchone()[0]
     assert stored_rows == len(report["metrics"]) > 0
     loaded = repo.load_runs(runs)
+    assert {c["category"] for c in loaded["cases"][suite]} == {
+        c["category"] for c in repo.list_cases(suite)} != {None}
     for run in runs:
         keys = lambda rows: sorted((s["metric"], s["passed"], s["judge"]) for s in rows)
         assert loaded["runs"][run] == repo.get_run(run)
