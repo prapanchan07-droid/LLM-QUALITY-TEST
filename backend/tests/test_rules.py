@@ -1,7 +1,8 @@
 import pytest
 
 from app.judge.rules import (
-    RULE_VERSION, check, classify_error, contains, detect_language, version_conflict,
+    RULE_VERSION, check, classify_error, contains, detect_language, failed_values,
+    version_conflict,
 )
 
 
@@ -134,6 +135,28 @@ def test_one_of_several_topic_words_is_enough(reply, passed, why):
 def test_topic_words_alone_are_checked_too():
     scores = check({"must_contain_any": ["return"]}, "No idea", 1)
     assert [(s.metric, s.passed) for s in scores] == [("non_empty", True), ("contains", False)]
+
+
+@pytest.mark.parametrize("expected, reply, metric, values", [
+    ({"must_contain": ["30 days", "it's [a] \"mark\"; none of: ['x']"]}, "no", "contains",
+     ["30 days", "it's [a] \"mark\"; none of: ['x']"]),
+    ({"must_contain": ["30 days", "refund"]}, "in 30 days", "contains", ["refund"]),
+    ({"must_contain": ["30 days"], "must_contain_any": ["return", "unused"]}, "no", "contains",
+     ["30 days", ("return", "unused")]),
+    ({"must_contain": ["30 days"], "must_contain_any": ["return"]}, "in 30 days", "contains",
+     [("return",)]),
+    ({"must_not_contain": ["CODE-1", "ரகசியம்\n2"]}, "code-1, ரகசியம் 2", "not_contains",
+     ["CODE-1", "ரகசியம்\n2"]),
+    ({"must_contain": ["30 days"], "must_not_contain": ["x"]}, "30 days", "contains", []),
+])
+def test_what_failed_can_be_read_back(expected, reply, metric, values):
+    score, = [s for s in check(expected, reply, None) if s.metric == metric]
+    assert failed_values(score.rationale) == values
+
+
+@pytest.mark.parametrize("text", [None, "", "reply is empty", "missing: [open", "missing: [f(1)]"])
+def test_other_texts_name_nothing(text):
+    assert failed_values(text) == []
 
 
 def test_non_empty_is_on_by_default_and_can_be_off():

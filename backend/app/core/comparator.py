@@ -16,6 +16,7 @@ from scipy.stats import norm
 from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
 from app.core.root_cause import label_run, roll_up
+from app.core.single_failures import find as find_single_failures
 from app.judge.rules import classify_error, version_conflict
 
 RESAMPLES = 10_000
@@ -338,6 +339,10 @@ def compare_runs(
         "warnings": warnings,
         "metrics": metrics,
         "root_causes": roll_up(causes["baseline"], causes["candidate"], categories),
+        # Scores of different rules say nothing about single replies either.
+        "single_failures": None if conflict else find_single_failures(
+            {name: loaded_runs["results"].get(run_id, []) for name, run_id in wanted.items()},
+            suite_cases, shared, repo.load_replies),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
     }
     rows = [

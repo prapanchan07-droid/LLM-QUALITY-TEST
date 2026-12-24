@@ -12,6 +12,7 @@ Exit code: 0 pass, 1 block, 2 the gate could not run.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -173,6 +174,15 @@ def as_text(result: dict) -> str:
     return "\n".join(lines)
 
 
+def _md(message: str) -> str:
+    """Quoted questions and replies as code, so that nothing in them becomes
+    markup, a link or a mention."""
+    def code(quoted):
+        fence = "`" * (1 + max(map(len, re.findall("`+", quoted[1])), default=0))
+        return f"{fence} {quoted[1]} {fence}"
+    return re.sub("“([^”]*)”", code, message)
+
+
 def as_markdown(result: dict) -> str:
     report = result["comparison"]
     lines = [
@@ -200,9 +210,9 @@ def as_markdown(result: dict) -> str:
         else:
             lines.append("No case failed.")
     lines += ["", "### Reasons", ""]
-    lines += [f"- **{r['code']}**: {r['message']}" for r in result["reasons"]] or ["None."]
+    lines += [f"- **{r['code']}**: {_md(r['message'])}" for r in result["reasons"]] or ["None."]
     lines += ["", "### Warnings", ""]
-    lines += [f"- {w}" for w in result["warnings"]] or ["None."]
+    lines += [f"- {_md(w)}" for w in result["warnings"]] or ["None."]
     return "\n".join(lines)
 
 
@@ -256,15 +266,17 @@ def main(argv: list[str] | None = None, transport=None, sleep=time.sleep) -> int
                   "json": lambda r: json.dumps(r, indent=2)}[args.format]
         output = render(result)
         code = EXIT[result["verdict"]]
+        print(output)
     except (CliError, GateError) as exc:
         progress(f"error: {exc}")
         return 2
     except Exception as exc:  # a traceback must never turn into "block"
         progress(f"error: unexpected {type(exc).__name__}")
         return 2
-    print(output)
     return code
 
 
 if __name__ == "__main__":
+    # A quoted reply can be in any script, and Windows files default to one.
+    sys.stdout.reconfigure(encoding="utf-8")
     sys.exit(main())

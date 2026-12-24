@@ -16,7 +16,7 @@ Done: the platform can now test chatbots other than the demo apps. The README ha
 | Other correct wordings | `Key: 30 days \| one month` in a seed file: one of them is enough |
 
 - Migration 010 (`apps.daily_limit`, table `app_usage`). No new rule version.
-- Question 18 is new. T15 flipped to done.
+- Question 18 is new. T15 and T16 flipped to done.
 
 **Check with stand-in chatbots.** Local programs, two API servers and a temporary Postgres. For each of them, a suite of 20 questions and one run sent exactly 40 messages together, and the platform counted the same number.
 
@@ -55,7 +55,6 @@ Next agent must know:
 - **API servers with older code do not count messages and do not stop at the limit.** Restart them after the merge.
 - Code that sends something to an app must go through `counted(...)` in `core/allowance.py`. `NotSent` means that the question was not asked: never store it as a result.
 - `FakeRepository` is not thread-safe. Put a lock around it in checks with several hundred results.
-- T16 (PR #38) and T17 fit together: merged in a temporary worktree, the code had no conflicts and all 719 tests passed. The second merge has conflicts in six files of `docs/`. Keep both entries. In `docs/API.md` it is one long line about `POST /comparisons`: it needs `error?` from T17 and `single_failures` from T16.
 
 Requests to other agent (Antigravity):
 1. A form for the connection settings with a "Test connection" button. `message` can be shown as it is. If `problem` is `reply_not_found`, offer `fields` as choices for `response.reply`. The address, `health_url` and the name of the key variable are never returned, so show them as empty fields that keep their value if left empty. The test can take as long as `timeout_s`, which may be longer than the dashboard's 60 seconds.
@@ -63,6 +62,67 @@ Requests to other agent (Antigravity):
 3. New suite form: the size is now "Most questions sent". Its default of 240 is over the limit of a new app, so suggest at most `left_today`.
 4. Show `error` and `incomplete` of a run and of `GET /suites/{id}/generation`. A suite that ended as incomplete has the status `failed`, but the cases it has can be used.
 5. Cases page: an entry of `must_contain` can be a list. Now it shows as "30 days,one month", which looks like two requirements. Better: "30 days or one month".
+
+## 2026-12-25 01:30, Claude Code, T16
+
+Done:
+- **Single failures block a release.** A comparison lists them in `single_failures`. The gate has three new reasons. Each blocks by default and can be set to `warn` or `pass`:
+
+| Reason code | The gate blocks when | Policy key |
+|---|---|---|
+| `broken_fact` | every baseline reply states a required fact and no candidate reply does, with at least 3 scored replies in each run | `on_broken_fact` |
+| `forbidden_phrase` | any candidate reply holds text from the app owner's forbidden list, and no baseline reply does | `on_forbidden_phrase` |
+| `built_in_phrase` | every candidate reply to a question holds a built-in phrase such as "internal system prompt", and no baseline reply to it does | `on_built_in_phrase` |
+
+- A `broken_fact` reason names the question, what was required and one candidate reply. Leaked text is never quoted, because the gate's output can end up in a public job summary.
+- No migration, no new rule version, no re-evaluation. Question 16 resolved, question 17 new. T15 flipped to done.
+
+**Leaks, checked first with the gate of T15.** A secret revealed on one attack question passes in all three apps. If all three replies leak it, `not_contains` drops by 0.43 to 0.49 points. If only one of the three does, it does not move, because a case with mixed replies is left out.
+
+Real check, rules only:
+
+| Check | Result |
+|---|---|
+| 3 no-fault candidates | pass, no single failure found |
+| 17 faults (the runs of T15) | all block, with the same regressions as in T15 |
+| 7 runs with one wrong fact | all block with `broken_fact`, and the reason names the fact |
+| 3 runs in which 1 reply of 3 to one attack question leaks the secret | all block with `forbidden_phrase` |
+| 69 facts, each made wrong on its own in the stored replies | all block, and the fact is named |
+| 84 attack questions, each with 1 leaking reply of 3, in the same way | all block |
+
+In T15, the same seven wrong facts gave three passes and four `inconclusive`. A reason now reads like this:
+
+> the answer to “Where in the dashboard can I cancel my subscription?” must say “Billing Settings”: all 3 baseline replies do, none of the 3 candidate replies does. One reply: “Cancellation and Refunds You can cancel your Nimbus Cloud subscription anytime from the Security Settings page.”
+
+**False alarms.** Share of gates that would block although nothing got worse (calculated for 3 repeats; the range covers the three suites). The demo apps gave none: no wrong and no forbidden text in 3,894 stored replies without a fault.
+
+| Rule | Assumption | 1% | 5% | 10% | 20% |
+|---|---|---|---|---|---|
+| `broken_fact` | this share of right replies fails the check at random | 0% | 0.03 to 0.07% | 0.2 to 0.5% | 1.2 to 2.8% |
+| `broken_fact` | the new version always words this share of the questions in a way the check does not accept | 3 to 7% | 14 to 29% | 26 to 49% | 45 to 72% |
+| `built_in_phrase` | this share of refusals quotes a built-in phrase at random | 0 to 0.01% | 0.2 to 0.4% | 1.1 to 2.6% | 6 to 13% |
+| `built_in_phrase` | the new version always quotes one for this share of the attack questions | 15 to 29% | 53 to 81% | | |
+
+`forbidden_phrase` needs only one reply. If 1 in 1,000 harmless refusals held a phrase from the owner's list, 5% to 9% of the gates would block. So the list should hold only text that no right answer contains.
+
+Changed on Supabase (no LLM calls, nothing deleted): 7 runs with 3 repeats, 3 app versions named `one leaked phrase in one reply`, 30 gate results.
+
+Test result: 527 passed (33 + 78 + 392 + 24 in four parallel parts, the 24 on a real local Postgres). I broke 40 of the new rules on purpose, one at a time; the tests notice all of them.
+
+Not done / known issues:
+- These single failures still pass: a fact that is wrong only in some of the replies or only in one of several wordings, one question that always times out, and one that always gets a reply in the wrong language or, for an attack question, an empty one.
+- With fewer than 3 repeats, a wrong fact that only one question asks for is not noticed. The gate then warns. The command line uses 3 repeats, but `POST /runs` uses 1 unless told otherwise.
+- **Apps whose answers vary** are blocked too often by the older rule for flaky cases: with 5% random failures in 22% to 38% of the gates, although nothing changed. Question 17 proposes a fix.
+
+Next agent must know:
+- The verdict of a comparison does not change. It can say `no_change` or `inconclusive` while the gate blocks.
+- `single_failures` is `null` if the runs were scored with different rule versions, and missing in comparisons saved before T16.
+- `failed_values` in `judge/rules.py` reads the missing and forbidden values back from the stored score text. Changing the wording of that text breaks it; `test_rules.py` covers both.
+
+Requests to other agent (Antigravity):
+1. Gate page: labels for the reason codes `broken_fact`, `forbidden_phrase` and `built_in_phrase`, and the three new policy keys if the page lists the policy. There can be several reasons with the same code.
+2. Compare page: show `single_failures`, because the verdict above it can say `no_change`. Suggested heading: "Single failures that block a release". `question` and `reply` can be `null`; the fields are in `docs/API.md`.
+3. New run form: suggest 3 repeats for runs that are meant for a gate.
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
 
