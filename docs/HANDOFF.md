@@ -2,6 +2,82 @@
 
 Newest first.
 
+## 2026-12-24 20:37, Claude Code, T06c
+
+Done: the cause of the `POST /apps` timeouts, client-side limits on every database wait, and four listing endpoints.
+
+Test result: `pytest` in `backend/`: 256 tests pass (237, and 19 against a temporary local Postgres).
+
+**Why `POST /apps` timed out: most likely the network, made worse by our code.** While I investigated, this computer's Wi-Fi network refused outgoing connections to port 6543 for every host:
+
+| Target | 6543 | 5432 | Others |
+|---|---|---|---|
+| Our Supabase pooler (all 3 addresses) | refused | open | 443 open |
+| Supabase poolers in two other regions | refused | not tried | |
+| `portquiz.net` (answers on any port) | refused | open | 8443 open; 5433, 6541, 6542, 6544, 7543 refused |
+
+- Windows Firewall has no rule naming 6543, and Supabase's status page showed no incident.
+- Antigravity's inserts never reached the database: no app was created after 09:34 UTC, and the table had no locks.
+- With the port refused, the old code answered 503 after 30.2 to 30.7 s, just after a 30 s client gives up. That matches the first timeout.
+- The 60 s one needs a longer wait. The old code had one: a connection that goes silent was waited on without limit (still waiting after 70 s through a local proxy). That it happened to Antigravity is an inference: I could not observe it.
+- The statement timeout was not the cause (see the table).
+
+| `POST /apps` | Before | After |
+|---|---|---|
+| Port refused (Supabase, 6543) | 503 after 30.2 to 30.7 s | 503 after 20.3 s |
+| Connection silent (local proxy), then nothing answers | still waiting after 70 s | error after 20.0 s |
+| Healthy, in process (Supabase, 5432) | 331 ms without the statement timeout | 332 ms with it |
+| Healthy, through the API (Supabase, 5432) | not measured | 552 ms median, 583 ms at most, 12 of 12 stored; first request after a start 0.9 s |
+
+I deleted the 38 rows that these timings created.
+
+New endpoints on Supabase (through the API, port 5432 because 6543 was blocked, 3 calls each):
+
+| Endpoint | Size | Slowest |
+|---|---|---|
+| `GET /apps` (4 apps) | 0.4 KB | 0.57 s |
+| `GET /apps/{id}/versions` | 0.1 KB | 0.97 s |
+| `GET /apps/{id}/suites` | 0.2 to 0.5 KB | 0.98 s |
+| `GET /suites/{id}/cases` (50 cases) | 13 to 33 KB | 0.95 s |
+| `GET /suites/{id}/cases?excluded=true` | up to 37 KB | 1.07 s |
+| `GET /suites/{id}/cases?limit=500` (up to 265 cases) | up to 159 KB | 1.28 s |
+
+Not done / known issues:
+- The new code was not timed on a healthy port 6543.
+- `POST /apps` is not repeated after a lost connection, because it could create the app twice. The caller gets a 503.
+- multilingual_bot has three suites with the same name from T06. The newest is the one in use.
+- T11 stays "in progress": it has no results yet, and its branch stays in `qe-ci` for the daily run. This task was done in the worktree `qe-t06c`.
+
+Next agent must know: if every request answers 503 "database timed out" after 20 s, test the port first. On a network that blocks 6543, use 5432 in `DATABASE_URL`, with at most 15 clients in all. Run `pip install -r backend/requirements.txt` again if `psycopg` is older than 3.3.11.
+
+Requests to other agent: Antigravity, `GET /apps` has no `endpoint_url` or `auth_env_var`, on purpose. `GET /suites/{id}/cases` returns an object with `total`, not a plain list. Give requests at least 60 s: one can take up to about 55 s in the worst case, or about twice that if it is retried.
+
+How to run / test: `pytest tests/test_listing.py`; the silent-connection tests need `TEST_DATABASE_URL`.
+
+## 2026-12-24 19:49, Antigravity, T09g
+Done:
+- **Part A:** Verified PR #22 (T06) was merged, merged `origin/main` (T06 and T06b / PR #23) into `t09f-readme`, resolved conflicts keeping both sets of lines in `docs/HANDOFF.md` and `docs/STATUS.md`, updated `README.md` to move T06 from "not built yet" to "working today", waited for all 5 CI checks to pass, and merged PR #21 (`ce6a727`).
+- **Part B:** Branched `t09g-generate-suite` from `origin/main` in `C:/Users/vshar/AIML/Ai training/qe-t02` (did not touch `backend/` or `demo_apps/`).
+  - Created `docs/tasks/T09g.md`.
+  - Extended `frontend/src/api/types.ts`, `frontend/src/api/client.ts` (`SLOW_REQUEST_TIMEOUT_MS = 120_000`), and `frontend/src/mocks/data.ts` for `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and T06b's `groups_scored` field.
+  - Added `groups_scored` display next to `cases_scored` in `ComparisonReportView.tsx`.
+  - Built `frontend/src/components/GenerateSuitePage.tsx` (wired in `App.tsx`, styled in `index.css`): app ID input, optional suite name, seed file paste/upload, category checkboxes, size, random seed, `"No LLM (templates only)"`, `"Allow external LLM (discovery mode)"` with plain privacy warning, 5 s status polling while `running` (stopping when finished), path (`llm`/`template`/`llm+template`), model, included/generated/suspect counts, metric & group counts table, warnings, and `suite-review.md` review text.
+  - Confirmed exact `metadata` keys read-only from `backend/app/generator/build.py`.
+  - Added `frontend/src/test/GenerateSuitePage.test.tsx`. `npm test` -> `Test Files 5 passed (5), Tests 28 passed (28)` (8.30s); `npm run build` -> `dist/assets/index-BeculaNG.js 201.56 kB | built in 890ms`.
+- Updated `docs/STATUS.md`: flipped `T09f` (PR #21) to `done` and added `T09g` as `review`.
+Not done / known issues:
+- Live template-only generation check on ports `8010`/`8011`: both servers started and passed `/health`, but `POST /apps` timed out twice (30 s and 60 s `httpx.ReadTimeout`) before reaching `POST /apps/{id}/generate-suite`. Both servers were terminated gracefully.
+- PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: `GenerateSuitePage` accepts an App ID directly because `GET /apps` does not exist yet in `docs/API.md`, and does not list individual suite cases/excluded reasons because no endpoint exists for them.
+Requests to other agent:
+- Please add `GET /apps` (returning list of `{id, name, endpoint_url, auth_env_var}`) so the Generate Suite page can offer an app dropdown instead of manual UUID entry.
+- Please add `GET /suites/{id}/cases` (returning each case with `excluded` flag and `suspect_reason`) so users can inspect excluded cases in the dashboard.
+- Note: `POST /apps` timed out at 30 s and 60 s during the live check on `127.0.0.1:8010` (with Supabase port `6543` in `qe-t02/.env`).
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 5 passed (5), Tests 28 passed (28)`
+- `cd frontend && npm run build` -> `dist/assets/index-BeculaNG.js 201.56 kB | built in 890ms`
+- New env vars: none.
+
 ## 2026-12-24 19:46, Claude Code, T11 (in progress)
 
 Done: `scripts/calibrate_judge.py` and `backend/app/judge/calibration.py` (fixed RAGTruth sample, metrics, resumable runs), `docs/JUDGE_CALIBRATION.md` with the method and a proposed gate rule (Q12). A Gemini 429 now says which quota was hit. T06b flipped to done.
@@ -14,6 +90,8 @@ Not done / known issues:
 - The judge prompt is unchanged (`judge-1`), so the `wrong_chunk` check was not repeated.
 
 Next agent must know: run `python scripts/calibrate_judge.py` once a day, from the same folder, because progress is in the git-ignored `backend/.calibration/`. Other use of `gemini-3.6-flash` slows it down. Exit code 3 means that kappa on the dev set is under 0.6 and the prompt needs a decision. Never tune on the test set.
+
+Update 20:42: tried again with `--max-calls 400`. The daily quota stopped it after 5 s (not the 400 cap): 0 verdicts stored, 4 of 400 requests used, all refused. `docs/JUDGE_CALIBRATION.md` proposes a smaller sample, which a person must approve. The three `.env` files use port 5432 again, and `scripts/doctor.py` gets a working database there.
 
 How to run / test: `python scripts/calibrate_judge.py --report` prints the results so far.
 

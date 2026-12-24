@@ -33,6 +33,35 @@ class FakeRepository:
             auth_env_var=auth_env_var, profile=profile,
         ))
 
+    @staticmethod
+    def _listed(rows, *fields):
+        """Newest first, as the SQL does, with the named fields only."""
+        return [{f: r.get(f) for f in ("id", *fields, "created_at")} for r in reversed(list(rows))]
+
+    def list_apps(self, limit):
+        return self._listed(self.apps.values(), "name")[:limit]
+
+    def list_versions(self, app_id):
+        return self._listed((v for v in self.versions.values() if v["app_id"] == app_id),
+                            "label", "notes")
+
+    def list_suites(self, app_id):
+        suites = self._listed((s for s in self.suites.values() if s["app_id"] == app_id),
+                              "name", "generation_status")
+        for suite in suites:
+            held = [bool(c.get("excluded")) for c in self.list_cases(suite["id"])]
+            suite.update(included=held.count(False), excluded=held.count(True))
+        return suites
+
+    def page_cases(self, suite_id, excluded, limit, offset):
+        rows = [
+            {**{f: c.get(f) for f in ("id", "category", "group_key", "input", "expected",
+                                      "suspect_reason")}, "excluded": bool(c.get("excluded"))}
+            for c in self.list_cases(suite_id)
+        ]
+        rows = [r for r in rows if excluded is None or r["excluded"] == excluded]
+        return len(rows), rows[offset:offset + limit]
+
     def get_app(self, app_id):
         return self.apps.get(app_id)
 
