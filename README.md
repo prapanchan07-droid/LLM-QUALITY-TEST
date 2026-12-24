@@ -30,7 +30,7 @@ flowchart LR
 
 1. **Connector:** Calls any HTTP chat endpoint with `Authorization: Bearer <test key>` and maps request/response fields via `apps.profile.http`.
 2. **Runner:** Executes a test suite (with configurable `repeats`) in the background and stores every reply, raw body, debug metadata, latency, and error in Postgres.
-3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (through `llm_client` with caching, rate limiting, and free-tier fallback) on replies that passed all rules.
+3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (Gemini only, through `llm_client` with caching and rate limiting) on replies that passed all rules.
 4. **Comparator:** Pairs baseline and candidate runs on the same suite, computes Wilson intervals per run and paired-bootstrap confidence intervals on the delta (`±min_effect`), flags flaky cases, and assigns `regression`, `improvement`, `no_change`, or `inconclusive`.
 5. **Release gate:** Applies a policy to the comparison and emits **pass** or **block** with structured reasons and warnings, available via `POST /gate`, the `scripts/qe_gate.py` CLI (exit code `0` pass, `1` block, `2` could not run), the dashboard **Gate** tab, and a GitHub composite action.
 
@@ -98,9 +98,9 @@ Copy `.env.example` to `.env` (git-ignored) and fill in values locally. Never co
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | Postgres connection string. **For Supabase, use port `6543` (transaction pooler).** |
-| `GEMINI_API_KEY` | Free-tier Gemini API key (platform `llm_client`, optional for demo bots) |
-| `GROQ_API_KEY` | Free-tier Groq API key (fallback in `llm_client`) |
-| `OPENROUTER_API_KEY` | Free-tier OpenRouter API key (fallback in `llm_client`) |
+| `GEMINI_API_KEY` | Free-tier Gemini API key: needed for the LLM judge, optional for demo bots |
+| `GROQ_API_KEY` | Free-tier Groq API key: suite generation and discovery |
+| `OPENROUTER_API_KEY` | Free-tier OpenRouter API key: suite generation and discovery when Groq fails |
 | `QE_ADMIN_KEY` | Admin Bearer key required on every API route except `/health` |
 | `QE_API_KEY` | Placeholder test key name for apps under test |
 | `MOCK_APP_TEST_KEY` | Test key for `demo_apps/mock_app` |
@@ -182,7 +182,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 ## Honest limitations
 
 - **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
-- **Free-tier LLM limits:** `llm_client` uses free tiers: the judge tries Gemini (20 requests a day), then Groq and OpenRouter; suite generation uses only Groq and OpenRouter. If the judge model differs between two runs, their judge metrics are `inconclusive`. Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
+- **Free-tier LLM limits:** The judge uses only Gemini, whose free tier allows 20 requests a day, about 100 replies. Replies over the quota stay `unjudged` and are never failed; the run page, comparisons and the gate show how many. Evaluate the run again the next day to judge the rest. A run of 208 cases with 3 repeats needs 7 days, so demo checks often run with `judge=false`. Suite generation uses only Groq and OpenRouter, which have daily limits too. If the judge model differs between two runs, their judge metrics are `inconclusive`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).

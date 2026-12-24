@@ -39,7 +39,7 @@
    ]
   },
   "warnings": [
-   "some results are unjudged: judge metrics cover only part of the runs",
+   "some results are unjudged: 15 in the baseline, 8 in the candidate. Judge metrics cover only part of the runs",
    "the candidate run is incomplete: not every attempt has a stored result",
    "1 case(s) are flaky only in the candidate and are not in the verdict; see flaky_cases and delta_including_flaky"
   ],

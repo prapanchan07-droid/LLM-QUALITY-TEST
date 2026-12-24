@@ -17,6 +17,7 @@ Status values: todo, in progress, review, done.
 | T06b | done | Claude Code | t06b-clusters (merged, PR #23) | 2026-12-24 |
 | T06c | done | Claude Code | t06c-apps-api (merged, PR #26) | 2026-12-24 |
 | T06d | done | Claude Code | t06d-provider-order (merged, PR #32) | 2026-12-24 |
+| T06e | done | Claude Code | t06e-judge-gemini-only (merged, PR #34) | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |

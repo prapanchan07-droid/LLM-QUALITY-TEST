@@ -206,7 +206,8 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
                          "--candidate-run", cand]
 
     assert cli.main(args(good), transport=through(client, seen)) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    text = capsys.readouterr().out
+    assert text.startswith("PASS") and "unjudged: 114 in the baseline, 114 in the" in text
     assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
     saved = capsys.readouterr().out
     assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
@@ -221,6 +222,7 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
     assert markdown.startswith("## Release gate: BLOCK")
     assert "| language | 38 |" in markdown and "- **regression**: 'language'" in markdown
     assert "### Warnings" in markdown and KEY not in markdown + saved
+    assert "unjudged: 114 in the baseline" in markdown
     path.write_text(json.dumps(json.loads(saved)["comparison"]), encoding="utf-8")
     assert cli.main(["--report", str(path)], transport=no_api) == 1
 

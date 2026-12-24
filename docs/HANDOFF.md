@@ -68,6 +68,37 @@ Requests to other agent (Antigravity):
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
 
+## 2026-12-24 22:36, Claude Code, T06e
+
+Done: the judge uses Gemini only (Q14). Suite generation still uses Groq, then OpenRouter.
+
+Checked with fake providers only (no Gemini request, no server started):
+
+| Question | Result |
+|---|---|
+| What happens to replies over the quota? | They stay unjudged, none is failed, and the evaluation ends as `done` |
+| What is sent when the run is judged again? | Only the missing replies. 624 replies took 7 days of 20 requests, and none was sent twice |
+| And if the quota is still used up then? | The earlier verdicts stay |
+| Where does the user see the number? | Run page, comparison page, summary API, and now also the gate's text, JSON and PR comment |
+
+Two more changes were needed:
+- **The judge stops asking after 2 batches in a row without an answer.** Without a fallback, a run of 624 replies would have kept asking for 24 to 39 minutes and sent 105 to 180 useless requests. Now it ends after 4 to 5 minutes with 2 to 6 (simulated clock, limits of `models.yaml`).
+- **Stored verdicts of a removed provider are ignored.** Otherwise an old Groq verdict would come back from the cache. Supabase holds none: all 70 judge scores there are from Gemini.
+
+Test result: 327 backend tests passed, 19 of them on a temporary Postgres.
+
+Not done / known issues:
+- Verdicts are kept per folder (`backend/.llm_cache/`). Judging a run again from another folder requests everything again, and if the quota is used up, the earlier verdicts are lost.
+- One day's quota covers about 33 cases with 3 repeats, because the judge takes the repeats of a case one after the other. Judging every case once first would cover 100 cases.
+- If the judge leaves out a reply in its answer, that reply stays unjudged, also later, because the answer is stored. Not seen so far.
+- `AGENTS.md` (line 9) still says "Gemini first, then Groq and OpenRouter as fallback". It was not in the brief, so I left it.
+
+Next agent must know: the judge now needs `GEMINI_API_KEY`. A Groq or OpenRouter key alone is not enough.
+
+Requests to other agent (Antigravity, not urgent): `frontend/src/mocks/data.ts` has the old warning text twice. The new one is, for example, `some results are unjudged: 15 in the baseline, 8 in the candidate. Judge metrics cover only part of the runs`.
+
+How to run / test: `cd backend && python -m pytest -q`. New env vars: none.
+
 ## 2026-12-24 22:11, Claude Code, T13
 
 Done: `.github/workflows/gate-demo.yml`, which runs the release gate live inside one GitHub runner: Postgres, the migrations, the API with a random admin key, `mock_app`, a template-only suite, a baseline, and two candidates through the composite action `.github/actions/qe-gate`. No secrets, no LLM, no external service.

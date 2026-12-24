@@ -61,10 +61,11 @@ def test_invalid_json_is_retried_once(make):
 
 
 def test_batch_stays_unjudged_after_two_bad_replies(make):
-    items = [item(n) for n in range(1, 7)]
-    fake = FakeProvider(["bad", "bad", correctness(1)])
+    # Two bad batches in a row are not a refusal, so the third is still sent.
+    items = [item(n) for n in range(1, 12)]
+    fake = FakeProvider(["bad"] * 4 + [correctness(1)])
 
-    assert set(judge(make(fake), items)) == {"id-6"}
+    assert set(judge(make(fake), items)) == {"id-11"}
 
 
 def test_five_results_per_call(make):
@@ -78,6 +79,50 @@ def test_budget_stops_judging_without_failing_anyone(make):
     fake = FakeProvider([correctness(5)])
 
     assert len(judge(make(fake, per_run=1), [item(n) for n in range(8)])) == 5
+
+
+# --- over the provider's quota (T06e). FakeProvider fails on a call without a
+# scripted reply, so these tests also prove that nothing more is sent.
+
+def refusal():
+    return FakeProvider.rate_limited(retry_after=60)  # too long to wait for
+
+
+def asked(fake):
+    return [i["question"] for call in fake.calls for i in json.loads(call.prompt)["items"]]
+
+
+def test_over_the_quota_is_unjudged_and_the_judge_stops_asking(make, caplog):
+    fake = FakeProvider([correctness(5), refusal(), refusal()])
+
+    scores = judge(make(fake), [item(n) for n in range(30)])
+
+    assert set(scores) == {f"id-{n}" for n in range(5)}
+    assert all(s.passed for found in scores.values() for s in found)
+    assert "25 of 30 replies are unjudged" in caplog.text
+
+
+def test_judging_again_sends_only_the_missing_replies(make):
+    items = [item(n) for n in range(12)]
+    fake = FakeProvider([correctness(5), refusal(), refusal()])
+    client = make(fake)
+    judge(client, items)
+
+    fake.calls, fake.replies = [], [correctness(5), correctness(2)]
+    assert len(judge(client, items)) == 12
+    assert asked(fake) == [f"q{n}" for n in range(5, 12)]
+
+
+def test_judging_again_over_the_quota_keeps_earlier_verdicts(make):
+    items = [item(n) for n in range(30)]
+    fake = FakeProvider([refusal(), correctness(5)] * 3)  # every second batch
+    client = make(fake)
+    first = judge(client, items)
+    assert len(first) == 15
+
+    # Two more refusals and it stops asking, but the stored answers still count.
+    fake.replies = [refusal(), refusal()]
+    assert judge(client, items) == first
 
 
 def test_variant_separates_the_cache(make):

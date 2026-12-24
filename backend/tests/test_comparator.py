@@ -144,8 +144,11 @@ def test_baseline_against_itself_and_a_second_run(repo, ids):
     for candidate in (baseline, again):
         report = compare_runs(repo, baseline, candidate)
         assert report["verdict"] == "no_change"
-        # Judge off, so the only warning is about unjudged results.
-        assert [w.split(":")[0] for w in report["warnings"]] == ["some results are unjudged"]
+        # Judge off, so the only warning says how many replies have no verdict.
+        assert report["warnings"] == [
+            "some results are unjudged: 114 in the baseline, 114 in the candidate. "
+            "Judge metrics cover only part of the runs"
+        ]
 
 
 @pytest.mark.parametrize("fault, expected", [

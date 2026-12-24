@@ -68,10 +68,12 @@ Same rules as the runs API, `404` for an unknown run.
 - Query: `judge` (default `true`); `false` scores with rules only and makes no LLM call.
 - Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. `409` if the run has not finished (a `failed` run has finished and is accepted).
 - Follow progress with `evaluation_status` in the summary.
+- The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
+- To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
 
 ### GET /runs/{id}/scores
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
-- `judge` names the model that really gave the verdict. If Gemini refuses and Groq answers, those scores say `groq:openai/gpt-oss-120b`, also when they are read from the cache later. One run can hold verdicts of several models.
+- `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
@@ -79,7 +81,7 @@ Same rules as the runs API, `404` for an unknown run.
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
-- `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet. `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
+- `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
 
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
@@ -104,7 +106,7 @@ Same rules as the runs API.
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
-- `warnings` includes a line for each incomplete run.
+- `warnings` includes a line for each incomplete run, and the number of unjudged replies in each run.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
@@ -232,10 +234,10 @@ result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=N
 ```
 
 - `purpose` is `"judge"` or `"generate"`; it picks the providers, model and temperature from `models.yaml`.
-- `order` in `models.yaml` lists the providers of each purpose. `judge`: Gemini, Groq, OpenRouter. `generate` (suite generation and discovery): Groq, OpenRouter. Gemini is left out there, so that generation cannot use up its 20 requests a day; if both fail, templates fill the suite. To allow it again, add `gemini` to the list.
+- `order` in `models.yaml` lists the providers of each purpose. `judge`: Gemini only, because T11 calibrates this one model and verdicts of two models cannot be compared. `generate` (suite generation and discovery): Groq, OpenRouter. Gemini is left out there, so that generation cannot use up its 20 requests a day; if both fail, templates fill the suite.
 - Returns `LLMResult(text, data, provider, model, temperature, input_tokens, output_tokens, cached)`. `data` is the parsed, schema-checked JSON when `json_schema` is given.
-- Raises `BudgetExceeded`, `InvalidJSON` (invalid twice) or `AllProvidersFailed`, all subclasses of `LLMError`.
-- Cache: `backend/.llm_cache/`, keyed on prompt, system, schema, seed and, when given, `variant`. NOT on purpose, provider or model: delete the folder after changing models.
+- Raises `BudgetExceeded`, `InvalidJSON` (invalid twice) or `AllProvidersFailed`, all subclasses of `LLMError`. `LLMClient.complete` also takes `cached_only=True`: it raises `NotCached` instead of sending a request.
+- Cache: `backend/.llm_cache/`, keyed on prompt, system, schema, seed and, when given, `variant`. NOT on purpose or model: delete the folder after changing models. A stored reply is used only while its provider is still in the purpose's list.
 - Budget: per run = per client object (`get_client().budget.reset_run()` starts a new run); per day = UTC, shared through `budget.sqlite`. Each attempt, including retries, counts.
 - Calls block; from async code use `asyncio.to_thread`.
 - Tests: build `LLMClient` with `FakeProvider` (see `tests/test_llm_client.py`).
