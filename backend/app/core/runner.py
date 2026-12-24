@@ -9,6 +9,8 @@ import json
 import logging
 from collections.abc import Callable
 
+from psycopg_pool import PoolTimeout
+
 from app.adapters.base import Adapter, AdapterResponse
 from app.adapters.http_chat import HttpChatAdapter
 from app.core.repository import PostgresRepository, Repository
@@ -38,6 +40,27 @@ def _dataset_version(cases: list[dict]) -> str:
     return digest.hexdigest()[:16]
 
 
+def _retry_once(write: Callable, *args):
+    """A pool timeout means no connection was obtained, so nothing was written
+    and writing again cannot duplicate a row."""
+    try:
+        return write(*args)
+    except PoolTimeout:
+        logger.warning("pool timeout in %s, retrying once", write.__name__)
+        return write(*args)
+
+
+def expected_results(repo: Repository, run: dict) -> int:
+    """Attempts the run should have stored. Older runs did not record it."""
+    if run.get("expected_results") is not None:
+        return run["expected_results"]
+    return len(repo.list_cases(run["suite_id"])) * (run["config"] or {}).get("repeats", 1)
+
+
+def is_incomplete(run: dict, stored: int, expected: int) -> bool:
+    return run["status"] in ("completed", "failed") and stored < expected
+
+
 def create_run(
     repo: Repository,
     app_version_id: str,
@@ -59,13 +82,15 @@ def create_run(
     if suite["app_id"] != version["app_id"]:
         raise ValueError("test suite belongs to a different app")
     config = dict(config or {})
+    cases = repo.list_cases(suite_id)
     return repo.create_run({
         "app_version_id": app_version_id,
         "suite_id": suite_id,
         "status": "pending",
         "model": config.get("model"),
         "prompt_version": config.get("prompt_version"),
-        "dataset_version": _dataset_version(repo.list_cases(suite_id)),
+        "dataset_version": _dataset_version(cases),
+        "expected_results": len(cases) * repeats,
         "seed": seed,
         "temperature": temperature,
         "config": {**config, "repeats": repeats},
@@ -92,7 +117,7 @@ async def execute_run(
                 reply = await adapter.send(case["input"])
             except Exception as exc:  # one bad case never stops the run
                 reply = AdapterResponse(error=f"adapter error: {type(exc).__name__}")
-            await asyncio.to_thread(repo.add_result, {
+            await asyncio.to_thread(_retry_once, repo.add_result, {
                 "run_id": run_id,
                 "test_case_id": case["id"],
                 "repeat_index": repeat_index,
@@ -115,7 +140,10 @@ async def execute_run(
     finally:
         if adapter is not None:
             await adapter.aclose()
-    await asyncio.to_thread(repo.set_run_status, run_id, status)
+    try:
+        await asyncio.to_thread(_retry_once, repo.set_run_status, run_id, status)
+    except Exception as exc:  # the run stays "running"; say why in the log
+        logger.error("run %s: could not store status %s: %s", run_id, status, type(exc).__name__)
     return status
 
 

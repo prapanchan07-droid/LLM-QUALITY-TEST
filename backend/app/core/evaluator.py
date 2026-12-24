@@ -1,14 +1,18 @@
 """Score the stored results of a run and summarise them."""
 
+import logging
 from dataclasses import asdict
 
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
+from app.core.runner import expected_results, is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
 from app.judge.rules import Score, check, classify_error
 
 UNSCORED = ("config_error", "infra_error")
 JUDGE_METRICS = ("correctness", "faithfulness")
+
+logger = logging.getLogger(__name__)
 
 
 def _ordered_results(repo: Repository, run_id: str) -> list[dict]:
@@ -55,12 +59,46 @@ def evaluate_run(
     use_judge: bool = True,
     variant: str | None = None,
 ) -> int:
-    """Score every result and replace the run's scores. Returns the row count."""
+    """Score every result and replace the run's scores. Returns the row count.
+
+    Progress is recorded on the run. Only the exception type is stored or
+    logged, because a message could hold a URL or a key.
+    """
     run = repo.get_run(run_id)
     if run is None:
         raise ValueError("run not found")
     if run["status"] not in ("completed", "failed"):
         raise ValueError("run has not finished")
+    try:
+        repo.set_evaluation(run_id, "running")
+        count = _score_run(repo, run, client, use_judge, variant)
+        repo.set_evaluation(run_id, "done")
+    except Exception as exc:
+        logger.error("evaluation of run %s failed: %s", run_id, type(exc).__name__)
+        try:
+            repo.set_evaluation(run_id, "failed", f"{type(exc).__name__} during evaluation")
+        except Exception as inner:
+            logger.error("run %s: could not store the failure: %s", run_id, type(inner).__name__)
+        raise
+    return count
+
+
+def evaluate_in_background(repo: Repository, run_id: str, **kwargs) -> None:
+    """For background tasks: the failure is already logged and recorded."""
+    try:
+        evaluate_run(repo, run_id, **kwargs)
+    except Exception as exc:
+        logger.debug("background evaluation of %s ended with %s", run_id, type(exc).__name__)
+
+
+def _score_run(
+    repo: Repository,
+    run: dict,
+    client: LLMClient | None,
+    use_judge: bool,
+    variant: str | None,
+) -> int:
+    run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
 
     scores: dict[str, list[Score]] = {}
@@ -113,7 +151,8 @@ def summarize(repo: Repository, run_id: str) -> dict:
 
     excluded = dict.fromkeys(UNSCORED, 0)
     unjudged = 0
-    for result in repo.list_results(run_id):
+    results = repo.list_results(run_id)
+    for result in results:
         kind = classify_error(result["error"])
         if kind in excluded:
             excluded[kind] += 1
@@ -133,4 +172,7 @@ def summarize(repo: Repository, run_id: str) -> dict:
         "overall": _tally([all(s["passed"] for s in v) for v in by_result.values()]),
         "excluded": excluded,
         "unjudged": unjudged,
+        "incomplete": is_incomplete(run, len(results), expected_results(repo, run)),
+        "evaluation_status": run.get("evaluation_status"),
+        "evaluation_error": run.get("evaluation_error"),
     }

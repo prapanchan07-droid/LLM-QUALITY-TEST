@@ -13,9 +13,16 @@ from app.core.comparator import (
     ComparisonError,
     compare_runs,
 )
-from app.core.evaluator import evaluate_run, summarize
+from app.core.evaluator import evaluate_in_background, summarize
 from app.core.repository import DuplicateError, PostgresRepository, Repository
-from app.core.runner import AdapterFactory, build_adapter, create_run, execute_run
+from app.core.runner import (
+    AdapterFactory,
+    build_adapter,
+    create_run,
+    execute_run,
+    expected_results,
+    is_incomplete,
+)
 from app.db import open_pool
 
 router = APIRouter()
@@ -117,7 +124,14 @@ def get_runs(
 @router.get("/runs/{run_id}")
 def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     run = _require_run(repo, run_id)
-    return {**run, "counts": repo.count_results([str(run_id)])[str(run_id)]}
+    counts = repo.count_results([str(run_id)])[str(run_id)]
+    expected = expected_results(repo, run)
+    return {
+        **run,
+        "counts": counts,
+        "expected_results": expected,
+        "incomplete": is_incomplete(run, counts["results"], expected),
+    }
 
 
 @router.get("/runs/{run_id}/results")
@@ -135,7 +149,9 @@ def post_evaluate(
 ) -> dict:
     if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
-    background.add_task(evaluate_run, repo, str(run_id), use_judge=judge)
+    # Stored before replying, so the next summary does not show the last outcome.
+    repo.set_evaluation(str(run_id), "running")
+    background.add_task(evaluate_in_background, repo, str(run_id), use_judge=judge)
     return {"id": str(run_id), "judge": judge}
 
 
