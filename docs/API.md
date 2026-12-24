@@ -56,6 +56,30 @@ Same rules as the runs API: no authentication yet, `404` for an unknown run.
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
+## Comparisons API (T07)
+
+Same rules as the runs API: no authentication yet.
+
+### POST /comparisons
+- Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
+- Each metric: `verdict`, `cases_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired bootstrap, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
+- `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
+- `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
+
+### GET /comparisons
+- Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}`.
+
+### GET /comparisons/{id}
+- Response: the full result as returned by `POST`. `404` if unknown.
+
+### How to read a verdict
+- Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
+- Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
+- Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
+- Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.
+- Judge metrics only cover replies that passed every rule.
+
 ## Internal: llm_client
 
 Every platform LLM call goes through `backend/app/core/llm_client.py`. Send synthetic data only.

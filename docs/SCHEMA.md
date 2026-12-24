@@ -1,6 +1,6 @@
 # Schema
 
-Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`.
+Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`; `backend/migrations/003_comparison_reports.sql` adds `comparison_reports` and `comparisons.report_id`.
 
 All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
 
@@ -13,7 +13,8 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 | `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
 | `results` | run_id uuid, test_case_id uuid, response jsonb, latency_ms int, error text; from 002: repeat_index int not null default 0 | -> runs, test_cases; several rows per (run, case) are expected |
 | `scores` | result_id uuid, metric text, value float8, passed boolean, judge text, rationale text | result_id -> results |
-| `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean | both -> runs |
+| `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean; from 003: report_id uuid | both -> runs (run_a baseline, run_b candidate); report_id -> comparison_reports. No row for a metric with no comparable case |
+| `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result |
 | `gate_verdicts` | comparison_set jsonb, verdict text, reasons jsonb | verdict is `pass` or `block` |
 
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
