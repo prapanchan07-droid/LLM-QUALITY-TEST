@@ -165,6 +165,18 @@ def test_number_words():
     assert set(range(101)) <= tamil | {0}
 
 
+def test_odd_replies_do_not_break_the_reader():
+    # An app stuck in a loop: int() refuses more than 4300 digits.
+    endless = "1" * 5000
+    assert not contains(endless, "1") and not contains(f"Rs {endless}", "30 days")
+    assert contains(f"{endless} and 30 days", "30 days")
+    number = "1234567890" * 4  # an account number, compared as text
+    assert contains(f"account {number}.", number) and not contains(f"account {number}5", number)
+    for cut_off in ("", " ", "-", "5 to", "to 5", "Rs", "$ to $", "9:", ":30", ".", "5.", "(5", "5 (five",
+                    "5 per", "half a", "and a half", "twenty-", "a", "1/", "lakh", "½", "5 p.m", "காலை", "बजे"):
+        assert not contains(cut_off, "30 days"), cut_off
+
+
 def test_only_a_text_that_is_one_quantity_is_compared_by_value():
     assert [q.number for q in parse(" 30 days. ")] == [30]
     assert [q.number for q in parse("5 to 7")] == [5, 7]

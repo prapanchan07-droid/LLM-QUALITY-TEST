@@ -180,6 +180,8 @@ def _tokens(text: str) -> list[_Token]:
         kind = m.lastgroup if m.lastgroup != "part" else "number"
         if kind == "number":
             key = m["number"].replace(",", "")
+            if len(key) > 30:  # not an amount, and int() refuses very long ones
+                kind = "whole"
         elif kind == "half":
             key = m["half"][0].lower() + "m"
         else:
