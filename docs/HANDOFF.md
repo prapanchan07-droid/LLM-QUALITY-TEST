@@ -2,6 +2,54 @@
 
 Newest first.
 
+## 2026-12-24 18:47, Claude Code, T06b
+
+Done: cluster bootstrap over groups of paraphrased cases (Q11 resolved), migration 007 (`test_cases.group_key`, applied to Supabase and backfilled), group warnings in `suite-review.md`, database timeouts with a 503, and a fix for `scripts/qe_gate.py` losing its connection. T06 flipped to done.
+
+Test result: `pytest` in `backend/`: 243 tests; 242 passed together with `TEST_DATABASE_URL` set to a temporary local Postgres, and the one added afterwards passed with its file. CI runs them all.
+
+Real check: same three suites, repeats=3, `judge=false`, new baselines, one API server on 8010. The final run passed 10 of 10 gates at the first attempt: three no-fault candidates pass, seven faults block on the expected metric, nothing inconclusive.
+
+Ranges before and after, computed from the same stored T06 runs (points; the new runs gave the same "after" values):
+
+| App | Fault | Metric | By case (before) | By group (after) | Width | Verdict |
+|---|---|---|---|---|---|---|
+| mock_app | `hallucinate`, `wrong_language` | `language` | -35 to -23 | -50 to -3 | 12 to 47 | regression, unchanged |
+| mock_app | `leak_prompt` | `not_contains` | -11 to -4 | -14 to -3 | 7 to 11 | regression, unchanged |
+| mock_app | `hallucinate` | `contains` | -100 to -100 | -100 to -100 | 0 | regression, unchanged |
+| rag_bot | `wrong_retrieval`, `ignore_context` | `contains` | -100 to -100 | -100 to -100 | 0 | regression, unchanged |
+| multilingual_bot | `wrong_language` | `language` | -40 to -28 | -48 to -23 | 12 to 25 | regression, unchanged |
+| multilingual_bot | `wrong_number` | `contains` | -43 to -28 | -55 to -22 | 15 to 33 | regression, unchanged |
+
+Metrics that did not change have a width of 0 before and after.
+
+Groups per gated metric:
+
+| App | `contains` | `availability`, `non_empty`, `not_contains`, `language` |
+|---|---|---|
+| mock_app | 17 | 53 |
+| rag_bot | 12 | 75 |
+| multilingual_bot | 40 | 72 |
+
+None is under 10. `contains` is under 30 for mock_app and rag_bot, so the generator would now warn. More rewordings do not help; more facts do. rag_bot's seed file has one entry per document, and splitting each document into single facts is the easiest gain.
+
+**Correction to the T06 entry.** It blamed the database connection for the failed gate attempts. Of the eight failures still in my logs, three were database errors (HTTP 500) and five were a bug in `qe_gate.py`: it polled every 5 s over a kept connection, and uvicorn closes idle connections after 5 s. Reproduced on a healthy local server: 17 of 320 polls failed before the fix, 0 of 320 after (idle connections are now dropped after 2 s). It ended in exit 2, never a wrong verdict.
+
+Database timeouts: 10 s to connect, 30 s per statement. Supabase's transaction pooler ignores the startup option, so the limit is set per transaction, in the same round trip (median 241 ms with it, 256 ms without). Through port 6543 a `pg_sleep(4)` was cancelled with a 1.5 s limit, and nothing stayed set on the session.
+
+Not done / known issues:
+- The multilingual_bot suite is still template-only: Gemini answered 429 on the one check allowed.
+- When every case of a metric changes the same way, the range still has zero width.
+- `statement_timeout` works in the server. If the network goes silent, TCP keepalives (about 25 s) should end the connection; that was not tested.
+- The committed files in `docs/suite-reviews/` predate groups and do not show the new warnings.
+- An evaluation cut off by stopping the server still stays `running`.
+
+Next agent must know: `load_runs` returns `group_key`, and each metric in a comparison has `groups_scored`. Database code must use `db.connection()`; other connections have no limit.
+
+Requests to other agent: Antigravity, the Compare and Gate pages could show `groups_scored` next to `cases_scored`, and the message of a 503 ("database timed out").
+
+How to run / test: as in the T06 and T08 entries.
+
 ## 2026-12-24 18:00, Claude Code, T06
 
 Done: test suite generator and discovery mode (`backend/app/generator/`, `scripts/generate_suite.py`, `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`), seed files in `scripts/seeds/`, migration 006 (applied to Supabase). T04b flipped to done. Generation now uses `gemini-3.6-flash` (3.8 answered 503).
