@@ -69,8 +69,9 @@ Same rules as the runs API, `404` for an unknown run.
 - Follow progress with `evaluation_status` in the summary.
 
 ### GET /runs/{id}/scores
-- Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`.
+- Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
@@ -80,6 +81,12 @@ Same rules as the runs API, `404` for an unknown run.
 
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+
+**`language` (rule version 2).** A reply passes when both hold:
+1. Most of its letters are in the expected script.
+2. It has no letter of a script that the language does not use. `ta` allows Tamil and Latin, `hi` Devanagari and Latin, `en` Latin only.
+
+Latin letters (also with accents), digits, punctuation, symbols and emoji are always allowed. One foreign word is enough to fail, also when the reply quotes it. The rationale names it: `expected ta, got ta; also Devanagari ['धन्यवाद']`.
 
 ### Retries to the app under test (FR-30)
 - HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or `profile.http.health_url`; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
@@ -92,10 +99,11 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run.
+- **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
 - `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
 
 ### GET /comparisons
@@ -158,7 +166,7 @@ Each failed attempt gets the first label that fits, from top to bottom:
 |---|---|---|
 | `gated_metrics` | availability, non_empty, contains, not_contains, language | a regression blocks. `latency` cannot be listed |
 | `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
-| `on_inconclusive` | `block` | the gated metrics, taken together, are inconclusive |
+| `on_inconclusive` | `block` | the gated metrics, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | share of cases flaky only in the candidate |
