@@ -7,7 +7,7 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.db import get_pool
+from app.db import connection
 
 
 class DuplicateError(Exception):
@@ -28,6 +28,7 @@ class Repository(Protocol):
     def create_run(self, fields: dict) -> str: ...
     def set_run_status(self, run_id: str, status: str) -> None: ...
     def get_run(self, run_id: str) -> dict | None: ...
+    def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def add_result(self, fields: dict) -> str: ...
     def list_results(self, run_id: str) -> list[dict]: ...
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
@@ -51,7 +52,7 @@ def _plain(row: dict | None) -> dict | None:
 
 class PostgresRepository:
     def _all(self, sql: str, params: tuple = ()) -> list[dict]:
-        with get_pool().connection() as conn:
+        with connection() as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 return [_plain(r) for r in cur.execute(sql, params).fetchall()]
 
@@ -68,7 +69,7 @@ class PostgresRepository:
         try:
             if conn is not None:
                 return str(conn.execute(sql, values).fetchone()[0])
-            with get_pool().connection() as own:
+            with connection() as own:
                 return str(own.execute(sql, values).fetchone()[0])
         except UniqueViolation:
             raise DuplicateError(table) from None
@@ -102,7 +103,7 @@ class PostgresRepository:
 
     def create_suite(self, app_id, name, pack, cases):
         """The suite and its cases are written in one transaction."""
-        with get_pool().connection() as conn:
+        with connection() as conn, conn.transaction():
             suite_id = self._insert(
                 "test_suites", {"app_id": app_id, "name": name, "pack": pack}, conn
             )
@@ -130,7 +131,7 @@ class PostgresRepository:
         return self._insert("runs", fields)
 
     def set_run_status(self, run_id, status):
-        with get_pool().connection() as conn:
+        with connection() as conn:
             conn.execute(
                 "update runs set status = %s, "
                 "started_at = case when %s = 'running' then now() else started_at end, "
@@ -141,6 +142,13 @@ class PostgresRepository:
 
     def get_run(self, run_id):
         return self._one("select * from runs where id = %s", (run_id,))
+
+    def set_evaluation(self, run_id, status, error=None):
+        with connection() as conn:
+            conn.execute(
+                "update runs set evaluation_status = %s, evaluation_error = %s where id = %s",
+                (status, error, run_id),
+            )
 
     def add_result(self, fields):
         return self._insert("results", fields)
@@ -173,7 +181,7 @@ class PostgresRepository:
         return counts
 
     def set_case_expected(self, case_id, expected):
-        with get_pool().connection() as conn:
+        with connection() as conn:
             conn.execute(
                 "update test_cases set expected = %s where id = %s",
                 (Jsonb(expected), case_id),
@@ -181,7 +189,7 @@ class PostgresRepository:
 
     def replace_scores(self, run_id, rows):
         """One transaction. The run row is locked so two evaluations cannot mix."""
-        with get_pool().connection() as conn:
+        with connection() as conn, conn.transaction():
             conn.execute("select 1 from runs where id = %s for update", (run_id,))
             conn.execute(
                 "delete from scores where result_id in "
@@ -212,7 +220,7 @@ class PostgresRepository:
 
     def create_comparison(self, report, rows):
         """The report and its per-metric rows are written in one transaction."""
-        with get_pool().connection() as conn:
+        with connection() as conn, conn.transaction():
             report_id = self._insert("comparison_reports", {
                 "run_a_id": report["baseline_run_id"],
                 "run_b_id": report["candidate_run_id"],

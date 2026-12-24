@@ -66,7 +66,8 @@ class FakeRepository:
 
     def create_run(self, fields):
         created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.runs))
-        return self._add(self.runs, {**fields, "created_at": created})
+        nulls = {"evaluation_status": None, "evaluation_error": None}
+        return self._add(self.runs, {**nulls, **fields, "created_at": created})
 
     def set_run_status(self, run_id, status):
         self.status_history.append(status)
@@ -74,6 +75,9 @@ class FakeRepository:
 
     def get_run(self, run_id):
         return self.runs.get(run_id)
+
+    def set_evaluation(self, run_id, status, error=None):
+        self.runs[run_id].update(evaluation_status=status, evaluation_error=error)
 
     def add_result(self, fields):
         return self._add(self.results, dict(fields))

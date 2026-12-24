@@ -77,3 +77,9 @@ def test_applies_in_order_and_skips_applied(tmp_path):
     conn = FakeConn(done=["001_a.sql"])
 
     assert apply_migration.apply_migrations(conn, tmp_path) == ["002_b.sql", "003_c.sql"]
+
+
+def test_004_adds_evaluation_status_and_expected_results():
+    sql = (Path(__file__).resolve().parents[1] / "migrations" / "004_run_reliability.sql").read_text(encoding="utf-8")
+    for column in ("evaluation_status", "evaluation_error", "expected_results"):
+        assert f"add column if not exists {column}" in sql

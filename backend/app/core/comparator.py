@@ -233,6 +233,9 @@ def compare_runs(
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
     if any(unjudged.values()):
         warnings.append("some results are unjudged: judge metrics cover only part of the runs")
+    for name, d in data.items():
+        if d["summary"]["incomplete"]:
+            warnings.append(f"the {name} run is incomplete: not every attempt has a stored result")
     new_flaky = {
         c["test_case_id"] for m in metrics.values() for c in m["cases"]
         if c["flaky_in"] == ["candidate"]

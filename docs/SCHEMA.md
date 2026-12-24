@@ -1,6 +1,6 @@
 # Schema
 
-Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`; `backend/migrations/003_comparison_reports.sql` adds `comparison_reports` and `comparisons.report_id`.
+Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`; `backend/migrations/003_comparison_reports.sql` adds `comparison_reports` and `comparisons.report_id`; `backend/migrations/004_run_reliability.sql` adds evaluation columns and `expected_results` to `runs`.
 
 All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
 
@@ -10,7 +10,7 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 | `app_versions` | app_id uuid, label text, notes text | app_id -> apps; unique (app_id, label) |
 | `test_suites` | app_id uuid, name text, pack text | app_id -> apps |
 | `test_cases` | suite_id uuid, category text, input jsonb, expected jsonb, tags text[] | suite_id -> test_suites |
-| `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
+| `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb; from 004: evaluation_status text (`running`, `done`, `failed`), evaluation_error text, expected_results integer | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
 | `results` | run_id uuid, test_case_id uuid, response jsonb, latency_ms int, error text; from 002: repeat_index int not null default 0 | -> runs, test_cases; several rows per (run, case) are expected |
 | `scores` | result_id uuid, metric text, value float8, passed boolean, judge text, rationale text | result_id -> results |
 | `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean; from 003: report_id uuid | both -> runs (run_a baseline, run_b candidate); report_id -> comparison_reports. No row for a metric with no comparable case |

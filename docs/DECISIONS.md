@@ -34,3 +34,8 @@ Newest first.
 | 2026-12-24 | Flaky cases are excluded from rates, delta and verdict, with `delta_including_flaky` and a warning | T07 brief; the extra number shows what exclusion hides | Averaging flaky cases into the verdict |
 | 2026-12-24 | Latency percentiles are over per-case mean latency, paired bootstrap | Repeats averaged first, as for pass rates | Percentiles over all attempts |
 | 2026-12-24 | Scores are written with one multi-row insert | Row-by-row took over 5 minutes for about 700 rows on Supabase | One round trip per row |
+| 2026-12-24 | Pooled connections are autocommit; multi-statement writes open `conn.transaction()` | Each call cost three 220 ms round trips; five 38-case evaluations took 100 to 127 s under polling | A larger pool (the session pooler's client limit is shared by every local process) |
+| 2026-12-24 | A result write and the final status write are retried once after `PoolTimeout` | No connection was obtained, so a retry cannot duplicate a row | Retrying other database errors (the write may have happened) |
+| 2026-12-24 | A `failed` run keeps its partial results; it can be evaluated and compared, marked `incomplete` and warned about | The results are real; hiding them loses information | 409 on evaluate; deleting partial results |
+| 2026-12-24 | `expected_results` is stored when the run is created | The suite can change later | Counting the suite's cases at read time (still the fallback for old runs) |
+| 2026-12-24 | `evaluation_status` and the exception type only are stored and logged | Messages can contain URLs or keys | Storing the message |
