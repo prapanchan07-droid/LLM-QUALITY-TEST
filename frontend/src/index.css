@@ -423,6 +423,30 @@ th {
   font-size: 1rem;
 }
 
+.row-selected {
+  background: #eff6ff;
+  outline: 2px solid #93c5fd;
+  outline-offset: -2px;
+}
+
+.show-more-wrap {
+  margin-top: 0.65rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.legend-note {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.85rem;
+  color: #4b5563;
+}
+
+.judge-quota-note {
+  font-size: 0.78rem;
+  color: #6b7280;
+}
+
 .compare-report {
   margin-top: 1.25rem;
   display: grid;

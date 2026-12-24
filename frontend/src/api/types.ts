@@ -89,6 +89,9 @@ export interface Run {
   status: RunStatus;
   app_version_id: string;
   suite_id: string;
+  app_name?: string | null;
+  version_label?: string | null;
+  suite_name?: string | null;
   model: string | null;
   created_at: string;
   counts: RunCounts;
@@ -149,6 +152,11 @@ export interface ComparisonListItem {
   baseline_run_id: string;
   candidate_run_id: string;
   verdict: ComparisonVerdict;
+  app_name?: string | null;
+  suite_name?: string | null;
+  suite_id?: string | null;
+  baseline_label?: string | null;
+  candidate_label?: string | null;
 }
 
 export interface CreateComparisonRequest {
@@ -206,6 +214,11 @@ export interface ComparisonReport {
   created_at: string;
   baseline_run_id: string;
   candidate_run_id: string;
+  app_name?: string | null;
+  suite_name?: string | null;
+  suite_id?: string | null;
+  baseline_label?: string | null;
+  candidate_label?: string | null;
   verdict: ComparisonVerdict;
   min_effect: number;
   confidence: number;
@@ -250,6 +263,11 @@ export interface GateListItem {
   comparison_id: string;
   baseline_run_id: string;
   candidate_run_id: string;
+  app_name?: string | null;
+  suite_name?: string | null;
+  suite_id?: string | null;
+  baseline_label?: string | null;
+  candidate_label?: string | null;
 }
 
 export interface CreateGateRequest {
@@ -268,6 +286,11 @@ export interface GateReport {
   comparison_id: string;
   baseline_run_id: string;
   candidate_run_id: string;
+  app_name?: string | null;
+  suite_name?: string | null;
+  suite_id?: string | null;
+  baseline_label?: string | null;
+  candidate_label?: string | null;
   comparison: ComparisonReport;
 }
 

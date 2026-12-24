@@ -7,6 +7,11 @@ import {
   ScoreRow,
   formatApiError,
 } from "../api";
+import {
+  formatLocalTime,
+  loadSuiteQuestionsMap,
+  shortId,
+} from "../utils/format";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunDetailPageProps {
@@ -32,7 +37,10 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [useJudge, setUseJudge] = useState(true);
+  const [useJudge, setUseJudge] = useState(false);
+  const [questionsByCase, setQuestionsByCase] = useState<
+    Record<string, string>
+  >({});
   const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -52,6 +60,15 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       setResults(resultData);
       setScores(scoreData);
       setSummary(summaryData);
+      if (runData.suite_id) {
+        loadSuiteQuestionsMap(client, runData.suite_id)
+          .then((map) => {
+            if (isActive()) setQuestionsByCase(map);
+          })
+          .catch(() => {
+            // Fall back to short case IDs if suite cases cannot be fetched.
+          });
+      }
     },
     [client, runId]
   );
@@ -119,6 +136,9 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       if (!query) return true;
       return (
         item.test_case_id.toLowerCase().includes(query) ||
+        (questionsByCase[item.test_case_id] ?? "")
+          .toLowerCase()
+          .includes(query) ||
         item.response.text.toLowerCase().includes(query) ||
         (item.error && item.error.toLowerCase().includes(query)) ||
         itemScores.some(
@@ -128,7 +148,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
         )
       );
     });
-  }, [results, scoresByResult, search, resultFilter]);
+  }, [results, scoresByResult, questionsByCase, search, resultFilter]);
 
   async function handleEvaluate() {
     setEvaluating(true);
@@ -164,8 +184,19 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
             ← Back to Runs
           </button>
           <h2 id="run-detail-heading" className="detail-title">
-            Run {runId}
+            {run && (run.app_name || run.version_label || run.suite_name)
+              ? `${[run.app_name, run.version_label, run.suite_name]
+                  .filter(Boolean)
+                  .join(" • ")} (${shortId(runId)})`
+              : `Run ${shortId(runId)}`}
           </h2>
+          {run && (
+            <p className="muted small-note">
+              Created {formatLocalTime(run.created_at)} •{" "}
+              <strong>completed</strong> means the run finished, not that it
+              passed.
+            </p>
+          )}
         </div>
         <div className="header-actions">
           {run && (
@@ -197,6 +228,12 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               onChange={(e) => setUseJudge(e.target.checked)}
             />
             <span>Use LLM judge</span>
+            <span
+              className="judge-quota-note"
+              data-testid="judge-quota-note"
+            >
+              (uses limited daily Gemini quota)
+            </span>
           </label>
           <button
             type="button"
@@ -396,7 +433,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               <table>
                 <thead>
                   <tr>
-                    <th>Test Case</th>
+                    <th>Question / Case</th>
                     <th>Repeat</th>
                     <th>Latency (ms)</th>
                     <th>Status</th>
@@ -408,10 +445,24 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                   {filteredResults.map((res) => {
                     const isExpanded = Boolean(expandedIds[res.id]);
                     const itemScores = scoresByResult[res.id] ?? [];
+                    const question = questionsByCase[res.test_case_id];
                     return (
                       <Fragment key={res.id}>
                         <tr className={res.error ? "row-error" : ""}>
-                          <td className="mono">{res.test_case_id}</td>
+                          <td>
+                            {question ? (
+                              <>
+                                <div>{question}</div>
+                                <div className="mono muted small-note">
+                                  {shortId(res.test_case_id)}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="mono">
+                                {shortId(res.test_case_id)}
+                              </span>
+                            )}
+                          </td>
                           <td>{res.repeat_index}</td>
                           <td className="mono">{res.latency_ms}</td>
                           <td>

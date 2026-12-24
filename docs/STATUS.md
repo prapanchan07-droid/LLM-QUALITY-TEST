@@ -37,5 +37,6 @@ Status values: todo, in progress, review, done.
 | T12a | done | Claude Code | t12a-root-causes (merged, PR #28) | 2026-12-24 |
 | T12b | done | Claude Code | t12b-script-check (merged, PR #30) | 2026-12-24 |
 | T12c | done | Antigravity | t12c-root-causes (merged, PR #29) | 2026-12-24 |
-| T12d | review | Antigravity | t12d-polish | 2026-12-24 |
-| T13 | review | Claude Code | t13-gate-demo | 2026-12-24 |
+| T12d | done | Antigravity | t12d-polish (merged, PR #31) | 2026-12-24 |
+| T12e | review | Antigravity | t12e-browser-fixes | 2026-12-24 |
+| T13 | done | Claude Code | t13-gate-demo (merged, PR #33) | 2026-12-24 |
