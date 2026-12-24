@@ -1,5 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
-import { ApiClient, Run, RunResult, RunSummary, ScoreRow } from "../api";
+import {
+  ApiClient,
+  Run,
+  RunResult,
+  RunSummary,
+  ScoreRow,
+  formatApiError,
+} from "../api";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunDetailPageProps {
@@ -9,6 +16,8 @@ interface RunDetailPageProps {
 }
 
 type ResultFilter = "all" | "failed" | "errors" | "ok";
+
+export const POLL_INTERVAL_MS = 5000;
 
 function formatPct(rate: number | null): string {
   if (rate === null || Number.isNaN(rate)) return "—";
@@ -56,9 +65,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     loadRunData(() => active)
       .catch((err: unknown) => {
         if (active) {
-          setError(
-            err instanceof Error ? err.message : "Failed to load run details"
-          );
+          setError(formatApiError(err, "Failed to load run details"));
         }
       })
       .finally(() => {
@@ -68,6 +75,25 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       active = false;
     };
   }, [loadRunData]);
+
+  const shouldPoll =
+    run?.status === "pending" ||
+    run?.status === "running" ||
+    summary?.evaluation_status === "running";
+
+  useEffect(() => {
+    if (loading || error || !shouldPoll) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      loadRunData(() => active).catch(() => {
+        // Keep last good state on transient poll error.
+      });
+    }, POLL_INTERVAL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [loading, error, shouldPoll, loadRunData]);
 
   const scoresByResult = useMemo(() => {
     const map: Record<string, ScoreRow[]> = {};
@@ -117,9 +143,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       );
       await loadRunData(() => true);
     } catch (err: unknown) {
-      setEvaluateError(
-        err instanceof Error ? err.message : "Failed to start evaluation"
-      );
+      setEvaluateError(formatApiError(err, "Failed to start evaluation"));
     } finally {
       setEvaluating(false);
     }
@@ -130,6 +154,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   }
 
   const metricEntries = summary ? Object.entries(summary.metrics) : [];
+  const isIncomplete = Boolean(run?.incomplete || summary?.incomplete);
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -146,7 +171,20 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
           {run && (
             <div className="summary-strip">
               <StatusBadge status={run.status} />
-              <span>Results: {run.counts.results}</span>
+              {isIncomplete && (
+                <span
+                  className="badge badge-incomplete"
+                  data-testid="run-incomplete-badge"
+                >
+                  incomplete
+                </span>
+              )}
+              <span>
+                Results: {run.counts.results}
+                {typeof run.expected_results === "number" && (
+                  <span className="muted"> / {run.expected_results} expected</span>
+                )}
+              </span>
               <span className={run.counts.errors > 0 ? "text-error" : ""}>
                 Errors: {run.counts.errors}
               </span>
@@ -179,7 +217,9 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {evaluateError && (
         <div className="state-box state-error" role="alert">
-          Error starting evaluation: {evaluateError}
+          {evaluateError === "Enter the admin key"
+            ? evaluateError
+            : `Error starting evaluation: ${evaluateError}`}
         </div>
       )}
 
@@ -187,7 +227,9 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">
-          Error loading run: {error}
+          {error === "Enter the admin key"
+            ? error
+            : `Error loading run: ${error}`}
         </div>
       )}
 
@@ -205,7 +247,10 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                     {formatPct(summary.overall.pass_rate)}
                   </strong>
                   {summary.overall.pass_rate !== null && (
-                    <span className="muted mono" style={{ marginLeft: "0.5rem" }}>
+                    <span
+                      className="muted mono"
+                      style={{ marginLeft: "0.5rem" }}
+                    >
                       ({summary.overall.passed}/
                       {summary.overall.passed + summary.overall.failed})
                     </span>
@@ -216,6 +261,38 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                   {summary.excluded.infra_error} infra_error
                 </p>
               </div>
+
+              {summary.evaluation_status && (
+                <p className="eval-status" data-testid="evaluation-status">
+                  Evaluation status:{" "}
+                  <span
+                    className={`badge ${
+                      summary.evaluation_status === "failed"
+                        ? "badge-failed"
+                        : summary.evaluation_status === "running"
+                        ? "badge-running"
+                        : "badge-completed"
+                    }`}
+                  >
+                    {summary.evaluation_status}
+                  </span>
+                  {summary.evaluation_error && (
+                    <span className="text-error" style={{ marginLeft: "0.5rem" }}>
+                      ({summary.evaluation_error})
+                    </span>
+                  )}
+                </p>
+              )}
+
+              {isIncomplete && (
+                <p className="text-warn small-note" data-testid="incomplete-note">
+                  Incomplete run: missing results
+                  {typeof run?.expected_results === "number"
+                    ? ` (${run.counts.results} of ${run.expected_results} expected)`
+                    : ""}
+                  . Pass rates cover only the stored results.
+                </p>
+              )}
 
               {!summary.evaluated && (
                 <p className="muted" data-testid="not-evaluated-note">

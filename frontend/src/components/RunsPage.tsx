@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import { ApiClient, Run } from "../api";
+import { ApiClient, Run, formatApiError } from "../api";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunsPageProps {
   client: ApiClient;
   onSelectRun: (runId: string) => void;
 }
+
+const POLL_INTERVAL_MS = 5000;
 
 function formatDate(value: string | null): string {
   if (!value) return "—";
@@ -31,7 +33,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       })
       .catch((err: unknown) => {
         if (active) {
-          setError(err instanceof Error ? err.message : "Failed to load runs");
+          setError(formatApiError(err, "Failed to load runs"));
         }
       })
       .finally(() => {
@@ -41,6 +43,29 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       active = false;
     };
   }, [client]);
+
+  const hasActiveRun = runs.some(
+    (r) => r.status === "pending" || r.status === "running"
+  );
+
+  useEffect(() => {
+    if (!hasActiveRun) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      client
+        .listRuns()
+        .then((data) => {
+          if (active) setRuns(data);
+        })
+        .catch(() => {
+          // Keep current list on transient poll error.
+        });
+    }, POLL_INTERVAL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [client, hasActiveRun]);
 
   return (
     <section className="panel" aria-labelledby="runs-heading">
@@ -52,7 +77,9 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">
-          Error loading runs: {error}
+          {error === "Enter the admin key"
+            ? error
+            : `Error loading runs: ${error}`}
         </div>
       )}
 
@@ -88,12 +115,31 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                     </button>
                   </td>
                   <td>
-                    <StatusBadge status={run.status} />
+                    <div className="status-cell">
+                      <StatusBadge status={run.status} />
+                      {run.incomplete && (
+                        <span
+                          className="badge badge-incomplete"
+                          data-testid={`incomplete-badge-${run.id}`}
+                        >
+                          incomplete
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="mono">{run.app_version_id}</td>
                   <td className="mono">{run.suite_id}</td>
                   <td className="mono">{run.model ?? "—"}</td>
-                  <td>{run.counts.results}</td>
+                  <td>
+                    {run.counts.results}
+                    {typeof run.expected_results === "number" &&
+                      run.incomplete && (
+                        <span className="muted small-note">
+                          {" "}
+                          / {run.expected_results} expected
+                        </span>
+                      )}
+                  </td>
                   <td className={run.counts.errors > 0 ? "text-error" : ""}>
                     {run.counts.errors}
                   </td>

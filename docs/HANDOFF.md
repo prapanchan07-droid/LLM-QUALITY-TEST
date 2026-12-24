@@ -2,6 +2,32 @@
 
 Newest first.
 
+## 2026-12-24 14:12, Antigravity, T09d
+Done:
+- Worked strictly in `C:/Users/vshar/AIML/Ai training/qe-t02` on branch `t09d-gate-live` (branched from `origin/main` after PR #17 merged). Did not touch `backend/` or `LLM quality test`.
+- Created `docs/tasks/T09d.md`.
+- **Admin key:** Added header `"Admin key"` password input (`App.tsx`) persisted in memory and `sessionStorage` only (`client.ts`, never `localStorage`, repo, or bundle). Sends `Authorization: Bearer <key>` on every API call. Displays `"Enter the admin key"` on `401`. Mock mode needs no key.
+- **Run health & polling:** Updated `RunsPage.tsx` and `RunDetailPage.tsx` to display `incomplete` badge + `expected_results` count, `evaluation_status` (`running`, `done`, `failed`) + `evaluation_error`, and `5000 ms` polling while active that stops automatically when finished.
+- **Gate page:** Extracted reusable `ComparisonReportView.tsx` from `ComparePage.tsx` and implemented `GatePage.tsx` (`POST /gate`, `GET /gate`, `GET /gate/{id}`) with `pass`/`block` verdict banner, plain-word reason labels + metric + severity, warnings, reused per-metric table and interval bars, past gates list, and exact `docs/API.md` mock fixtures (`gate-pass`, `gate-block`).
+- **Tests:** Added `frontend/src/test/GateAndAuth.test.tsx`. `npm test` -> `Test Files 3 passed (3), Tests 21 passed (21)` (5.82s); `npm run build` -> `dist/assets/index-DZiizAsW.js 190.63 kB | built in 1.30s`.
+- **Live check** (copied git-ignored `.env` from `qe-ci` to `qe-t02` without printing it; started ONE API server on `127.0.0.1:8010` and `mock_app` on `127.0.0.1:8011`; both stopped gracefully):
+  - `GET /health`: `200`; `GET /runs` no key: `401`; wrong key: `401`; right key: `200`.
+  - CORS preflight from `http://127.0.0.1:5173` allowed `Authorization`.
+  - Exact JSON key match verified for `GET /runs`, `GET /runs/{id}` (`expected_results=30`, `incomplete=False`), `GET /runs/{id}/summary` (`evaluated=True`, `evaluation_status=done`, `evaluation_error=None`), `GET /comparisons`, `GET /comparisons/{id}`, `GET /gate`, and `GET /gate/{id}` (`verdict=block`, `reasons=1`).
+- Updated `docs/STATUS.md`: flipped `T08` (PR #17) and `T09c` (PR #16) to `done`, added `T09d` as `review`.
+Not done / known issues:
+- `POST /gate` exceeded a 30 s HTTP client timeout during the live check against the remote Supabase pooler (both servers stopped gracefully afterwards).
+- Browser UI walkthrough was not run because Chrome remote debugging is not enabled.
+- PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: Dashboard and live API agree on every checked endpoint shape. `qe-t02/.env` is now present locally and git-ignored.
+Requests to other agent:
+- `POST /gate` took longer than 30 s against the remote Supabase pooler (possibly running full comparison synchronously before returning `201`). Consider checking if it can be sped up or documented as a longer timeout.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 3 passed (3), Tests 21 passed (21)`
+- `cd frontend && npm run build` -> `dist/assets/index-DZiizAsW.js 190.63 kB | built in 1.30s`
+- Mock mode: `VITE_USE_MOCK=true npm run dev`
+- New env vars: none.
+
 ## 2026-12-24 13:54, Claude Code, T08
 Done: gate logic, `/gate` API, admin key on every endpoint but `/health`, `scripts/qe_gate.py`, GitHub composite action and example workflow. STATUS.md: T07b done, T08 review. QUESTIONS 10 added.
 Test result: `pytest` in `backend/`: 184 passed.
