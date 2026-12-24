@@ -173,7 +173,6 @@ class LLMClient:
         self.max_retries = max_retries
         self.base_delay_s, self.max_delay_s = base_delay_s, max_delay_s
         self._sleep = sleep
-        self.models_used: set[str] = set()  # "provider:model" of every reply given
         self._limiters = {
             p.name: RateLimiter(p.requests_per_minute, clock, sleep) for p in providers
         }
@@ -198,7 +197,6 @@ class LLMClient:
         )
         cached = self._read_cache(path)
         if cached:
-            self.models_used.add(f"{cached.provider}:{cached.model}")
             return cached
 
         failures = []
@@ -221,7 +219,6 @@ class LLMClient:
                 failures.append(str(exc))
                 continue
             self._write_cache(path, result)
-            self.models_used.add(f"{result.provider}:{result.model}")
             return result
         raise AllProvidersFailed("; ".join(failures) or "no providers configured")
 
