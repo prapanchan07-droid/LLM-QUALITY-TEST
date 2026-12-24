@@ -1,9 +1,11 @@
 """T07b: pool timeouts, failed evaluations, partial runs and the doctor."""
 
-import threading
 import asyncio
 import importlib.util
 import logging
+import socket
+import threading
+import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from psycopg_pool import PoolTimeout
 from app import db
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_repository
+from app.config import get_settings
 from app.core import repository
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_in_background, evaluate_run, summarize
@@ -146,7 +149,7 @@ def test_a_pool_timeout_is_logged_with_numbers_only(monkeypatch, caplog):
     class Pool:
         max_size = 5
 
-        def getconn(self):
+        def getconn(self, timeout):
             raise PoolTimeout(SECRET)
 
         def get_stats(self):
@@ -286,25 +289,57 @@ def test_a_dead_connection_is_handed_back_and_the_next_one_used(monkeypatch):
         def close(self):
             self.closed_by_us = True
 
+        def ping(self):
+            if self.dead:
+                raise OperationalError("closed")
+
     conns = [Conn(True), Conn(True), Conn(False)]
     returned = []
 
     class Pool:
         max_size = 5
 
-        def getconn(self):
+        def getconn(self, timeout):
             return conns[len(returned)]
 
         def putconn(self, conn):
             returned.append(conn)
 
-    def check(conn):
-        if conn.dead:
-            raise OperationalError("closed")
-
     monkeypatch.setattr(db, "get_pool", Pool)
-    monkeypatch.setattr(db.ConnectionPool, "check_connection", check)
     with db.connection() as conn:
         assert conn is conns[2]
 
     assert returned == conns and [c.closed_by_us for c in conns] == [True, True, False]
+
+
+def test_an_unreachable_database_gives_a_503_before_clients_give_up(monkeypatch, caplog):
+    """A refused port, as on a network that blocks it (T06c)."""
+    assert db.CONNECTION_WAIT_S < 30
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+    monkeypatch.setenv("DATABASE_URL", f"postgresql://u:hunter2@127.0.0.1:{port}/x")
+    monkeypatch.setattr(db, "CONNECTION_WAIT_S", 1)
+    get_settings.cache_clear()
+    db.close_pool()
+    try:
+        started = time.monotonic()
+        response = TestClient(platform_app).post("/apps", json={
+            "name": "a", "endpoint_url": "http://x.test/chat", "auth_env_var": "MOCK_APP_TEST_KEY"})
+        assert time.monotonic() - started < 5
+    finally:
+        db.close_pool()
+        get_settings.cache_clear()
+    assert (response.status_code, response.json()) == (503, {"detail": "database timed out"})
+    assert "hunter2" not in caplog.text + response.text
+
+
+def test_a_lost_connection_is_a_503_not_a_500():
+    from psycopg import OperationalError
+
+    class Lost(FakeRepository):
+        def list_apps(self, limit):
+            raise OperationalError(SECRET)
+
+    response = client(Lost()).get("/apps")
+    assert (response.status_code, response.json()) == (503, {"detail": "database unavailable"})
