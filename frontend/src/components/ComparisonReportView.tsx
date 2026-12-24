@@ -1,10 +1,36 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ApiClient,
   ComparisonMetric,
   ComparisonReport,
   ComparisonVerdict,
   ROOT_CAUSE_NAMES,
 } from "../api";
+import { loadSuiteQuestionsMap, shortId } from "../utils/format";
+
+const FAILED_CASES_PAGE = 10;
+
+export function normalizeJudgeWarnings(
+  warnings: string[],
+  judges: ComparisonReport["judges"]
+): string[] {
+  const neitherJudged =
+    judges.baseline.length === 0 && judges.candidate.length === 0;
+  if (!neitherJudged) return warnings;
+  const result: string[] = [];
+  let addedNotUsed = false;
+  for (const w of warnings) {
+    if (w.toLowerCase().includes("unjudged")) {
+      if (!addedNotUsed) {
+        result.push("The LLM judge was not used.");
+        addedNotUsed = true;
+      }
+      continue;
+    }
+    result.push(w);
+  }
+  return result;
+}
 
 function rootCauseLabel(code: string): string {
   return ROOT_CAUSE_NAMES[code] ?? code.replace(/_/g, " ");
@@ -106,6 +132,8 @@ interface ComparisonReportViewProps {
   report: ComparisonReport;
   showVerdictBanner?: boolean;
   showWarnings?: boolean;
+  client?: ApiClient;
+  suiteId?: string | null;
 }
 
 function hasRuleVersionConflict(
@@ -135,7 +163,38 @@ export function ComparisonReportView({
   report,
   showVerdictBanner = true,
   showWarnings = true,
+  client,
+  suiteId,
 }: ComparisonReportViewProps) {
+  const [questionsByCase, setQuestionsByCase] = useState<
+    Record<string, string>
+  >({});
+  const [showAllFailedCases, setShowAllFailedCases] = useState(false);
+
+  const effectiveSuiteId = suiteId ?? report.suite_id ?? null;
+
+  useEffect(() => {
+    setShowAllFailedCases(false);
+  }, [report.id]);
+
+  useEffect(() => {
+    if (!client || !effectiveSuiteId || !report.root_causes?.cases.length) {
+      setQuestionsByCase({});
+      return;
+    }
+    let active = true;
+    loadSuiteQuestionsMap(client, effectiveSuiteId)
+      .then((map) => {
+        if (active) setQuestionsByCase(map);
+      })
+      .catch(() => {
+        if (active) setQuestionsByCase({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, effectiveSuiteId, report.id, report.root_causes?.cases.length]);
+
   const allFlakyCases = useMemo(() => {
     const set = new Set<string>();
     for (const metric of Object.values(report.metrics)) {
@@ -152,6 +211,32 @@ export function ComparisonReportView({
 
   const ruleConflict = hasRuleVersionConflict(report.rule_versions);
   const differentJudges = judgesDiffer(report.judges);
+  const neitherJudged =
+    report.judges.baseline.length === 0 && report.judges.candidate.length === 0;
+  const displayWarnings = useMemo(
+    () => normalizeJudgeWarnings(report.warnings, report.judges),
+    [report.warnings, report.judges]
+  );
+
+  const nonZeroCauses = useMemo(() => {
+    if (!report.root_causes) return [];
+    const keys = Object.keys({
+      ...report.root_causes.baseline,
+      ...report.root_causes.candidate,
+      ...report.root_causes.change,
+    });
+    return keys.filter((cause) => {
+      const baseCount = report.root_causes!.baseline[cause] ?? 0;
+      const candCount = report.root_causes!.candidate[cause] ?? 0;
+      const delta = report.root_causes!.change[cause] ?? 0;
+      return baseCount > 0 || candCount > 0 || delta !== 0;
+    });
+  }, [report.root_causes]);
+
+  const allFailedCases = report.root_causes?.cases ?? [];
+  const visibleFailedCases = showAllFailedCases
+    ? allFailedCases
+    : allFailedCases.slice(0, FAILED_CASES_PAGE);
 
   return (
     <div className="compare-report" data-testid="comparison-report">
@@ -193,11 +278,11 @@ export function ComparisonReportView({
         </div>
       )}
 
-      {showWarnings && report.warnings.length > 0 && (
+      {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>
           <ul>
-            {report.warnings.map((w, idx) => (
+            {displayWarnings.map((w, idx) => (
               <li key={`${idx}-${w}`}>{w}</li>
             ))}
           </ul>
@@ -213,8 +298,16 @@ export function ComparisonReportView({
           {report.excluded.candidate.infra_error} infra_error.
         </p>
         <p data-testid="unjudged-compare-note">
-          <strong>Unjudged:</strong> baseline {report.unjudged.baseline},
-          candidate {report.unjudged.candidate}.
+          {neitherJudged ? (
+            <>
+              <strong>LLM judge:</strong> The LLM judge was not used.
+            </>
+          ) : (
+            <>
+              <strong>Unjudged:</strong> baseline {report.unjudged.baseline},
+              candidate {report.unjudged.candidate}.
+            </>
+          )}
         </p>
         {differentJudges && (
           <p data-testid="judge-models-diff">
@@ -330,110 +423,139 @@ export function ComparisonReportView({
               </span>
             )}
           </h3>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Cause</th>
-                  <th>Baseline</th>
-                  <th>Candidate</th>
-                  <th>Change</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.keys({
-                  ...report.root_causes.baseline,
-                  ...report.root_causes.candidate,
-                  ...report.root_causes.change,
-                }).map((cause) => {
-                  const baseCount = report.root_causes!.baseline[cause] ?? 0;
-                  const candCount = report.root_causes!.candidate[cause] ?? 0;
-                  const delta = report.root_causes!.change[cause] ?? 0;
-                  const isTop = report.root_causes!.grew_most === cause;
-                  return (
-                    <tr
-                      key={cause}
-                      className={isTop ? "row-error" : ""}
-                      data-testid={`root-cause-row-${cause}`}
-                    >
-                      <td>
-                        {rootCauseLabel(cause)}
-                        {isTop && (
-                          <span
-                            className="badge badge-failed"
-                            style={{ marginLeft: "0.45rem" }}
-                          >
-                            grew most
-                          </span>
-                        )}
-                      </td>
-                      <td className="mono">{baseCount}</td>
-                      <td className="mono">{candCount}</td>
-                      <td
-                        className={`mono ${
-                          delta > 0 ? "text-error" : ""
-                        }`}
+          {nonZeroCauses.length === 0 ? (
+            <p className="muted" data-testid="no-failed-cases">
+              No failed cases
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cause</th>
+                    <th>Baseline</th>
+                    <th>Candidate</th>
+                    <th>Change</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nonZeroCauses.map((cause) => {
+                    const baseCount = report.root_causes!.baseline[cause] ?? 0;
+                    const candCount = report.root_causes!.candidate[cause] ?? 0;
+                    const delta = report.root_causes!.change[cause] ?? 0;
+                    const isTop = report.root_causes!.grew_most === cause;
+                    return (
+                      <tr
+                        key={cause}
+                        className={isTop ? "row-error" : ""}
+                        data-testid={`root-cause-row-${cause}`}
                       >
-                        {delta > 0 ? `+${delta}` : delta}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        <td>
+                          {rootCauseLabel(cause)}
+                          {isTop && (
+                            <span
+                              className="badge badge-failed"
+                              style={{ marginLeft: "0.45rem" }}
+                            >
+                              grew most
+                            </span>
+                          )}
+                        </td>
+                        <td className="mono">{baseCount}</td>
+                        <td className="mono">{candCount}</td>
+                        <td
+                          className={`mono ${delta > 0 ? "text-error" : ""}`}
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-          {report.root_causes.cases.length > 0 && (
+          {allFailedCases.length > 0 && (
             <div className="compare-section">
               <h4>Failed cases by root cause</h4>
               <div className="table-wrap">
                 <table data-testid="root-causes-cases-table">
                   <thead>
                     <tr>
-                      <th>Test Case</th>
+                      <th>Question / Case</th>
                       <th>Category</th>
                       <th>Baseline root cause</th>
                       <th>Candidate root cause</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {report.root_causes.cases.map((c) => (
-                      <tr key={c.test_case_id}>
-                        <td className="mono">{c.test_case_id}</td>
-                        <td className="mono">{c.category ?? "—"}</td>
-                        <td>
-                          {c.baseline ? (
-                            <span>
-                              <span className="badge badge-incomplete">
-                                {rootCauseLabel(c.baseline.root_cause)}
-                              </span>{" "}
-                              <span className="mono muted small-note">
-                                ({c.baseline.failed_checks.join(", ")})
+                    {visibleFailedCases.map((c) => {
+                      const q = questionsByCase[c.test_case_id];
+                      return (
+                        <tr key={c.test_case_id}>
+                          <td>
+                            {q ? (
+                              <>
+                                <div>{q}</div>
+                                <div className="mono muted small-note">
+                                  {shortId(c.test_case_id)}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="mono">
+                                {shortId(c.test_case_id)}
                               </span>
-                            </span>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                        <td>
-                          {c.candidate ? (
-                            <span>
-                              <span className="badge badge-failed">
-                                {rootCauseLabel(c.candidate.root_cause)}
-                              </span>{" "}
-                              <span className="mono muted small-note">
-                                ({c.candidate.failed_checks.join(", ")})
+                            )}
+                          </td>
+                          <td className="mono">{c.category ?? "—"}</td>
+                          <td>
+                            {c.baseline ? (
+                              <span>
+                                <span className="badge badge-incomplete">
+                                  {rootCauseLabel(c.baseline.root_cause)}
+                                </span>{" "}
+                                <span className="mono muted small-note">
+                                  ({c.baseline.failed_checks.join(", ")})
+                                </span>
                               </span>
-                            </span>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {c.candidate ? (
+                              <span>
+                                <span className="badge badge-failed">
+                                  {rootCauseLabel(c.candidate.root_cause)}
+                                </span>{" "}
+                                <span className="mono muted small-note">
+                                  ({c.candidate.failed_checks.join(", ")})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+              {allFailedCases.length > FAILED_CASES_PAGE && (
+                <div className="show-more-wrap">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setShowAllFailedCases((v) => !v)}
+                  >
+                    {showAllFailedCases
+                      ? "Show first 10"
+                      : `Show all (${allFailedCases.length})`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

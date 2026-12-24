@@ -7,6 +7,12 @@ import {
   SuiteListItem,
   formatApiError,
 } from "../api";
+import {
+  formatLocalTime,
+  formatNameWithId,
+  pickDefaultAppId,
+  shortId,
+} from "../utils/format";
 import { formatSuiteLabel } from "./CasesPage";
 import { StatusBadge } from "./StatusBadge";
 
@@ -16,14 +22,6 @@ interface RunsPageProps {
 }
 
 const POLL_INTERVAL_MS = 5000;
-
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime())
-    ? value
-    : d.toISOString().replace("T", " ").slice(0, 19);
-}
 
 export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [runs, setRuns] = useState<Run[]>([]);
@@ -50,7 +48,10 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       setRuns(runData);
       setApps(appData);
       if (appData.length > 0) {
-        setSelectedAppId((prev) => prev || appData[0].id);
+        const defaultId = await pickDefaultAppId(client, appData);
+        setSelectedAppId((prev) =>
+          appData.some((a) => a.id === prev) ? prev : defaultId
+        );
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load runs"));
@@ -141,7 +142,13 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   return (
     <section className="panel" aria-labelledby="runs-heading">
       <div className="panel-header">
-        <h2 id="runs-heading">Runs</h2>
+        <div>
+          <h2 id="runs-heading">Runs</h2>
+          <p className="legend-note" data-testid="completed-explanation">
+            Note: <strong>completed</strong> means the run finished executing —
+            not that all tests passed. Open a run to check its pass rates.
+          </p>
+        </div>
       </div>
 
       {!loading && apps.length > 0 && (
@@ -237,9 +244,9 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           <table>
             <thead>
               <tr>
-                <th>Run ID</th>
+                <th>Run</th>
                 <th>Status</th>
-                <th>App Version</th>
+                <th>App / Version</th>
                 <th>Suite</th>
                 <th>Model</th>
                 <th>Results</th>
@@ -248,49 +255,66 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               </tr>
             </thead>
             <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td>
-                    <button
-                      type="button"
-                      className="link-btn mono"
-                      onClick={() => onSelectRun(run.id)}
-                    >
-                      {run.id}
-                    </button>
-                  </td>
-                  <td>
-                    <div className="status-cell">
-                      <StatusBadge status={run.status} />
-                      {run.incomplete && (
-                        <span
-                          className="badge badge-incomplete"
-                          data-testid={`incomplete-badge-${run.id}`}
+              {runs.map((run) => {
+                const versionDisplay = run.version_label
+                  ? `${run.app_name ? `${run.app_name} • ` : ""}${
+                      run.version_label
+                    } (${shortId(run.app_version_id)})`
+                  : shortId(run.app_version_id);
+                return (
+                  <tr key={run.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className="link-btn mono"
+                        onClick={() => onSelectRun(run.id)}
+                      >
+                        {run.id}
+                      </button>
+                    </td>
+                    <td>
+                      <div className="status-cell">
+                        <StatusBadge status={run.status} />
+                        {run.incomplete && (
+                          <span
+                            className="badge badge-incomplete"
+                            data-testid={`incomplete-badge-${run.id}`}
+                          >
+                            incomplete
+                          </span>
+                        )}
+                      </div>
+                      {run.status === "failed" && run.error && (
+                        <div
+                          className="text-error small-note"
+                          data-testid={`run-error-${run.id}`}
                         >
-                          incomplete
-                        </span>
+                          {run.error}
+                        </div>
                       )}
-                    </div>
-                  </td>
-                  <td className="mono">{run.app_version_id}</td>
-                  <td className="mono">{run.suite_id}</td>
-                  <td className="mono">{run.model ?? "—"}</td>
-                  <td>
-                    {run.counts.results}
-                    {typeof run.expected_results === "number" &&
-                      run.incomplete && (
-                        <span className="muted small-note">
-                          {" "}
-                          / {run.expected_results} expected
-                        </span>
-                      )}
-                  </td>
-                  <td className={run.counts.errors > 0 ? "text-error" : ""}>
-                    {run.counts.errors}
-                  </td>
-                  <td className="mono">{formatDate(run.created_at)}</td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="mono">{versionDisplay}</td>
+                    <td className="mono">
+                      {formatNameWithId(run.suite_name, run.suite_id)}
+                    </td>
+                    <td className="mono">{run.model ?? "—"}</td>
+                    <td>
+                      {run.counts.results}
+                      {typeof run.expected_results === "number" &&
+                        run.incomplete && (
+                          <span className="muted small-note">
+                            {" "}
+                            / {run.expected_results} expected
+                          </span>
+                        )}
+                    </td>
+                    <td className={run.counts.errors > 0 ? "text-error" : ""}>
+                      {run.counts.errors}
+                    </td>
+                    <td className="mono">{formatLocalTime(run.created_at)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -7,6 +7,7 @@ import {
   SuiteGenerationStatus,
   formatApiError,
 } from "../api";
+import { pickDefaultAppId } from "../utils/format";
 
 interface GenerateSuitePageProps {
   client: ApiClient;
@@ -44,7 +45,10 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
       const list = await client.listApps();
       setApps(list);
       if (list.length > 0) {
-        setAppId((prev) => prev || list[0].id);
+        const defaultId = await pickDefaultAppId(client, list);
+        setAppId((prev) =>
+          list.some((a) => a.id === prev) ? prev : defaultId
+        );
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
