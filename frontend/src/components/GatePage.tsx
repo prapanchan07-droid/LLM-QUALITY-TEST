@@ -41,7 +41,19 @@ export function GatePage({ client }: GatePageProps) {
   const [selected, setSelected] = useState<GateReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!running) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   const loadInitial = useCallback(async () => {
     setLoading(true);
@@ -81,7 +93,16 @@ export function GatePage({ client }: GatePageProps) {
       const refreshed = await client.listGates();
       setGates(refreshed);
     } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to run gate"));
+      const message = formatApiError(err, "Failed to run gate");
+      if (message === "Enter the admin key") {
+        setError(message);
+      } else if (message.includes("still be working")) {
+        setError(message);
+      } else {
+        setError(
+          `${message} The server may still be working and the result will appear in the past list.`
+        );
+      }
     } finally {
       setRunning(false);
     }
@@ -153,6 +174,16 @@ export function GatePage({ client }: GatePageProps) {
               {running ? "Running gate…" : "Run gate"}
             </button>
           </div>
+
+          {running && (
+            <div
+              className="state-box state-info"
+              role="status"
+              data-testid="gate-working"
+            >
+              Working… this can take up to a minute ({elapsedSeconds}s elapsed)
+            </div>
+          )}
 
           <div className="compare-section">
             <h3>Past gates</h3>
