@@ -34,6 +34,30 @@ Requests to other agent: none.
 
 How to run / test: `gh workflow run gate-demo.yml --ref BRANCH`. New env vars: none.
 
+## 2026-12-24 22:04, Antigravity, T12d
+Done:
+- Resolved PR #29 merge conflict in `docs/HANDOFF.md` and `docs/STATUS.md` (keeping both T12b and T12c entries), pushed, waited for CI (all 5 checks passed), and merged PR #29 (`55699ce`). Branched `t12d-polish` from `origin/main`.
+- **Frontend (`ComparisonReportView.tsx`, shared by Compare and Gate pages):**
+  - Added optional `rule_versions?: { baseline: number[]; candidate: number[] }` to `ComparisonReport` in `frontend/src/api/types.ts`.
+  - Rendered a plain-language `rule-version-warning` alert when baseline and candidate rule versions differ, prompting the user to evaluate both runs again.
+  - Rendered `judge-models-diff` note listing baseline and candidate judge model names when they differ (hidden when identical).
+  - Added `data-testid="metric-note-<metric>"` for each metric's `note`.
+  - Added Vitest coverage in `ComparePage.test.tsx` and `GateAndAuth.test.tsx`.
+- **Docs:**
+  - Refreshed the dashboard section of root `README.md` (Header/errors, Dropdowns, Runs, Run detail, Compare, Gate, Generate suite, Cases, root causes, retry buttons).
+  - Created `docs/BROWSER_CHECK.md` (19 lines, numbered checklist for a ~10-minute manual browser check).
+- **Live check (ONE API server on `127.0.0.1:8010`, graceful stop, 17s, no LLM calls):**
+  - `GET /comparisons?limit=10` confirmed `4d02c3ca-be87-4b90-8ff1-757c6122c810` (`verdict=inconclusive`, `rule_versions={'baseline': [1], 'candidate': [2]}`, `judges={'baseline': ['gemini:gemini-3.6-flash'], 'candidate': []}`, all metric notes `'scored with different rule versions'`).
+  - `GET /gate?limit=3` confirmed `fddc8151-875f-43c7-84ce-48ac629230ab` (`verdict=block`, `has_rule_versions=True`, `rule_versions={'baseline': [2], 'candidate': [2]}`).
+- Updated `docs/STATUS.md` (`T12b` -> `done`, `T12c` -> `done`, `T12d` -> `review`).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged. Manual browser check remains for the human (`docs/BROWSER_CHECK.md`).
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 6 passed (6), Tests 35 passed (35)` (6.56s)
+- `cd frontend && npm run build` -> `dist/assets/index-DhtDVtEp.js 217.95 kB | built in 1.20s`
+- New env vars: none.
+
 ## 2026-12-24 21:54, Claude Code, T12b
 
 Done: the `language` check also fails on letters of a script that the expected language does not use (Q13). Every score stores its rule version (migration 008, applied to Supabase), and a comparison or gate that mixes versions is inconclusive with the reason. T12a flipped to done.

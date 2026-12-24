@@ -197,6 +197,9 @@ describe("Admin key, Run health, and Gate page", () => {
     expect(screen.getByTestId("root-causes-cases-table")).toHaveTextContent(
       "Wrong language"
     );
+    expect(screen.getByTestId("judge-models-diff")).toHaveTextContent(
+      "baseline gemini:gemini-3.6-flash, candidate none"
+    );
 
     await user.click(screen.getByRole("button", { name: "gate-pass" }));
     await waitFor(() => {
