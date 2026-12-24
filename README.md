@@ -172,7 +172,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 ## Honest limitations
 
 - **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
-- **Free-tier LLM limits:** `llm_client` uses free tiers (Gemini first, then Groq and OpenRouter). Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
+- **Free-tier LLM limits:** `llm_client` uses free tiers: the judge tries Gemini (20 requests a day), then Groq and OpenRouter; suite generation uses only Groq and OpenRouter. If the judge model differs between two runs, their judge metrics are `inconclusive`. Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.

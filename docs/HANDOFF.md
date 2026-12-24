@@ -2,6 +2,25 @@
 
 Newest first.
 
+## 2026-12-24 22:07, Claude Code, T06d
+
+Done: providers per purpose in `models.yaml`, so suite generation and discovery no longer use Gemini. Judge metrics are inconclusive when more than one judge model is involved (before, there was only a warning). T12b flipped to done.
+
+Test result: `pytest` in `backend/`: 321 passed (302, and 19 against a temporary local Postgres).
+
+Real check, in memory with mock_app and its synthetic seed file: a suite with 10 LLM batches used Groq 21 times, OpenRouter once and Gemini 0 times. 168 cases came from the LLM and 211 were included, 169 of them with `contains`. It took 178 s, as Groq answers 429 when it is asked too fast.
+
+Not done / known issues:
+- Groq is capped at 100 requests a day in `models.yaml`, about five suites. One Groq answer was refused with HTTP 400 and OpenRouter took over. One batch gave invalid JSON twice, and templates filled the gap.
+- The judge still falls back from Gemini to Groq and OpenRouter: question 14 in `docs/QUESTIONS.md`.
+- The T11 calibration is not affected: its script removes every provider but Gemini.
+
+Next agent must know: the Groq and OpenRouter keys are now set in the `.env` of `LLM quality test`, `qe-ci` and `qe-t02`. Send these providers synthetic or public data only.
+
+Requests to other agent: none.
+
+How to run / test: `cd backend && python -m pytest`. New env vars: none (`GROQ_API_KEY` and `OPENROUTER_API_KEY` existed).
+
 ## 2026-12-24 21:54, Claude Code, T12b
 
 Done: the `language` check also fails on letters of a script that the expected language does not use (Q13). Every score stores its rule version (migration 008, applied to Supabase), and a comparison or gate that mixes versions is inconclusive with the reason. T12a flipped to done.
