@@ -93,3 +93,11 @@ Newest first.
 | 2026-12-25 | One question goes ahead of the others while a suite is made | A wrong key costs one message instead of a day's limit | A connection test before every suite (one message more) |
 | 2026-12-25 | Other wordings are lists inside `must_contain`; the rule version stays 3 | No stored case has such a list, so every old score stays the same | A new field; rule version 4 and a re-evaluation |
 | 2026-12-25 | `POST /apps/{id}/connection` changes settings | The dashboard may only use GET and POST (CORS, T05) | PATCH |
+| 2026-12-25 | For flaky cases the gate looks at the difference between the two runs | Human decision on Q17 (a). The answers of a chatbot vary by themselves, so flaky cases in the candidate are no news if the baseline has as many | Counting only those in the candidate |
+| 2026-12-25 | A fact counts as known if at least 90% of the baseline replies state it. For built-in phrases it stays at every reply | Human decision on Q17 (b), which was about facts. A refusal that quotes such a phrase now and then is harmless | One limit for both rules |
+| 2026-12-25 | A continued run uses the settings it began with. Pace and key are those of today | One run must describe one version of the app. The prompt may already have been changed for the next version | Today's settings; refusing to continue when they differ |
+| 2026-12-25 | A run cannot be continued if the suite or the app's address has changed | The rest would be other questions or another chatbot | A warning in the comparison |
+| 2026-12-25 | A reply with an error is a result, so continuing does not ask it again | Asking again until it works would hide that the app was unreliable | Asking failed questions again |
+| 2026-12-25 | After a run was continued, comparisons refuse it until it is evaluated again | Its old scores cover only a part, and nothing would show that | Comparing the part; deleting the old scores |
+| 2026-12-25 | A run stores the app's address only as a fingerprint, and comparisons say only that it changed | Addresses are never returned (T06c, T14), but a new one must be noticed | The address itself; nothing |
+| 2026-12-25 | The gate's command line does not print changed texts, only numbers and short names | Its output can end up in a public CI log, and a prompt is usually private | Printing everything the API returns |

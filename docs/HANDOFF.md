@@ -2,6 +2,90 @@
 
 Newest first.
 
+## 2026-12-25 03:25, Claude Code, T17b
+
+Done:
+
+| Part | What is new |
+|---|---|
+| Question 17 (a) | `new_flaky_cases` counts the cases that are flaky only in the candidate minus those that are flaky only in the baseline |
+| Question 17 (b) | `broken_fact` needs the fact in at least 90% of the baseline replies, not in all. The reason then says, for example, "11 of 12 baseline replies do" |
+| Question 18 | `POST /runs/{id}/continue` sends only the questions without a result. The run lists its days in `reply_days`. A comparison and the gate warn if there is more than one |
+| Settings per run | Stored when the run starts, never with the key. A comparison lists what differs in `settings_changed`, for example a prompt or a model |
+
+- Migration 011 (`runs.connection_settings`). No new rule version, no re-evaluation.
+- Questions 17 and 18 resolved, question 19 new. T17 flipped to done.
+
+**False alarms, whole gate.** Calculated from the stored replies with 3 repeats: every reply to a question with a required fact fails at random with this chance. Each number is the share of gates that block, before → with T17b (150 gates each, 600 for the suite of 20 questions).
+
+| The app did not change | mock_app | rag_bot | multilingual_bot | 20 questions |
+|---|---|---|---|---|
+| 1% | 0 → 0% | 0 → 0% | 0 → 0% | 0.8 → 0.8% |
+| 2% | 0 → 0% | 0 → 0% | 0 → 0% | 9.2 → 8.5% |
+| 3% | 0.7 → 0% | 0.7 → 0% | 1.3 → 0% | 23.5 → 22.0% |
+| 5% | 34.7 → 0% | 26.7 → 0% | 25.3 → 0% | 57.3 → 55.5% |
+| 10% | 97.3 → 2.7% | 96.0 → 3.3% | 97.3 → 2.0% | 93.2 → 93.2% |
+| 15% | 100 → 28.0% | 100 → 35.3% | 100 → 30.7% | 99.8 → 99.8% |
+
+| The app got worse | mock_app | rag_bot | multilingual_bot | 20 questions |
+|---|---|---|---|---|
+| 2% to 5% | 60.7 → 8.7% | 34.0 → 4.7% | 47.3 → 2.7% | 42.0 → 38.8% |
+| 2% to 10% | 100 → 100% | 100 → 97.3% | 100 → 95.3% | 84.2 → 80.3% |
+| 2% to 15% | 100 → 100% | 100 → 100% | 100 → 100% | 96.2 → 95.0% |
+
+- The three demo suites still block every app that goes from 2% to 15%.
+- **A suite of 20 questions still gives many false alarms.** The reason is nearly always `inconclusive`: too few questions remain when those with changing answers are left out. Question 19 proposes a fix.
+- The price: going from 2% to 5% is now seldom noticed.
+- With 5% random failures, the gate now names 86% of the 69 facts when one of them is wrong in the candidate. Before, it was 57%.
+
+**Real check on Supabase, rules only.** All as expected. The runs that T16 had checked give the same verdicts and reasons.
+
+| Check | Result |
+|---|---|
+| 3 no-fault candidates | pass |
+| 3 new runs, each stopped after 90 messages and then continued (211, 206 and 232 questions) | complete, no question sent twice, pass |
+| 17 faults | all block |
+| 7 runs with one wrong fact | all block with `broken_fact` |
+| 3 runs with one leaking reply | all block with `forbidden_phrase` |
+
+**Check of "the next day"** with a stand-in chatbot, two API servers and a temporary Postgres. A run of 60 messages with 40 left for the day:
+
+| Step | Result |
+|---|---|
+| First day | stops after 40, the gate blocks it as incomplete |
+| Continue on the same day | 409, no message is left |
+| Next day, both servers continue it together | one sends the missing 20, the other gets a 409 |
+| Comparison before it is evaluated again | 422 |
+| Afterwards | 60 messages in all, the gate passes and names both days |
+| The model was changed in the meantime | the rest of the run still uses the old model |
+| New run with another model, prompt and time limit | all three are listed. The command line names the prompt but does not print it |
+
+Speed on Supabase is as before: the list of 177 runs 1.1 s, one run 0.8 s, reading and comparing two runs about 4 s.
+
+Changed on Supabase (no LLM calls, nothing deleted): migration 011, 3 app versions named `T17b check`, 3 runs with 1 repeat, 33 gate results.
+
+Test result: 770 passed (in six parallel parts, 34 of them on a real local Postgres). I broke 88 of the new rules on purpose, one at a time. Six went unnoticed at first; with sharper tests, all are noticed.
+
+Not done / known issues:
+- Small suites and changing answers, see above (question 19). `on_inconclusive: warn` in the policy avoids most of these false alarms today.
+- The platform sees only its own settings. A prompt or model that is changed inside the chatbot is not listed.
+- A day ends at 00:00 UTC, which is 05:30 in India. A run that is going on at that moment also shows two days.
+- If a server was asleep or lost the database and somebody continues its run in the meantime, a few questions can be sent twice. Only the first reply is kept.
+
+Next agent must know:
+- Migration 011 is already on Supabase. Any other database needs `scripts/apply_migration.py` before this code runs on it.
+- Restart API servers after the merge. Older code stores no settings with a run and still uses the old rules of question 17.
+- `run["connection_settings"]` holds a fingerprint of the address. Return it only through `without_address`.
+- A run that has `started_at` counts as continued: `execute_run` then sends only what is missing.
+
+Requests to other agent (Antigravity):
+1. Run page: a "Continue" button when `incomplete` is true and the run has finished. Show `missing` from the answer, and `detail` of a 409 as it is. After that, the run needs a new evaluation (`evaluated` is false until then).
+2. Run page: `reply_days` if there is more than one, and the settings in `connection_settings` (`null` for older runs).
+3. Compare and gate pages: a list "Settings that differ" from `settings_changed`. If both values are `null`, show "changed, not shown". If the whole field is `null`, show "not known". Prompts can be long, so make them foldable.
+4. Where `broken_facts` are shown: "`right_in_baseline` of `replies.baseline`". The field is missing in older comparisons, where all of them were right.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-25 02:25, Claude Code, T17
 
 Done: the platform can now test chatbots other than the demo apps. The README has a guide with commands ("Connect your own chatbot"), and `docs/API.md` has the details ("Connecting a chatbot (T17)").

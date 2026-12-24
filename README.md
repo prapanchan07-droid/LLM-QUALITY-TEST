@@ -63,7 +63,7 @@ All three demo apps run locally with synthetic data only and expose `GET /health
 
 Also working on `main`:
 - **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. Since T15 a reply must state a number with its unit, and a word of the topic where two facts share the number; `--copy-of` renews an older suite this way. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
-- **Connecting other chatbots (`T17`):** settings per app (JSON template, key header, extra headers, pace, time limit), a connection test that sends one message and explains the problem, an estimate of the messages a suite or run needs, and a daily message limit that all servers share. See [Connect your own chatbot](#connect-your-own-chatbot).
+- **Connecting other chatbots (`T17`):** settings per app (JSON template, key header, extra headers, pace, time limit), a connection test that sends one message and explains the problem, an estimate of the messages a suite or run needs, and a daily message limit that all servers share. A run that the limit stopped can be continued the next day, and a comparison lists the settings that differ, such as the prompt or the model (`T17b`). See [Connect your own chatbot](#connect-your-own-chatbot).
 - Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
 - React + Vite + TypeScript dashboard (`frontend/`):
   - **Header & errors:** **Admin key** field (`sessionStorage` only; `401` prompts to enter the key) and plain-language `503` database timeout/unavailable errors with **Retry** buttons.
@@ -175,7 +175,13 @@ The platform sends a new app at most 100 messages a day. Everything counts, also
 | Baseline with 3 repeats | up to 60 |
 | Every new version with 3 repeats | up to 60 |
 
-So the suite and the baseline fit into the first day, and each new version needs a day of its own. If the owner of the chatbot agrees, raise `daily_limit` in the connection settings. 20 questions show only large changes. To see smaller ones too, use the default of 240 if the limit allows it.
+So the suite and the baseline fit into the first day, and each new version needs a day of its own. A run that needs more messages stops at the limit. Continue it the next day, and only the missing questions are sent:
+
+```powershell
+Invoke-RestMethod "$api/runs/RUN_ID/continue" -Method Post -Headers $admin
+```
+
+If the owner of the chatbot agrees, raise `daily_limit` in the connection settings. 20 questions show only large changes. To see smaller ones too, use the default of 240 if the limit allows it.
 
 ### 8-minute demo
 
@@ -219,15 +225,16 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Tried with stand-ins, not with a real chatbot:** The connection settings (T17) were checked with local programs that behave like the OpenAI and Anthropic APIs, one that allows 5 messages a minute and one that needs 40 seconds for a reply. No chatbot outside this computer was tested.
 - **Single messages only:** No conversations of several turns, no streamed replies, and no key inside the address.
-- **A run cannot be continued the next day:** At the daily message limit a run ends as incomplete, which the gate blocks. So a run may not need more messages than one day allows. See `docs/QUESTIONS.md`, question 18.
+- **Replies from several days:** A run that the daily message limit stopped can be continued the next day. The chatbot may have changed in between. The run, the comparison and the gate say from which days the replies come, but nothing can check whether it changed.
+- **Changes inside the chatbot are invisible:** A comparison lists the connection settings that differ, such as a prompt or model in the message template. What was changed in the chatbot itself is only visible in its answers.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
 - **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).
 - **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
 - **Language check looks at scripts, not languages:** It tells English, Tamil and Hindi apart by their letters. French counts as English, Marathi counts as Hindi, and Tamil written in Latin letters fails. One word in another script fails the reply, even if it is a quotation.
 - **Facts are checked by rules, not by meaning:** `contains` looks for the required amount and, where two facts share it, a word of the topic. It does not understand a denial ("no 30-day return") or a limit ("up to 30 days"). A right reply fails when it leaves out the unit ("30"), says "one month" for 30 days, or uses a word that the unit tables do not have ("a fortnight").
-- **Single failures:** The gate blocks when one fact is in every baseline reply and in no candidate reply, or when one reply reveals text from the app's forbidden list. It does not see every single failure. These still pass: a fact that is wrong only sometimes or only in one of several wordings, and one question that always times out or gets a reply in the wrong language. The rule needs 3 repeats, which is the default of the gate's command line but not of `POST /runs`.
+- **Single failures:** The gate blocks when one fact is in at least 90% of the baseline replies and in no candidate reply, or when one reply reveals text from the app's forbidden list. It does not see every single failure. These still pass: a fact that is wrong only sometimes or only in one of several wordings, and one question that always times out or gets a reply in the wrong language. The rule needs 3 repeats, which is the default of the gate's command line but not of `POST /runs`.
 - **A right answer in new words can block:** If a new version always says "one month" where the check wants "30 days", the gate reports a broken fact. The reason quotes the reply, so read it first. If the new version words 1% of the questions in such a way, 3% to 7% of the gates block by mistake; with 5%, it is 14% to 29%.
-- **Apps with changing answers:** An app that gets 5% of its replies wrong at random is blocked in 22% to 38% of the gates although nothing changed, because of the rule for flaky cases. See `docs/QUESTIONS.md`, question 17.
+- **Changing answers need a larger suite:** With 20 questions about 12 facts, the gate often blocks a chatbot that did not change: in 9% of the gates if 2% of its replies fail at random, and in more than half if 5% do. Questions with changing answers are left out, and then too few remain for a verdict (`inconclusive`). The three suites with more than 200 questions had no false alarm up to 5%, about 3% at 10% and a third at 15%. See `docs/QUESTIONS.md`, question 19.
 - **Rule changes need a re-evaluation:** Runs scored with different versions of the rules give `inconclusive` until both are evaluated again (`POST /runs/{id}/evaluate`; no app calls).
 - **Root causes are simple rules:** Each failed case gets one label from its failed checks. A refusal and a wrong answer both count as `missing_fact`.
 - **Network outages:** Dropped-connection retries (T04b) handle closed DB sockets, not full network/DNS outages.
