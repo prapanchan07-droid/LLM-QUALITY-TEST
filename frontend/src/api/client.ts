@@ -1,18 +1,21 @@
 import {
-  MOCK_APPS,
   MOCK_RESULTS_BY_RUN,
   MOCK_RUNS,
-  MOCK_VERSIONS,
+  MOCK_SCORES_BY_RUN,
+  MOCK_SUMMARIES_BY_RUN,
 } from "../mocks/data";
 import {
   ApiClient,
-  AppRecord,
-  AppVersionRecord,
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateRunRequest,
+  CreateRunResponse,
+  EvaluateRunResponse,
+  IdResponse,
   Run,
   RunResult,
+  RunSummary,
+  ScoreRow,
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -64,10 +67,12 @@ async function requestJson<T>(
   return (await response.json()) as T;
 }
 
-export function createHttpApiClient(baseUrl: string = getApiBaseUrl()): ApiClient {
+export function createHttpApiClient(
+  baseUrl: string = getApiBaseUrl()
+): ApiClient {
   return {
-    createApp(payload: CreateAppRequest): Promise<AppRecord> {
-      return requestJson<AppRecord>(baseUrl, "/apps", {
+    createApp(payload: CreateAppRequest): Promise<IdResponse> {
+      return requestJson<IdResponse>(baseUrl, "/apps", {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -75,8 +80,8 @@ export function createHttpApiClient(baseUrl: string = getApiBaseUrl()): ApiClien
     createAppVersion(
       appId: string,
       payload: CreateAppVersionRequest
-    ): Promise<AppVersionRecord> {
-      return requestJson<AppVersionRecord>(
+    ): Promise<IdResponse> {
+      return requestJson<IdResponse>(
         baseUrl,
         `/apps/${encodeURIComponent(appId)}/versions`,
         {
@@ -85,8 +90,8 @@ export function createHttpApiClient(baseUrl: string = getApiBaseUrl()): ApiClien
         }
       );
     },
-    createRun(payload: CreateRunRequest): Promise<Run> {
-      return requestJson<Run>(baseUrl, "/runs", {
+    createRun(payload: CreateRunRequest): Promise<CreateRunResponse> {
+      return requestJson<CreateRunResponse>(baseUrl, "/runs", {
         method: "POST",
         body: JSON.stringify(payload),
       });
@@ -103,50 +108,109 @@ export function createHttpApiClient(baseUrl: string = getApiBaseUrl()): ApiClien
         `/runs/${encodeURIComponent(runId)}/results`
       );
     },
+    async evaluateRun(
+      runId: string,
+      options?: { judge?: boolean }
+    ): Promise<EvaluateRunResponse> {
+      const judge = options?.judge ?? true;
+      const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
+        runId
+      )}/evaluate?judge=${judge ? "true" : "false"}`;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!response.ok) {
+        let detail = `Request failed with status ${response.status}`;
+        try {
+          const data = await response.json();
+          if (data && typeof data.detail === "string") {
+            detail = data.detail;
+          }
+        } catch {
+          // Keep default message.
+        }
+        throw new ApiError(detail, response.status);
+      }
+      if (response.status === 202 || response.status === 204) {
+        try {
+          const data = await response.json();
+          if (data && typeof data.id === "string") {
+            return {
+              id: data.id,
+              judge: typeof data.judge === "boolean" ? data.judge : judge,
+            };
+          }
+        } catch {
+          // Empty 202 body is valid.
+        }
+        return { id: runId, judge };
+      }
+      return (await response.json()) as EvaluateRunResponse;
+    },
+    getRunScores(runId: string): Promise<ScoreRow[]> {
+      return requestJson<ScoreRow[]>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/scores`
+      );
+    },
+    getRunSummary(runId: string): Promise<RunSummary> {
+      return requestJson<RunSummary>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/summary`
+      );
+    },
   };
 }
 
 export function createMockApiClient(): ApiClient {
-  const apps: AppRecord[] = [...MOCK_APPS];
-  const versions: AppVersionRecord[] = [...MOCK_VERSIONS];
+  let appCounter = 1;
+  let versionCounter = 1;
   const runs: Run[] = [...MOCK_RUNS];
   const resultsByRun: Record<string, RunResult[]> = { ...MOCK_RESULTS_BY_RUN };
+  const scoresByRun: Record<string, ScoreRow[]> = { ...MOCK_SCORES_BY_RUN };
+  const summariesByRun: Record<string, RunSummary> = {
+    ...MOCK_SUMMARIES_BY_RUN,
+  };
 
   return {
-    async createApp(payload: CreateAppRequest): Promise<AppRecord> {
-      const record: AppRecord = {
-        id: `app-${apps.length + 1}`,
-        ...payload,
-      };
-      apps.push(record);
-      return record;
+    async createApp(_payload: CreateAppRequest): Promise<IdResponse> {
+      appCounter += 1;
+      return { id: `app-${appCounter}` };
     },
     async createAppVersion(
       appId: string,
-      payload: CreateAppVersionRequest
-    ): Promise<AppVersionRecord> {
-      const record: AppVersionRecord = {
-        id: `${appId}-${payload.label}`,
-        app_id: appId,
-        label: payload.label,
-        metadata: payload.metadata,
-      };
-      versions.push(record);
-      return record;
+      _payload: CreateAppVersionRequest
+    ): Promise<IdResponse> {
+      versionCounter += 1;
+      return { id: `${appId}-v${versionCounter}` };
     },
-    async createRun(payload: CreateRunRequest): Promise<Run> {
+    async createRun(payload: CreateRunRequest): Promise<CreateRunResponse> {
+      const id = `run-${String(runs.length + 1).padStart(3, "0")}`;
       const run: Run = {
-        id: `run-${String(runs.length + 1).padStart(3, "0")}`,
-        status: "queued",
+        id,
+        status: "pending",
         app_version_id: payload.app_version_id,
         suite_id: payload.suite_id,
-        started_at: null,
-        finished_at: null,
-        counts: { total: 0, completed: 0, errors: 0 },
+        model:
+          typeof payload.config?.model === "string"
+            ? payload.config.model
+            : null,
+        created_at: new Date().toISOString(),
+        counts: { results: 0, errors: 0 },
       };
       runs.unshift(run);
-      resultsByRun[run.id] = [];
-      return run;
+      resultsByRun[id] = [];
+      scoresByRun[id] = [];
+      summariesByRun[id] = {
+        run_id: id,
+        evaluated: false,
+        metrics: {},
+        overall: { passed: 0, failed: 0, pass_rate: null },
+        excluded: { config_error: 0, infra_error: 0 },
+        unjudged: 0,
+      };
+      return { id, status: "pending" };
     },
     async listRuns(): Promise<Run[]> {
       return [...runs];
@@ -164,6 +228,37 @@ export function createMockApiClient(): ApiClient {
         throw new ApiError(`Results not found for run: ${runId}`, 404);
       }
       return [...found];
+    },
+    async evaluateRun(
+      runId: string,
+      options?: { judge?: boolean }
+    ): Promise<EvaluateRunResponse> {
+      const found = runs.find((r) => r.id === runId);
+      if (!found) {
+        throw new ApiError(`Run not found: ${runId}`, 404);
+      }
+      return { id: runId, judge: options?.judge ?? true };
+    },
+    async getRunScores(runId: string): Promise<ScoreRow[]> {
+      const found = scoresByRun[runId];
+      if (!found) {
+        throw new ApiError(`Scores not found for run: ${runId}`, 404);
+      }
+      return [...found];
+    },
+    async getRunSummary(runId: string): Promise<RunSummary> {
+      const found = summariesByRun[runId];
+      if (!found) {
+        throw new ApiError(`Summary not found for run: ${runId}`, 404);
+      }
+      return {
+        run_id: found.run_id,
+        evaluated: found.evaluated,
+        metrics: { ...found.metrics },
+        overall: { ...found.overall },
+        excluded: { ...found.excluded },
+        unjudged: found.unjudged,
+      };
     },
   };
 }

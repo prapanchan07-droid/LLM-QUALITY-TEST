@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { ApiClient, Run, RunResult } from "../api";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { ApiClient, Run, RunResult, RunSummary, ScoreRow } from "../api";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunDetailPageProps {
@@ -8,28 +8,52 @@ interface RunDetailPageProps {
   onBack: () => void;
 }
 
-type ErrorFilter = "all" | "errors" | "ok";
+type ResultFilter = "all" | "failed" | "errors" | "ok";
+
+function formatPct(rate: number | null): string {
+  if (rate === null || Number.isNaN(rate)) return "—";
+  return `${Math.round(rate * 100)}%`;
+}
 
 export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [run, setRun] = useState<Run | null>(null);
   const [results, setResults] = useState<RunResult[]>([]);
+  const [scores, setScores] = useState<ScoreRow[]>([]);
+  const [summary, setSummary] = useState<RunSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [evaluating, setEvaluating] = useState(false);
+  const [useJudge, setUseJudge] = useState(true);
+  const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
+  const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [errorFilter, setErrorFilter] = useState<ErrorFilter>("all");
+  const [resultFilter, setResultFilter] = useState<ResultFilter>("all");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  const loadRunData = useCallback(
+    async (isActive: () => boolean) => {
+      const [runData, resultData, scoreData, summaryData] = await Promise.all([
+        client.getRun(runId),
+        client.getRunResults(runId),
+        client.getRunScores(runId),
+        client.getRunSummary(runId),
+      ]);
+      if (!isActive()) return;
+      setRun(runData);
+      setResults(resultData);
+      setScores(scoreData);
+      setSummary(summaryData);
+    },
+    [client, runId]
+  );
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError(null);
-    Promise.all([client.getRun(runId), client.getRunResults(runId)])
-      .then(([runData, resultData]) => {
-        if (active) {
-          setRun(runData);
-          setResults(resultData);
-        }
-      })
+    setEvaluateMessage(null);
+    setEvaluateError(null);
+    loadRunData(() => active)
       .catch((err: unknown) => {
         if (active) {
           setError(
@@ -43,25 +67,69 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     return () => {
       active = false;
     };
-  }, [client, runId]);
+  }, [loadRunData]);
+
+  const scoresByResult = useMemo(() => {
+    const map: Record<string, ScoreRow[]> = {};
+    for (const row of scores) {
+      if (!map[row.result_id]) map[row.result_id] = [];
+      map[row.result_id].push(row);
+    }
+    return map;
+  }, [scores]);
 
   const filteredResults = useMemo(() => {
     const query = search.trim().toLowerCase();
     return results.filter((item) => {
-      if (errorFilter === "errors" && !item.error) return false;
-      if (errorFilter === "ok" && item.error) return false;
+      const itemScores = scoresByResult[item.id] ?? [];
+      const hasFailedScore = itemScores.some((s) => !s.passed);
+      if (resultFilter === "errors" && !item.error) return false;
+      if (resultFilter === "failed" && !hasFailedScore && !item.error) {
+        return false;
+      }
+      if (resultFilter === "ok" && (item.error || hasFailedScore)) {
+        return false;
+      }
       if (!query) return true;
       return (
         item.test_case_id.toLowerCase().includes(query) ||
         item.response.text.toLowerCase().includes(query) ||
-        (item.error && item.error.toLowerCase().includes(query))
+        (item.error && item.error.toLowerCase().includes(query)) ||
+        itemScores.some(
+          (s) =>
+            s.metric.toLowerCase().includes(query) ||
+            s.rationale.toLowerCase().includes(query)
+        )
       );
     });
-  }, [results, search, errorFilter]);
+  }, [results, scoresByResult, search, resultFilter]);
+
+  async function handleEvaluate() {
+    setEvaluating(true);
+    setEvaluateMessage(null);
+    setEvaluateError(null);
+    try {
+      const resp = await client.evaluateRun(runId, { judge: useJudge });
+      setEvaluateMessage(
+        `Evaluation queued for ${resp.id} (${
+          resp.judge ? "with LLM judge" : "rules only"
+        }).`
+      );
+      await loadRunData(() => true);
+    } catch (err: unknown) {
+      setEvaluateError(
+        err instanceof Error ? err.message : "Failed to start evaluation"
+      );
+    } finally {
+      setEvaluating(false);
+    }
+  }
 
   function toggleRow(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
+
+  const metricEntries = summary ? Object.entries(summary.metrics) : [];
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -74,17 +142,46 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
             Run {runId}
           </h2>
         </div>
-        {run && (
-          <div className="summary-strip">
-            <StatusBadge status={run.status} />
-            <span>Total: {run.counts.total}</span>
-            <span>Completed: {run.counts.completed}</span>
-            <span className={run.counts.errors > 0 ? "text-error" : ""}>
-              Errors: {run.counts.errors}
-            </span>
-          </div>
-        )}
+        <div className="header-actions">
+          {run && (
+            <div className="summary-strip">
+              <StatusBadge status={run.status} />
+              <span>Results: {run.counts.results}</span>
+              <span className={run.counts.errors > 0 ? "text-error" : ""}>
+                Errors: {run.counts.errors}
+              </span>
+            </div>
+          )}
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={useJudge}
+              onChange={(e) => setUseJudge(e.target.checked)}
+            />
+            <span>Use LLM judge</span>
+          </label>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={evaluating || loading}
+            onClick={handleEvaluate}
+          >
+            {evaluating ? "Evaluating…" : "Evaluate"}
+          </button>
+        </div>
       </div>
+
+      {evaluateMessage && (
+        <div className="state-box state-info" role="status">
+          {evaluateMessage}
+        </div>
+      )}
+
+      {evaluateError && (
+        <div className="state-box state-error" role="alert">
+          Error starting evaluation: {evaluateError}
+        </div>
+      )}
 
       {loading && <div className="state-box">Loading run details…</div>}
 
@@ -96,12 +193,87 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {!loading && !error && (
         <>
+          {summary && (
+            <div className="summary-card" aria-label="Score summary">
+              <div className="summary-top">
+                <div>
+                  <span className="summary-label">Overall pass rate</span>
+                  <strong
+                    className="overall-rate"
+                    data-testid="overall-pass-rate"
+                  >
+                    {formatPct(summary.overall.pass_rate)}
+                  </strong>
+                  {summary.overall.pass_rate !== null && (
+                    <span className="muted mono" style={{ marginLeft: "0.5rem" }}>
+                      ({summary.overall.passed}/
+                      {summary.overall.passed + summary.overall.failed})
+                    </span>
+                  )}
+                </div>
+                <p className="excluded-note" data-testid="excluded-note">
+                  Excluded: {summary.excluded.config_error} config_error,{" "}
+                  {summary.excluded.infra_error} infra_error
+                </p>
+              </div>
+
+              {!summary.evaluated && (
+                <p className="muted" data-testid="not-evaluated-note">
+                  not evaluated yet
+                </p>
+              )}
+
+              {summary.unjudged > 0 && (
+                <p className="muted" data-testid="unjudged-note">
+                  {summary.unjudged} results awaiting a judge verdict
+                </p>
+              )}
+
+              {summary.evaluated && metricEntries.length === 0 ? (
+                <p className="muted">No metric scores available yet.</p>
+              ) : (
+                metricEntries.length > 0 && (
+                  <div className="metric-bars">
+                    {metricEntries.map(([metric, stats]) => {
+                      const pct =
+                        stats.pass_rate === null
+                          ? 0
+                          : Math.max(
+                              0,
+                              Math.min(100, Math.round(stats.pass_rate * 100))
+                            );
+                      return (
+                        <div
+                          key={metric}
+                          className="metric-bar-row"
+                          data-testid={`metric-bar-${metric}`}
+                        >
+                          <span className="metric-name mono">{metric}</span>
+                          <div className="bar-track" aria-hidden="true">
+                            <div
+                              className="bar-fill"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="metric-stat mono">
+                            {formatPct(stats.pass_rate)} ({stats.passed}/
+                            {stats.passed + stats.failed})
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              )}
+            </div>
+          )}
+
           <div className="controls">
             <label className="control-label">
               <span>Search</span>
               <input
                 type="search"
-                placeholder="Filter by test case, reply, or error…"
+                placeholder="Filter by test case, reply, error, or rationale…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -110,10 +282,13 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               <span>Filter</span>
               <select
                 aria-label="Error filter"
-                value={errorFilter}
-                onChange={(e) => setErrorFilter(e.target.value as ErrorFilter)}
+                value={resultFilter}
+                onChange={(e) =>
+                  setResultFilter(e.target.value as ResultFilter)
+                }
               >
                 <option value="all">All results</option>
+                <option value="failed">Failed only</option>
                 <option value="errors">Errors only</option>
                 <option value="ok">Without errors</option>
               </select>
@@ -131,12 +306,14 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                     <th>Repeat</th>
                     <th>Latency (ms)</th>
                     <th>Status</th>
+                    <th>Metric Scores</th>
                     <th>Details</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredResults.map((res) => {
                     const isExpanded = Boolean(expandedIds[res.id]);
+                    const itemScores = scoresByResult[res.id] ?? [];
                     return (
                       <Fragment key={res.id}>
                         <tr className={res.error ? "row-error" : ""}>
@@ -145,12 +322,33 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                           <td className="mono">{res.latency_ms}</td>
                           <td>
                             {res.error ? (
-                              <span className="badge badge-failed">
-                                error
-                              </span>
+                              <span className="badge badge-failed">error</span>
                             ) : (
                               <span className="badge badge-completed">ok</span>
                             )}
+                          </td>
+                          <td>
+                            <div className="metric-badges">
+                              {itemScores.length === 0 ? (
+                                <span className="muted">—</span>
+                              ) : (
+                                itemScores.map((s) => (
+                                  <span
+                                    key={`${res.id}-${s.metric}`}
+                                    className={`badge ${
+                                      s.passed
+                                        ? "badge-completed"
+                                        : "badge-failed"
+                                    }`}
+                                    title={`${s.metric}: ${
+                                      s.passed ? "pass" : "fail"
+                                    }`}
+                                  >
+                                    {s.metric}: {s.passed ? "pass" : "fail"}
+                                  </span>
+                                ))
+                              )}
+                            </div>
                           </td>
                           <td>
                             <button
@@ -165,7 +363,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                         </tr>
                         {isExpanded && (
                           <tr className="detail-row">
-                            <td colSpan={5}>
+                            <td colSpan={6}>
                               <div className="detail-grid">
                                 {res.error && (
                                   <div className="detail-block">
@@ -177,10 +375,40 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                                   <strong>Reply</strong>
                                   <p>{res.response.text || "(empty reply)"}</p>
                                 </div>
+                                {itemScores.length > 0 && (
+                                  <div className="detail-block">
+                                    <strong>Metric Rationales</strong>
+                                    <ul className="rationale-list">
+                                      {itemScores.map((s) => (
+                                        <li key={`rat-${res.id}-${s.metric}`}>
+                                          <span
+                                            className={`badge ${
+                                              s.passed
+                                                ? "badge-completed"
+                                                : "badge-failed"
+                                            }`}
+                                          >
+                                            {s.metric}:{" "}
+                                            {s.passed ? "pass" : "fail"}
+                                          </span>{" "}
+                                          <span className="mono muted">
+                                            ({s.judge}, value:{" "}
+                                            {s.value ?? "null"})
+                                          </span>{" "}
+                                          <span>{s.rationale}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
                                 <div className="detail-block">
                                   <strong>Debug JSON</strong>
                                   <pre className="json-block">
-                                    {JSON.stringify(res.response.debug, null, 2)}
+                                    {JSON.stringify(
+                                      res.response.debug,
+                                      null,
+                                      2
+                                    )}
                                   </pre>
                                 </div>
                               </div>

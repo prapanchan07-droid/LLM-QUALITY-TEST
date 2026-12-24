@@ -1,8 +1,28 @@
-export type RunStatus = "queued" | "running" | "completed" | "failed";
+export type RunStatus = "pending" | "running" | "completed" | "failed";
+
+export type ScoreMetric =
+  | "non_empty"
+  | "contains"
+  | "not_contains"
+  | "language"
+  | "latency"
+  | "availability"
+  | "correctness"
+  | "faithfulness";
+
+export const ALL_METRICS: ScoreMetric[] = [
+  "non_empty",
+  "contains",
+  "not_contains",
+  "language",
+  "latency",
+  "availability",
+  "correctness",
+  "faithfulness",
+];
 
 export interface RunCounts {
-  total: number;
-  completed: number;
+  results: number;
   errors: number;
 }
 
@@ -11,13 +31,14 @@ export interface Run {
   status: RunStatus;
   app_version_id: string;
   suite_id: string;
-  started_at: string | null;
-  finished_at: string | null;
+  model: string | null;
+  created_at: string;
   counts: RunCounts;
 }
 
 export interface ResultResponse {
   text: string;
+  raw?: unknown;
   debug: Record<string, unknown>;
 }
 
@@ -30,45 +51,84 @@ export interface RunResult {
   error: string | null;
 }
 
-export interface AppRecord {
+export interface ScoreRow {
+  result_id: string;
+  metric: ScoreMetric | string;
+  value: number | null;
+  passed: boolean;
+  judge: string;
+  rationale: string;
+}
+
+export interface MetricSummary {
+  passed: number;
+  failed: number;
+  pass_rate: number | null;
+}
+
+export interface ExcludedCounts {
+  config_error: number;
+  infra_error: number;
+}
+
+export interface RunSummary {
+  run_id: string;
+  evaluated: boolean;
+  metrics: Record<string, MetricSummary>;
+  overall: MetricSummary;
+  excluded: ExcludedCounts;
+  unjudged: number;
+}
+
+export interface IdResponse {
   id: string;
-  name: string;
-  endpoint_url?: string;
-  auth_env_var?: string;
+}
+
+export interface CreateRunResponse {
+  id: string;
+  status: RunStatus;
+}
+
+export interface EvaluateRunResponse {
+  id: string;
+  judge: boolean;
 }
 
 export interface CreateAppRequest {
   name: string;
-  endpoint_url?: string;
-  auth_env_var?: string;
-}
-
-export interface AppVersionRecord {
-  id: string;
-  app_id: string;
-  label: string;
-  metadata?: Record<string, unknown>;
+  endpoint_url: string;
+  auth_env_var: string;
+  profile?: Record<string, unknown>;
 }
 
 export interface CreateAppVersionRequest {
   label: string;
-  metadata?: Record<string, unknown>;
+  notes?: string | null;
 }
 
 export interface CreateRunRequest {
   app_version_id: string;
   suite_id: string;
   repeats?: number;
+  seed?: number | null;
+  temperature?: number | null;
+  config?: Record<string, unknown>;
 }
 
 export interface ApiClient {
-  createApp(payload: CreateAppRequest): Promise<AppRecord>;
+  createApp(payload: CreateAppRequest): Promise<IdResponse>;
   createAppVersion(
     appId: string,
     payload: CreateAppVersionRequest
-  ): Promise<AppVersionRecord>;
-  createRun(payload: CreateRunRequest): Promise<Run>;
+  ): Promise<IdResponse>;
+  createRun(payload: CreateRunRequest): Promise<CreateRunResponse>;
   listRuns(): Promise<Run[]>;
   getRun(runId: string): Promise<Run>;
   getRunResults(runId: string): Promise<RunResult[]>;
+  evaluateRun(
+    runId: string,
+    options?: { judge?: boolean }
+  ): Promise<EvaluateRunResponse>;
+  getRunScores(runId: string): Promise<ScoreRow[]>;
+  getRunSummary(runId: string): Promise<RunSummary>;
 }

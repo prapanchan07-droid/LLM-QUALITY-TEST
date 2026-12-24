@@ -17,7 +17,8 @@ Status values: todo, in progress, review, done.
 | T07 | review | Claude Code | t07-comparator | 2026-12-24 |
 | T08 | todo | - | - | - |
 | T09 | todo | - | - | - |
-| T09a | review | Antigravity | t09a-dashboard-skeleton | 2026-12-23 |
+| T09a | done | Antigravity | t09a-dashboard-skeleton (merged, PR #11) | 2026-12-23 |
+| T09b | review | Antigravity | t09b-scores-ui | 2026-12-23 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
