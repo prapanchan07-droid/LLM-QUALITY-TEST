@@ -2,6 +2,8 @@ import {
   ALL_METRICS,
   ComparisonListItem,
   ComparisonReport,
+  GateListItem,
+  GateReport,
   MetricSummary,
   Run,
   RunResult,
@@ -21,6 +23,8 @@ export const MOCK_RUNS: Run[] = [
       results: 10,
       errors: 3,
     },
+    expected_results: 10,
+    incomplete: false,
   },
   {
     id: "run-errors-only",
@@ -33,6 +37,8 @@ export const MOCK_RUNS: Run[] = [
       results: 3,
       errors: 3,
     },
+    expected_results: 10,
+    incomplete: true,
   },
   {
     id: "run-empty",
@@ -45,6 +51,8 @@ export const MOCK_RUNS: Run[] = [
       results: 0,
       errors: 0,
     },
+    expected_results: 0,
+    incomplete: false,
   },
 ];
 
@@ -401,6 +409,9 @@ export const MOCK_SUMMARIES_BY_RUN: Record<string, RunSummary> = {
     overall: { passed: 0, failed: 0, pass_rate: null },
     excluded: { config_error: 2, infra_error: 1 },
     unjudged: 0,
+    incomplete: true,
+    evaluation_status: "failed",
+    evaluation_error: "OperationalError",
   },
   "run-empty": {
     run_id: "run-empty",
@@ -409,6 +420,9 @@ export const MOCK_SUMMARIES_BY_RUN: Record<string, RunSummary> = {
     overall: { passed: 0, failed: 0, pass_rate: null },
     excluded: { config_error: 0, infra_error: 0 },
     unjudged: 0,
+    incomplete: false,
+    evaluation_status: null,
+    evaluation_error: null,
   },
 };
 
@@ -707,5 +721,94 @@ export const MOCK_COMPARISON_LIST: ComparisonListItem[] = [
     baseline_run_id: "run-001",
     candidate_run_id: "run-empty",
     verdict: "inconclusive",
+  },
+];
+
+const DEFAULT_MOCK_POLICY = {
+  gated_metrics: [
+    "availability",
+    "non_empty",
+    "contains",
+    "not_contains",
+    "language",
+  ],
+  judge_metrics: ["correctness", "faithfulness"],
+  min_judged_cases: 10,
+  on_inconclusive: "block",
+  on_incomplete: "block",
+  on_config_errors: "block",
+  on_infra_errors: "block",
+  max_infra_error_rate: 0.1,
+  on_new_flaky: "block",
+  max_new_flaky_rate: 0.1,
+  min_effect: 0.05,
+  confidence: 0.95,
+};
+
+export const MOCK_GATES_BY_ID: Record<string, GateReport> = {
+  "gate-block": {
+    id: "gate-block",
+    created_at: "2026-12-24T05:00:00Z",
+    verdict: "block",
+    reasons: [
+      {
+        code: "regression",
+        severity: "block",
+        metric: "contains",
+        message: "contains regressed by -100.0% (95% CI -100.0% to -100.0%).",
+      },
+      {
+        code: "regression",
+        severity: "block",
+        metric: "language",
+        message: "language regressed by -66.7% (95% CI -83.3% to -50.0%).",
+      },
+      {
+        code: "new_flaky_cases",
+        severity: "warn",
+        metric: "contains",
+        message: "1 case(s) became flaky only in the candidate run.",
+      },
+    ],
+    warnings: [
+      "only one run has judge verdicts",
+      "some results are unjudged: judge metrics cover only part of the runs",
+    ],
+    policy: DEFAULT_MOCK_POLICY,
+    comparison_id: "cmp-regression",
+    baseline_run_id: "run-001",
+    candidate_run_id: "run-errors-only",
+    comparison: MOCK_COMPARISONS_BY_ID["cmp-regression"],
+  },
+  "gate-pass": {
+    id: "gate-pass",
+    created_at: "2026-12-24T04:30:00Z",
+    verdict: "pass",
+    reasons: [],
+    warnings: [],
+    policy: DEFAULT_MOCK_POLICY,
+    comparison_id: "cmp-no-change",
+    baseline_run_id: "run-001",
+    candidate_run_id: "run-001",
+    comparison: MOCK_COMPARISONS_BY_ID["cmp-no-change"],
+  },
+};
+
+export const MOCK_GATE_LIST: GateListItem[] = [
+  {
+    id: "gate-block",
+    created_at: "2026-12-24T05:00:00Z",
+    verdict: "block",
+    comparison_id: "cmp-regression",
+    baseline_run_id: "run-001",
+    candidate_run_id: "run-errors-only",
+  },
+  {
+    id: "gate-pass",
+    created_at: "2026-12-24T04:30:00Z",
+    verdict: "pass",
+    comparison_id: "cmp-no-change",
+    baseline_run_id: "run-001",
+    candidate_run_id: "run-001",
   },
 ];

@@ -20,7 +20,8 @@ Status values: todo, in progress, review, done.
 | T09 | todo | - | - | - |
 | T09a | done | Antigravity | t09a-dashboard-skeleton (merged, PR #11) | 2026-12-23 |
 | T09b | done | Antigravity | t09b-scores-ui (merged, PR #13) | 2026-12-24 |
-| T09c | review | Antigravity | t09c-compare-page | 2026-12-24 |
+| T09c | done | Antigravity | t09c-compare-page (merged, PR #16) | 2026-12-24 |
+| T09d | review | Antigravity | t09d-gate-live | 2026-12-24 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
