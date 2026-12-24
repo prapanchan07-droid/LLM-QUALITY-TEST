@@ -55,7 +55,7 @@ Next agent must know:
 - **API servers with older code do not count messages and do not stop at the limit.** Restart them after the merge.
 - Code that sends something to an app must go through `counted(...)` in `core/allowance.py`. `NotSent` means that the question was not asked: never store it as a result.
 - `FakeRepository` is not thread-safe. Put a lock around it in checks with several hundred results.
-- T16 (PR #38) and T17 fit together: merged in a temporary worktree, the code had no conflicts and all 711 tests passed. The docs can conflict when the second one is merged. Keep both entries.
+- T16 (PR #38) and T17 fit together: merged in a temporary worktree, the code had no conflicts and all 719 tests passed. The second merge has conflicts in six files of `docs/`. Keep both entries. In `docs/API.md` it is one long line about `POST /comparisons`: it needs `error?` from T17 and `single_failures` from T16.
 
 Requests to other agent (Antigravity):
 1. A form for the connection settings with a "Test connection" button. `message` can be shown as it is. If `problem` is `reply_not_found`, offer `fields` as choices for `response.reply`. The address, `health_url` and the name of the key variable are never returned, so show them as empty fields that keep their value if left empty. The test can take as long as `timeout_s`, which may be longer than the dashboard's 60 seconds.
