@@ -255,3 +255,23 @@ def test_a_run_survives_terminated_connections(repo, admin):
     assert repo.count_results([run])[run] == {"results": 20, "errors": 0}
     evaluate_run(repo, run, use_judge=False)
     assert not summarize(repo, run)["incomplete"]
+
+
+def test_generated_suite_cases_and_metadata(repo):
+    app, _, _ = setup(repo)
+    suite = repo.create_suite(app, "generated", "generated", [])
+    repo.set_suite_generation(suite, "running")
+    base = {"category": "grounded", "expected": {"language": "ta", "must_contain": ["30"]}}
+    repo.add_cases(suite, [
+        {**base, "input": {"message": "வணக்கம்", "language": "ta"}, "tags": ["llm", "f1"],
+         "excluded": False, "suspect_reason": None},
+        {**base, "input": {"message": "", "language": "ta"}, "tags": [],
+         "excluded": True, "suspect_reason": "contains: missing"},
+    ])
+    repo.set_suite_generation(suite, "done", metadata={"seed": 7})
+    stored = repo.get_suite(suite)
+    assert stored["generation_status"] == "done" and stored["metadata"] == {"seed": 7}
+    cases = sorted(repo.list_cases(suite), key=lambda c: c["excluded"])
+    assert [c["excluded"] for c in cases] == [False, True]
+    assert cases[0]["tags"] == ["llm", "f1"] and cases[0]["input"]["message"] == "வணக்கம்"
+    assert cases[1]["suspect_reason"] == "contains: missing"
