@@ -92,7 +92,7 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run.
@@ -112,11 +112,37 @@ Same rules as the runs API.
 - Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.
 - Judge metrics only cover replies that passed every rule.
 
+### Root causes (T12a)
+`root_causes` in a comparison says why cases failed. Fixed rules, no LLM call. The labels explain; they never change a verdict. Comparisons stored before T12a do not have the field.
+
+- `baseline`, `candidate`, `change`: number of failed cases per label (every label is listed; `change` is candidate minus baseline).
+- `grew_most`: the label with the largest increase, or `null` if none grew. On a tie, the first in the table below.
+- `cases`: every case that failed in either run: `{test_case_id, category, baseline, candidate}`, each side `null` (did not fail) or `{root_cause, failed_checks}`.
+
+Each failed attempt gets the first label that fits, from top to bottom:
+
+| Order | Label | Rule |
+|---|---|---|
+| 1 | `config_or_infra` | HTTP 401, 403, 404 or a missing key; a server or connection error. Not scored |
+| 2 | `availability` | the attempt timed out |
+| 3 | `empty_reply` | `non_empty` failed |
+| 4 | `leaked_instruction` | `not_contains` failed; or `correctness` failed in an attack category |
+| 5 | `wrong_language` | `language` failed |
+| 6 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
+| 7 | `unsupported_claim` | `faithfulness` failed |
+| 8 | `availability` | only `latency` failed (over `max_latency_ms`) |
+| 9 | `other` | anything else, for example a refusal case that was answered |
+
+- Attack categories: `injection`, `adversarial`. Without a fact: those and `refusal`, `out_of_scope`, `edge`. Any other category, or none, is treated as asking for a fact.
+- A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`.
+- One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
+- Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
+
 ## Release gate API (T08)
 
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
-- Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, `comparison` (the full comparison).
+- Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, `comparison` (the full comparison, with `root_causes`).
 - Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
 
@@ -141,7 +167,7 @@ Same rules as the runs API.
 Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
 
 ### Command line
-`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run.
+`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes; the JSON has them in `comparison.root_causes`.
 
 ## Suite generator API (T06)
 

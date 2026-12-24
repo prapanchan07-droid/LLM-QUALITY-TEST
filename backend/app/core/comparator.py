@@ -15,6 +15,7 @@ from scipy.stats import norm
 
 from app.core.evaluator import summarize_loaded
 from app.core.repository import Repository
+from app.core.root_cause import label_run, roll_up
 from app.judge.rules import classify_error
 
 RESAMPLES = 10_000
@@ -261,7 +262,12 @@ def compare_runs(
     base, cand = data["baseline"], data["candidate"]
     shared = base["cases"] & cand["cases"]
     groups = {str(c["id"]): c["group_key"] for c in suite_cases if c.get("group_key")}
+    categories = {str(c["id"]): c.get("category") for c in suite_cases}
     only = lambda values: {k: v for k, v in values.items() if k in shared}
+    causes = {
+        name: only(label_run(loaded_runs["results"].get(run_id, []), categories))
+        for name, run_id in wanted.items()
+    }
     metrics = {
         name: compare_metric(
             only(base["metrics"].get(name, {})), only(cand["metrics"].get(name, {})),
@@ -311,6 +317,7 @@ def compare_runs(
         "judges": {name: d["judges"] for name, d in data.items()},
         "warnings": warnings,
         "metrics": metrics,
+        "root_causes": roll_up(causes["baseline"], causes["candidate"], categories),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
     }
     rows = [

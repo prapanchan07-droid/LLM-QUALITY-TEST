@@ -82,6 +82,7 @@ def snapshot(groups: int | None = None) -> dict:
 
 def test_report_and_summaries_are_unchanged():
     got = snapshot()
+    del got["report"]["root_causes"]  # added by T12a; see test_root_cause.py
     # Without groups every case is its own group, and no number may move.
     for metric in got["report"]["metrics"].values():
         assert metric.pop("groups_scored") == metric["cases_scored"]
@@ -90,6 +91,7 @@ def test_report_and_summaries_are_unchanged():
 
 def test_grouped_report_is_unchanged():
     got = snapshot(12)
+    del got["report"]["root_causes"]
     assert {m["groups_scored"] for m in got["report"]["metrics"].values()} <= set(range(1, 13))
     assert got == json.loads(GROUPED.read_text(encoding="utf-8"))
 
@@ -99,4 +101,6 @@ if __name__ == "__main__":
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    GROUPED.write_text(json.dumps(snapshot(12), indent=1), encoding="utf-8", newline="\n")
+    grouped = snapshot(12)
+    del grouped["report"]["root_causes"]
+    GROUPED.write_text(json.dumps(grouped, indent=1), encoding="utf-8", newline="\n")

@@ -311,7 +311,7 @@ class PostgresRepository:
             cursors = [conn.cursor(row_factory=dict_row) for _ in range(3)]
             cursors[0].execute("select * from runs where id = any(%s::uuid[])", (ids,))
             cursors[1].execute(
-                "select id, suite_id, expected, group_key from test_cases where suite_id in "
+                "select id, suite_id, category, expected, group_key from test_cases where suite_id in "
                 "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
             cursors[2].execute(
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
