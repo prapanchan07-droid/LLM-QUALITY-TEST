@@ -12,13 +12,16 @@ describe("ComparePage", () => {
 
     await user.click(screen.getByRole("button", { name: "Compare" }));
     const openBtn = await screen.findByRole("button", {
-      name: "cmp-regression",
+      name: "cmp-regr",
     });
     await user.click(openBtn);
 
     const banner = await screen.findByTestId("verdict-banner");
     expect(banner).toHaveTextContent("Verdict: regression");
     expect(banner).toHaveClass("verdict-banner-regression");
+    expect(screen.getByTestId("comparison-row-cmp-regression")).toHaveClass(
+      "row-selected"
+    );
 
     const warnings = screen.getByTestId("comparison-warnings");
     expect(warnings).toHaveTextContent("only one run has judge verdicts");
@@ -83,7 +86,7 @@ describe("ComparePage", () => {
 
     await user.click(screen.getByRole("button", { name: "Compare" }));
     await user.click(
-      await screen.findByRole("button", { name: "cmp-inconclusive" })
+      await screen.findByRole("button", { name: "cmp-inco" })
     );
 
     expect(await screen.findByTestId("verdict-banner")).toHaveTextContent(
@@ -94,13 +97,13 @@ describe("ComparePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders no_change verdict banner", async () => {
+  it("renders no_change verdict banner and hides zero-count root causes", async () => {
     const user = userEvent.setup();
     render(<App client={createMockApiClient()} mockMode />);
 
     await user.click(screen.getByRole("button", { name: "Compare" }));
     await user.click(
-      await screen.findByRole("button", { name: "cmp-no-change" })
+      await screen.findByRole("button", { name: "cmp-no-c" })
     );
 
     const banner = await screen.findByTestId("verdict-banner");
@@ -108,6 +111,10 @@ describe("ComparePage", () => {
     expect(banner).toHaveClass("verdict-banner-no_change");
     // Same judge models -> diff note hidden.
     expect(screen.queryByTestId("judge-models-diff")).not.toBeInTheDocument();
+    // All root causes zero -> "No failed cases".
+    expect(screen.getByTestId("no-failed-cases")).toHaveTextContent(
+      "No failed cases"
+    );
   });
 
   it("shows rule_versions warning and metric notes when runs used different rule versions", async () => {
@@ -150,7 +157,7 @@ describe("ComparePage", () => {
     render(<App client={client} />);
     await user.click(screen.getByRole("button", { name: "Compare" }));
     await user.click(
-      await screen.findByRole("button", { name: "cmp-rule-conflict" })
+      await screen.findByRole("button", { name: "cmp-rule" })
     );
 
     expect(await screen.findByTestId("rule-version-warning")).toHaveTextContent(
@@ -170,7 +177,7 @@ describe("ComparePage", () => {
 
     await user.click(screen.getByRole("button", { name: "Compare" }));
     await user.click(
-      await screen.findByRole("button", { name: "cmp-inconclusive" })
+      await screen.findByRole("button", { name: "cmp-inco" })
     );
 
     const banner = await screen.findByTestId("verdict-banner");
@@ -214,7 +221,7 @@ describe("ComparePage", () => {
     render(<App client={client} />);
     await user.click(screen.getByRole("button", { name: "Compare" }));
     await user.click(
-      await screen.findByRole("button", { name: "cmp-improvement" })
+      await screen.findByRole("button", { name: "cmp-impr" })
     );
 
     const banner = await screen.findByTestId("verdict-banner");

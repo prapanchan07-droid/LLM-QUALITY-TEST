@@ -167,6 +167,25 @@ Requests to other agent (Antigravity, not urgent): `frontend/src/mocks/data.ts` 
 
 How to run / test: `cd backend && python -m pytest -q`. New env vars: none.
 
+## 2026-12-24 22:39, Antigravity, T12e
+Done:
+- Branched `t12e-browser-fixes` from `origin/main` (`624b2bb`). Frontend only, no LLM calls, kept all three servers running (`8010`, `8001`, `5173`).
+- Added `frontend/src/utils/format.ts` (`shortId`, `formatLocalTime` with time zone, `formatRunOptionLabel`, `formatNameWithId`, `formatRunPairHeading`, `loadSuiteQuestionsMap`, `pickDefaultAppId`, `pickComparablePair`).
+- Added optional name fields in `frontend/src/api/types.ts` for runs (`app_name`, `version_label`, `suite_name`, `error`) and comparisons/gates (`app_name`, `suite_name`, `suite_id`, `baseline_label`, `candidate_label`).
+- Updated `ComparePage.tsx` and `GatePage.tsx`: selected report opens above the list with immediate loading state, `scrollIntoView`, and `.row-selected` highlight; 10 past items with "Show more"; candidate dropdown restricted to the same `suite_id` with same-suite default pair.
+- Updated `ComparisonReportView.tsx`: hides zero-count root causes (shows "No failed cases" if all zero); replaces "some results are unjudged" with "The LLM judge was not used." when neither run was judged; displays test questions from `GET /suites/{id}/cases` (10 failed cases + "Show all").
+- Updated `RunsPage.tsx` and `RunDetailPage.tsx`: local time zones, names + short 8-char IDs, "completed means finished, not passed" note, failed run `error` text display, test questions in Run detail, and "Use LLM judge" unticked by default with daily Gemini quota note.
+- Updated `CasesPage.tsx`: plain-word `Expected` cell (including `must_contain_any` as "At least one of: …"), collapsed `Must not mention`, `Show raw` toggle, excluded explanation.
+- Updated `RunsPage.tsx`, `CasesPage.tsx`, and `GenerateSuitePage.tsx` to preselect an app with a finished suite that has cases.
+- Added `frontend/src/test/BrowserFixes.test.tsx` and updated existing test files.
+Not done / known issues: PR #35 ready for final checks and merge.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test`
+- `cd frontend && npm run build`
+- New env vars: none.
+
 ## 2026-12-24 22:11, Claude Code, T13
 
 Done: `.github/workflows/gate-demo.yml`, which runs the release gate live inside one GitHub runner: Postgres, the migrations, the API with a random admin key, `mock_app`, a template-only suite, a baseline, and two candidates through the composite action `.github/actions/qe-gate`. No secrets, no LLM, no external service.
