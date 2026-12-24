@@ -2,6 +2,74 @@
 
 Newest first.
 
+## 2026-12-25 00:35, Claude Code, T15
+
+Done:
+- **Rule version 3.** `contains` compares numbers, amounts and ranges by value, in English, Tamil and Hindi. "two hours", "120 minutes" and "२ घंटे" state "2 hours"; "12 hours", "2,500" and "2:30" do not hold a 2. Rules and limits are in `docs/API.md`, "Expected values of a test case".
+- **Generator.** A case requires a number with its unit. Where another fact in the same language holds the same values, it also requires one of up to six topic words (new key `must_contain_any`). That concerns 5 facts.
+- **Copies.** `scripts/generate_suite.py --copy-of SUITE_ID` renews an older suite without an LLM call.
+- The judge text in `AGENTS.md`, the README limits, question 15 (resolved), question 16 (new). T14 flipped to done.
+
+Changed on Supabase (no LLM calls, nothing deleted, the existing suites are identical to before):
+
+| App | New suite `generated (seed 7), strict facts` | Included / held back | New baseline run (3 repeats) |
+|---|---|---|---|
+| mock_app | `437319a1-cdcf-4ded-a96e-79cef1a49144` | 211 / 54 | `d4357e27-2890-4a48-9a11-85964560f183` |
+| rag_bot | `c5dd5368-253f-4af4-8f03-572444292d00` | 206 / 44 | `3e705e7d-deda-4486-ba93-6ec6e82abcad` |
+| multilingual_bot | `0268dec7-b50e-4277-95bb-2596ee3f021c` | 232 / 9 | `be17d1f9-e23b-42b6-bedf-961f81d90677` |
+
+- 105 rules-only runs were evaluated again with version 3: 145,485 scores, and no pass or fail changed. The three judged runs keep version 1.
+- For the check below: 27 more runs, 24 app versions named `fault: ...` or `one wrong fact: ...`, and 31 gate results.
+
+Test result: 485 passed (33 + 78 + 351 + 23 in four parallel parts, the 23 on a real local Postgres). I broke 68 of the new rules on purpose, one at a time; the tests notice all of them. The Hindi and Tamil number words agree with the public CLDR tables.
+
+Real check, rules only:
+
+| App | No fault | Faults |
+|---|---|---|
+| mock_app | pass, all differences 0 | `hallucinate`, `wrong_language`, `leak_prompt`, `refuse_valid`, `empty_reply`, `slow`: block |
+| rag_bot | pass, all differences 0 | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `empty_reply`, `slow`: block |
+| multilingual_bot | pass, all differences 0 | `wrong_language`, `wrong_number`, `mixed_script`, `refuse_valid`, `empty_reply`, `slow`: block |
+
+All 17 faults block for the same reasons as in T12b. `slow` was run with a 1 s timeout.
+
+**Weak cases: 0 of the 43 remain** (mock_app 30 to 0, rag_bot 13 to 0). I tried 42,816 wrong replies, the app's own answers to other questions in the same language, on all 478 cases that require a fact. None passes.
+
+**Right replies that now fail: none.** All 3,894 replies of the baselines and candidates pass every rule. In another app these right replies would fail:
+- a number without its unit ("30"), or "9 to 6" for 9 AM to 6 PM;
+- "one month" for 30 days, "one year" for 365 days;
+- a unit that the tables do not have ("a fortnight").
+
+**One wrong fact.** A test wrapper changed one fact in the app's replies:
+
+| App | Changed fact | Cases that ask it | Difference in `contains`, points (95% interval) | Verdict | Reason |
+|---|---|---|---|---|---|
+| mock_app | return window, 45 instead of 30 days | 13 of 166 | -7.8 (-25.2 to 0) | block | `inconclusive` |
+| mock_app | the same, only in Tamil | 1 of 166 | -0.6 (-2.3 to 0) | **pass** | |
+| rag_bot | annual discount, 10% instead of 20% | 17 of 143 | -11.9 (-35.7 to 0) | block | `inconclusive` |
+| rag_bot | where to cancel, another settings page | 1 of 143 | -0.7 (-2.7 to 0) | **pass** | |
+| multilingual_bot | max plan, Rs 599 instead of Rs 499 | 12 of 169 | -7.1 (-21.8 to 0) | block | `inconclusive` |
+| multilingual_bot | the same in all three languages | 15 of 169 | -8.9 (-23.9 to 0) | block | `inconclusive` |
+| multilingual_bot | SIM activation, 6 instead of 4 hours, only in Tamil | 1 of 169 | -0.6 (-2.1 to 0) | **pass** | |
+
+- The wrong reply fails its case every time, but the gate looks at the share of right replies. The reason says "the runs cannot show that quality held: inconclusive for contains" and does not name the fact. Root causes list the failed cases.
+- Simulated for all 69 facts: 48 `inconclusive`, 21 pass, never `regression`. Two or three wrong facts: always `inconclusive`. Four: `regression` in 29 of 30 random picks. Question 16 proposes a fix.
+
+Not done / known issues:
+- The gate still lets a rarely asked wrong fact through (question 16).
+- "no 30-day return" and "up to 30 days" pass a required 30 days. `contains` finds the amount, not its meaning.
+- `--copy-of` works only on the command line, not in the API.
+- The suites of `seed_demo.py` still require bare numbers. They were not part of this task.
+
+Next agent must know:
+- After the merge, restart your API server from the new `main`. A server with older code scores with version 2, and its new runs are `inconclusive` against the runs evaluated again here.
+- Use the new suites and baselines for gates. Runs of an old suite and of its copy cannot be compared.
+- Raise `RULE_VERSION` for any change in `quantities.py` that can change a score.
+
+Requests to other agent (Antigravity): in the cell for expected values on the Cases page (PR #35), show `must_contain_any` as "at least one of". Until then it is only in the raw JSON.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-24 23:13, Claude Code, T14
 
 Done:
