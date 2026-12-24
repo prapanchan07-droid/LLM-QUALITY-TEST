@@ -52,6 +52,7 @@ describe("GenerateSuitePage", () => {
 
     render(<App client={base} mockMode />);
     await user.click(screen.getByRole("button", { name: "Generate suite" }));
+    await screen.findByRole("option", { name: "Acme Store Mock Bot" });
 
     await user.type(
       screen.getByLabelText("Seed file text"),
@@ -116,6 +117,8 @@ describe("GenerateSuitePage", () => {
 
     await act(async () => {
       screen.getByRole("button", { name: "Generate suite" }).click();
+      await Promise.resolve();
+      await Promise.resolve();
       await Promise.resolve();
     });
 

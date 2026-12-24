@@ -1,4 +1,6 @@
 import {
+  MOCK_APP_LIST,
+  MOCK_CASES_BY_SUITE,
   MOCK_COMPARISONS_BY_ID,
   MOCK_COMPARISON_LIST,
   MOCK_GATES_BY_ID,
@@ -6,11 +8,15 @@ import {
   MOCK_RESULTS_BY_RUN,
   MOCK_RUNS,
   MOCK_SCORES_BY_RUN,
+  MOCK_SUITES_BY_APP,
   MOCK_SUITE_GENERATIONS,
   MOCK_SUMMARIES_BY_RUN,
+  MOCK_VERSIONS_BY_APP,
 } from "../mocks/data";
 import {
   ApiClient,
+  AppListItem,
+  AppVersionItem,
   ComparisonListItem,
   ComparisonReport,
   CreateAppRequest,
@@ -25,16 +31,20 @@ import {
   GenerateSuiteRequest,
   GenerateSuiteResponse,
   IdResponse,
+  ListSuiteCasesOptions,
   Run,
   RunResult,
   RunSummary,
   ScoreRow,
+  SuiteCasesResponse,
   SuiteGenerationStatus,
+  SuiteListItem,
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
 export const ADMIN_KEY_STORAGE_KEY = "qe_admin_key";
 export const SLOW_REQUEST_TIMEOUT_MS = 120_000;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
 
 let inMemoryAdminKey = "";
 
@@ -85,8 +95,17 @@ export class ApiError extends Error {
 }
 
 export function formatApiError(err: unknown, fallback: string): string {
-  if (err instanceof ApiError && err.status === 401) {
-    return "Enter the admin key";
+  if (err instanceof ApiError) {
+    if (err.status === 401) {
+      return "Enter the admin key";
+    }
+    const lower = err.message.toLowerCase();
+    if (err.status === 503 && lower.includes("database timed out")) {
+      return "The database took too long to respond. Please wait a moment and retry.";
+    }
+    if (err.status === 503 && lower.includes("database unavailable")) {
+      return "The database is temporarily unavailable. Please wait a moment and retry.";
+    }
   }
   if (err instanceof Error) return err.message;
   return fallback;
@@ -102,7 +121,7 @@ async function requestJson<T>(
   path: string,
   getAdminKey: () => string,
   init?: RequestInit,
-  timeoutMs?: number
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<T> {
   const url = `${baseUrl.replace(/\/$/, "")}${path}`;
   const controller = timeoutMs ? new AbortController() : undefined;
@@ -156,6 +175,43 @@ export function createHttpApiClient(
   getAdminKey: () => string = loadAdminKey
 ): ApiClient {
   return {
+    listApps(limit = 200): Promise<AppListItem[]> {
+      return requestJson<AppListItem[]>(
+        baseUrl,
+        `/apps?limit=${encodeURIComponent(String(limit))}`,
+        getAdminKey
+      );
+    },
+    listAppVersions(appId: string): Promise<AppVersionItem[]> {
+      return requestJson<AppVersionItem[]>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/versions`,
+        getAdminKey
+      );
+    },
+    listAppSuites(appId: string): Promise<SuiteListItem[]> {
+      return requestJson<SuiteListItem[]>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/suites`,
+        getAdminKey
+      );
+    },
+    listSuiteCases(
+      suiteId: string,
+      options?: ListSuiteCasesOptions
+    ): Promise<SuiteCasesResponse> {
+      const params = new URLSearchParams();
+      if (typeof options?.excluded === "boolean") {
+        params.set("excluded", String(options.excluded));
+      }
+      params.set("limit", String(options?.limit ?? 50));
+      params.set("offset", String(options?.offset ?? 0));
+      return requestJson<SuiteCasesResponse>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/cases?${params.toString()}`,
+        getAdminKey
+      );
+    },
     createApp(payload: CreateAppRequest): Promise<IdResponse> {
       return requestJson<IdResponse>(baseUrl, "/apps", getAdminKey, {
         method: "POST",
@@ -356,11 +412,45 @@ export function createMockApiClient(): ApiClient {
   const suiteGenerations: Record<string, SuiteGenerationStatus> = {
     ...MOCK_SUITE_GENERATIONS,
   };
+  const apps: AppListItem[] = [...MOCK_APP_LIST];
 
   return {
-    async createApp(_payload: CreateAppRequest): Promise<IdResponse> {
+    async listApps(_limit = 200): Promise<AppListItem[]> {
+      return [...apps];
+    },
+    async listAppVersions(appId: string): Promise<AppVersionItem[]> {
+      return [...(MOCK_VERSIONS_BY_APP[appId] ?? [])];
+    },
+    async listAppSuites(appId: string): Promise<SuiteListItem[]> {
+      return [...(MOCK_SUITES_BY_APP[appId] ?? [])];
+    },
+    async listSuiteCases(
+      suiteId: string,
+      options?: ListSuiteCasesOptions
+    ): Promise<SuiteCasesResponse> {
+      const all = MOCK_CASES_BY_SUITE[suiteId] ?? [];
+      const filtered =
+        typeof options?.excluded === "boolean"
+          ? all.filter((c) => c.excluded === options.excluded)
+          : all;
+      const limit = options?.limit ?? 50;
+      const offset = options?.offset ?? 0;
+      return {
+        total: filtered.length,
+        limit,
+        offset,
+        cases: filtered.slice(offset, offset + limit),
+      };
+    },
+    async createApp(payload: CreateAppRequest): Promise<IdResponse> {
       appCounter += 1;
-      return { id: `app-${appCounter}` };
+      const id = `app-${appCounter}`;
+      apps.unshift({
+        id,
+        name: payload.name,
+        created_at: new Date().toISOString(),
+      });
+      return { id };
     },
     async createAppVersion(
       appId: string,
