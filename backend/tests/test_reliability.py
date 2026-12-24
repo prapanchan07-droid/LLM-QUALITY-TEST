@@ -188,6 +188,7 @@ def test_doctor_names_empty_variables_and_never_prints_values():
     assert ("OK", "DATABASE_URL is set") in checks
     assert ("FAIL", doctor.MOCK_RULE) in checks
     assert ("WARN", "GEMINI_API_KEY is empty") in checks
+    assert ("WARN", doctor.ADMIN_RULE) in checks
     assert "hunter2" not in str(checks)
 
 

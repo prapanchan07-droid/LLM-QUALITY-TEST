@@ -17,4 +17,6 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 | `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result |
 | `gate_verdicts` | comparison_set jsonb, verdict text, reasons jsonb | verdict is `pass` or `block` |
 
+`gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
+
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.

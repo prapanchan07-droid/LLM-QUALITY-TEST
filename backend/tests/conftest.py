@@ -2,7 +2,17 @@ import socket
 
 import pytest
 
+from app.api import auth
+
 _connect = socket.socket.connect
+
+
+@pytest.fixture(autouse=True)
+def no_admin_key(monkeypatch):
+    """No key, whatever .env says, and TestClient counts as this machine.
+    test_auth.py puts the real loopback check back."""
+    monkeypatch.setenv("QE_ADMIN_KEY", "")
+    monkeypatch.setattr(auth, "is_loopback", lambda host: True)
 
 
 @pytest.fixture(autouse=True)

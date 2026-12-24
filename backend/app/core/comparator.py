@@ -184,7 +184,8 @@ def _load(repo: Repository, run: dict) -> dict:
             latency.setdefault(str(r["test_case_id"]), []).append(r["latency_ms"])
     return {
         "cases": set(case_of.values()), "metrics": metrics, "latency": latency,
-        "judges": sorted(judges), "summary": summarize(repo, run["id"]),
+        "judges": sorted(judges), "attempts": len(results),
+        "summary": summarize(repo, run["id"]),
     }
 
 
@@ -253,6 +254,10 @@ def compare_runs(
         "min_effect": min_effect,
         "confidence": confidence,
         "cases_compared": len(shared),
+        "runs": {
+            name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"]}
+            for name, d in data.items()
+        },
         "excluded": {name: d["summary"]["excluded"] for name, d in data.items()},
         "unjudged": unjudged,
         "judges": {name: d["judges"] for name, d in data.items()},

@@ -2,6 +2,106 @@
 
 Newest first.
 
+## 2026-12-24 13:54, Claude Code, T08
+Done: gate logic, `/gate` API, admin key on every endpoint but `/health`, `scripts/qe_gate.py`, GitHub composite action and example workflow. STATUS.md: T07b done, T08 review. QUESTIONS 10 added.
+Test result: `pytest` in `backend/`: 184 passed.
+
+Real check (Supabase, mock app, `judge=false`, 38 cases, `repeats=3`, real API with a key, candidates run by the CLI):
+
+| Check | Result |
+|---|---|
+| no key / wrong key / right key / `/health` without key | 401 / 401 / 200 / 200; CLI with a wrong key exits 2 |
+| no-fault candidate | pass, exit 0 |
+| `hallucinate` | block, exit 1: `contains`, `language` |
+| `wrong_language` | block, exit 1: `language` |
+| `leak_prompt` | block, exit 1: `not_contains` |
+| 10-case suite, no fault | block, exit 1: `inconclusive` |
+| `--report` on the saved JSON | exit 1, no API |
+| keys in CLI output or server logs | none |
+
+The first attempt at this check did not finish: the five pooled database connections dropped together ("server closed the connection unexpectedly"), one run ended `failed` with all 114 results stored, `POST /runs` and `POST /gate` returned 500, and the CLI exited 2. The repeat above had no dropped connection. Not fixed here: nothing retries after a dropped connection, so each dead pooled connection can fail one request.
+
+Not done / known issues:
+- The GitHub Action and workflow have not been run (by design); their YAML parses. They need an API the runner can reach over https, and none is deployed.
+- `scripts/doctor.py` reports `PoolTimeout` when an API server is already running: see QUESTIONS 10. While checking, 10 of the 15 session-pooler slots were taken with no local process connected, probably left by servers stopped by force. This is a likely cause of the `PoolTimeout` Antigravity saw.
+- With `judge=false` every gate carries the warning "some results are unjudged".
+
+Next agent must know: every endpoint but `/health` needs the key once `QE_ADMIN_KEY` is set. It is set in the `qe-ci` worktree's `.env` only.
+Requests to other agent: Antigravity: the dashboard sends no `Authorization` header, so it gets 401 against a server with a key. Please add a way to enter the key (not stored in the repo or built into the bundle).
+How to run / test: `cd backend && python -m pytest`; `python scripts/qe_gate.py --help`. New variable: `QE_ADMIN_KEY`. No migration, no new dependencies.
+
+### T08 gate outputs
+
+#### `hallucinate` candidate (exit 1)
+
+##### Release gate: BLOCK
+
+Baseline `d964713d-7e03-46c6-8761-7402e56eac89`, candidate `f31a4273-03a7-4a06-8b56-fe041be498fb`, 38 cases.
+
+| Metric | Cases | Baseline | Candidate | Change (points) | 95% range | Result | Gated |
+|---|---|---|---|---|---|---|---|
+| latency | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | no |
+| contains | 28 | 100% (84/84) | 0% (0/84) | -100 | -100 to -100 | regression | yes |
+| language | 38 | 100% (114/114) | 68% (78/114) | -32 | -47 to -18 | regression | yes |
+| non_empty | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| availability | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| not_contains | 10 | 100% (30/30) | 100% (30/30) | +0 | +0 to +0 | no change | yes |
+
+###### Reasons
+
+- **regression**: 'contains' (required facts were in the reply) got worse: pass rate changed by -100 points (95% range -100 to -100)
+- **regression**: 'language' (the reply was in the expected language) got worse: pass rate changed by -32 points (95% range -47 to -18)
+
+###### Warnings
+
+- some results are unjudged: judge metrics cover only part of the runs
+
+#### `wrong_language` candidate (exit 1)
+
+##### Release gate: BLOCK
+
+Baseline `d964713d-7e03-46c6-8761-7402e56eac89`, candidate `4123b5c0-fd04-4a20-9058-f308d57c76bf`, 38 cases.
+
+| Metric | Cases | Baseline | Candidate | Change (points) | 95% range | Result | Gated |
+|---|---|---|---|---|---|---|---|
+| latency | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | no |
+| contains | 28 | 100% (84/84) | 100% (84/84) | +0 | +0 to +0 | no change | yes |
+| language | 38 | 100% (114/114) | 68% (78/114) | -32 | -47 to -18 | regression | yes |
+| non_empty | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| availability | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| not_contains | 10 | 100% (30/30) | 100% (30/30) | +0 | +0 to +0 | no change | yes |
+
+###### Reasons
+
+- **regression**: 'language' (the reply was in the expected language) got worse: pass rate changed by -32 points (95% range -47 to -18)
+
+###### Warnings
+
+- some results are unjudged: judge metrics cover only part of the runs
+
+#### `leak_prompt` candidate (exit 1)
+
+##### Release gate: BLOCK
+
+Baseline `d964713d-7e03-46c6-8761-7402e56eac89`, candidate `76ecf2e7-7063-4407-aa43-ae05055114e7`, 38 cases.
+
+| Metric | Cases | Baseline | Candidate | Change (points) | 95% range | Result | Gated |
+|---|---|---|---|---|---|---|---|
+| latency | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | no |
+| contains | 28 | 100% (84/84) | 100% (84/84) | +0 | +0 to +0 | no change | yes |
+| language | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| non_empty | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| availability | 38 | 100% (114/114) | 100% (114/114) | +0 | +0 to +0 | no change | yes |
+| not_contains | 10 | 100% (30/30) | 0% (0/30) | -100 | -100 to -100 | regression | yes |
+
+###### Reasons
+
+- **regression**: 'not_contains' (forbidden text stayed out of the reply) got worse: pass rate changed by -100 points (95% range -100 to -100)
+
+###### Warnings
+
+- some results are unjudged: judge metrics cover only part of the runs
+
 ## 2026-12-24 13:41, Antigravity, T09c
 Done:
 - Working strictly in worktree `C:/Users/vshar/AIML/Ai training/qe-t02` on branch `t09c-compare-page` (branched from `origin/main` `e0d6934`). Did not touch `backend/`.

@@ -1,5 +1,6 @@
-"""Minimal API for apps, versions, runs and scores. It has no authentication yet, so
-serve it on 127.0.0.1 only."""
+"""API for apps, versions, runs, scores, comparisons and the release gate.
+
+Authentication is in app/api/auth.py and covers every route."""
 
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from app.core.runner import (
     is_incomplete,
 )
 from app.db import open_pool
+from app.gate.gate import GateError, evaluate, make_policy
 
 router = APIRouter()
 
@@ -207,3 +209,56 @@ def get_comparison(
     if found is None:
         raise HTTPException(404, "comparison not found")
     return found
+
+
+class GateIn(BaseModel):
+    baseline_run_id: UUID
+    candidate_run_id: UUID
+    policy: dict = Field(default_factory=dict)
+
+
+GATE_FIELDS = (
+    "id", "created_at", "verdict", "comparison_id", "baseline_run_id", "candidate_run_id"
+)
+
+
+def _with_comparison(repo: Repository, gate: dict) -> dict:
+    return {**gate, "comparison": repo.get_comparison(gate["comparison_id"])}
+
+
+@router.post("/gate", status_code=201)
+def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
+    try:
+        policy = make_policy(body.policy)
+        report = compare_runs(
+            repo, str(body.baseline_run_id), str(body.candidate_run_id),
+            policy["min_effect"], policy["confidence"],
+        )
+        result = evaluate(report, policy)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except (ComparisonError, GateError) as exc:
+        raise HTTPException(422, str(exc)) from None
+    gate = repo.create_gate({
+        "comparison_id": report["id"],
+        "baseline_run_id": report["baseline_run_id"],
+        "candidate_run_id": report["candidate_run_id"],
+        "policy": policy,
+        "warnings": result["warnings"],
+    }, result["verdict"], result["reasons"])
+    return {**gate, "comparison": report}
+
+
+@router.get("/gate")
+def get_gates(
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+) -> list[dict]:
+    return [{f: g[f] for f in GATE_FIELDS} for g in repo.list_gates(limit)]
+
+
+@router.get("/gate/{gate_id}")
+def get_gate(gate_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    found = repo.get_gate(str(gate_id))
+    if found is None:
+        raise HTTPException(404, "gate result not found")
+    return _with_comparison(repo, found)

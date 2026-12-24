@@ -1,0 +1,178 @@
+"""Turn a comparison report into "pass" or "block", with reasons (T08).
+
+Standard library only, so `scripts/qe_gate.py --report` needs nothing else.
+The same report and policy always give the same result.
+
+DEFAULT_POLICY keys, each of which a request may override:
+  gated_metrics        rule metrics whose regression blocks. Latency is never
+                       one of them: it is noise between identical runs.
+  judge_metrics        block on regression only with `min_judged_cases` or more
+  min_judged_cases     paired judged cases needed (Q9). The comparator itself
+                       gives no regression verdict under 10.
+  on_inconclusive      block | warn | pass, when the gated metrics as a whole
+                       are inconclusive
+  on_incomplete        block | warn | pass, when a run is missing results
+  on_config_errors     block | warn | pass, on any 401, 403 or 404 from the app
+  on_infra_errors      block | warn | pass, when a run has more than
+  max_infra_error_rate infrastructure errors than this share of its attempts
+  on_new_flaky         block | warn | pass, when more than
+  max_new_flaky_rate   this share of cases is flaky only in the candidate
+  min_effect, confidence   passed to the comparison
+"""
+
+DEFAULT_POLICY = {
+    "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language"],
+    "judge_metrics": ["correctness", "faithfulness"],
+    "min_judged_cases": 10,
+    "on_inconclusive": "block",
+    "on_incomplete": "block",
+    "on_config_errors": "block",
+    "on_infra_errors": "block",
+    "max_infra_error_rate": 0.10,
+    "on_new_flaky": "block",
+    "max_new_flaky_rate": 0.10,
+    "min_effect": 0.05,
+    "confidence": 0.95,
+}
+
+ACTIONS = ("block", "warn", "pass")
+METRIC_MEANING = {
+    "availability": "the app answered in time",
+    "non_empty": "the reply was not empty",
+    "contains": "required facts were in the reply",
+    "not_contains": "forbidden text stayed out of the reply",
+    "language": "the reply was in the expected language",
+    "latency": "the reply was fast enough",
+    "correctness": "the judge found the reply correct",
+    "faithfulness": "the judge found the reply supported by its sources",
+}
+
+
+class GateError(ValueError):
+    """The gate could not decide: bad policy or unusable report."""
+
+
+def make_policy(overrides: dict | None = None) -> dict:
+    overrides = overrides or {}
+    if not isinstance(overrides, dict):
+        raise GateError("policy must be an object")
+    unknown = sorted(set(overrides) - set(DEFAULT_POLICY))
+    if unknown:
+        raise GateError(f"unknown policy key(s): {', '.join(unknown)}")
+    policy = {**DEFAULT_POLICY, **overrides}
+    for key, value in policy.items():
+        if key.startswith("on_"):
+            valid = value in ACTIONS
+        elif key.endswith("_metrics"):
+            valid = isinstance(value, list) and all(v in METRIC_MEANING for v in value)
+            if key == "gated_metrics":
+                valid = valid and bool(value) and "latency" not in value
+        else:
+            low, high = {"min_judged_cases": (1, 10**6), "confidence": (0.5, 0.999)}.get(key, (0, 1))
+            valid = (isinstance(value, (int, float)) and not isinstance(value, bool)
+                     and low <= value <= high)
+        if not valid:
+            raise GateError(f"invalid value for policy key {key}")
+    return policy
+
+
+def _points(value: float) -> str:
+    return f"{value * 100:+.0f}"
+
+
+def _change(metric: dict, confidence: float) -> str:
+    low, high = metric["delta_ci"]
+    return (f"pass rate changed by {_points(metric['delta'])} points "
+            f"({confidence:.0%} range {_points(low)} to {_points(high)})")
+
+
+def evaluate(report: dict, policy: dict | None = None) -> dict:
+    """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
+    policy = make_policy(policy)
+    try:
+        return _evaluate(report, policy)
+    except (KeyError, TypeError) as exc:
+        raise GateError(f"not a usable comparison report: missing {exc}") from None
+
+
+def _evaluate(report: dict, policy: dict) -> dict:
+    reasons: list[dict] = []
+    warnings: list[str] = list(report["warnings"])
+    metrics = report["metrics"]
+    confidence = report["confidence"]
+
+    def apply(action: str, code: str, severity: str, message: str, metric: str | None = None):
+        if action == "block":
+            reason = {"code": code, "severity": severity, "message": message}
+            if metric:
+                reason["metric"] = metric
+            reasons.append(reason)
+        elif action == "warn":
+            warnings.append(message)
+
+    for name in sorted(metrics):
+        metric = metrics[name]
+        if metric["verdict"] != "regression":
+            continue
+        what = f"'{name}' ({METRIC_MEANING.get(name, name)}) got worse: {_change(metric, confidence)}"
+        if name in policy["gated_metrics"]:
+            apply("block", "regression", "high", what, name)
+        elif name in policy["judge_metrics"] and metric["cases_scored"] >= policy["min_judged_cases"]:
+            apply("block", "judge_regression", "high", what, name)
+        else:
+            warnings.append(f"{what}. Reported, not gated.")
+
+    for name in policy["judge_metrics"]:
+        metric = metrics.get(name)
+        if metric and metric["cases_scored"] < policy["min_judged_cases"]:
+            warnings.append(
+                f"'{name}' has {metric['cases_scored']} judged case(s), under "
+                f"{policy['min_judged_cases']}: reported, not gated")
+
+    # Inconclusive is judged over the gated metrics only: judge metrics and
+    # latency must not block by having too few cases.
+    gated = {n: metrics[n] for n in policy["gated_metrics"] if n in metrics}
+    verdicts = [m["verdict"] for m in gated.values()]
+    unsure = sorted(n for n, m in gated.items() if m["verdict"] == "inconclusive")
+    detail = ", ".join(
+        f"{n} ({gated[n]['cases_scored']} comparable cases)" for n in unsure
+    ) or "no gated metric was scored"
+    message = f"the runs cannot show that quality held: inconclusive for {detail}"
+    if "regression" not in verdicts and "improvement" not in verdicts and (
+        unsure or not verdicts
+    ):
+        apply(policy["on_inconclusive"], "inconclusive", "medium", message)
+    elif unsure:
+        warnings.append(f"inconclusive for {detail}")
+
+    runs = report["runs"]
+    for side in ("baseline", "candidate"):
+        attempts = runs[side]["attempts"]
+        excluded = report["excluded"][side]
+        if runs[side]["incomplete"]:
+            apply(policy["on_incomplete"], "incomplete_run", "high",
+                  f"the {side} run is incomplete: some attempts have no stored result")
+        if excluded["config_error"]:
+            apply(policy["on_config_errors"], "config_errors", "high",
+                  f"{excluded['config_error']} attempt(s) in the {side} run got HTTP 401, 403 or "
+                  "404: the app could not be tested properly (check its key and address)")
+        if attempts and excluded["infra_error"] / attempts > policy["max_infra_error_rate"]:
+            apply(policy["on_infra_errors"], "infra_errors", "high",
+                  f"{excluded['infra_error']} of {attempts} attempts in the {side} run failed "
+                  "with server or connection errors")
+
+    new_flaky = {
+        c["test_case_id"] for m in metrics.values() for c in m["cases"]
+        if c["flaky_in"] == ["candidate"]
+    }
+    compared = report["cases_compared"]
+    if compared and len(new_flaky) / compared > policy["max_new_flaky_rate"]:
+        apply(policy["on_new_flaky"], "new_flaky_cases", "medium",
+              f"{len(new_flaky)} of {compared} cases sometimes pass and sometimes fail in "
+              "the candidate only")
+
+    return {
+        "verdict": "block" if reasons else "pass",
+        "reasons": reasons,
+        "warnings": warnings,
+    }

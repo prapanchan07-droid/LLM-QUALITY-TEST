@@ -12,6 +12,7 @@ class FakeRepository:
         self.cases, self.runs, self.results = {}, {}, {}
         self.scores = {}
         self.reports, self.comparisons = {}, {}
+        self.gates = {}
         self.status_history: list[str] = []
 
     @staticmethod
@@ -126,3 +127,17 @@ class FakeRepository:
 
     def list_comparisons(self, limit):
         return list(reversed(self.reports.values()))[:limit]
+
+    def create_gate(self, comparison_set, verdict, reasons):
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.gates))
+        gate_id = self._add(self.gates, {
+            "created_at": created.isoformat(), "verdict": verdict,
+            "reasons": reasons, **comparison_set,
+        })
+        return self.get_gate(gate_id)
+
+    def get_gate(self, gate_id):
+        return self.gates.get(gate_id)
+
+    def list_gates(self, limit):
+        return list(reversed(self.gates.values()))[:limit]
