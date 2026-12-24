@@ -72,6 +72,7 @@ class Repository(Protocol):
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
     def load_runs(self, run_ids: list[str]) -> dict: ...
+    def load_replies(self, result_ids: list[str]) -> dict[str, dict]: ...
     def add_cases(self, suite_id: str, cases: list[dict]) -> None: ...
     def set_suite_generation(self, suite_id: str, status: str, error: str | None = None,
                              metadata: dict | None = None) -> None: ...
@@ -358,8 +359,8 @@ class PostgresRepository:
     def load_runs(self, run_ids):
         """Everything needed to summarise or compare runs, on one connection:
         {"runs": {id: run}, "cases": {suite_id: [case]}, "results": {id: [result]}}.
-        Each result carries its "scores". Replies are left out: they are the
-        bulk of the data and neither needs them."""
+        Each result carries its "scores"; those of a missing fact or forbidden
+        text say which one. Replies are left out: they are the bulk of the data."""
         ids = [str(i) for i in run_ids]
         # Pipeline mode sends the three queries together: one round trip, not three.
         with connection() as conn, conn.pipeline():
@@ -371,7 +372,8 @@ class PostgresRepository:
             cursors[2].execute(
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
                 "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, "
-                "s.rule_version)) "
+                "s.rule_version, case when not s.passed and s.metric in "
+                "('contains', 'not_contains') then s.rationale end)) "
                 "filter (where s.id is not null), '[]') as scores "
                 "from results r left join scores s on s.result_id = r.id "
                 "where r.run_id = any(%s::uuid[]) group by r.id "
@@ -384,11 +386,19 @@ class PostgresRepository:
             loaded["cases"].setdefault(case["suite_id"], []).append(case)
         for result in map(_plain, results):
             result["scores"] = [
-                dict(zip(("metric", "passed", "judge", "rule_version"), score))
+                dict(zip(("metric", "passed", "judge", "rule_version", "rationale"), score))
                 for score in result["scores"]
             ]
             loaded["results"][result["run_id"]].append(result)
         return loaded
+
+    def load_replies(self, result_ids):
+        """{result id: {"question", "reply"}} for a few results."""
+        rows = self._all(
+            "select r.id, c.input->>'message' as question, r.response->>'text' as reply "
+            "from results r join test_cases c on c.id = r.test_case_id "
+            "where r.id = any(%s::uuid[])", (list(result_ids),))
+        return {row.pop("id"): row for row in rows}
 
     def add_cases(self, suite_id, cases):
         """One statement, so a suite gets all its cases or none."""

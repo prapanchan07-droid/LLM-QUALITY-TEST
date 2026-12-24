@@ -1,5 +1,6 @@
 """Deterministic checks (FR-6) and classification of adapter errors."""
 
+import ast
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -129,6 +130,25 @@ def version_conflict(versions: dict[str, list[int]]) -> str | None:
         f"{run} {' and '.join(map(str, own)) or 'none'}" for run, own in versions.items())
     return (f"the scores come from different versions of the rules ({detail}), so the runs "
             "cannot be compared: evaluate both again")
+
+
+_FAILED_VALUES = re.compile(
+    r"(?:forbidden text found|missing): (\[.*?\])(?:; none of: (\[.*\]))?|none of: (\[.*\])", re.DOTALL)
+
+
+def failed_values(rationale: str | None) -> list[str | tuple]:
+    """What a failed `contains` misses, or the text a failed `not_contains`
+    found, read back from the rationale that `check` writes. A list of which one
+    is enough is a tuple. Empty if the text is not from `check`."""
+    match = _FAILED_VALUES.fullmatch(rationale or "")
+    if not match:
+        return []
+    try:
+        values, one_of, only = (ast.literal_eval(part) if part else [] for part in match.groups())
+    except (ValueError, SyntaxError):
+        return []
+    values = [tuple(v) if isinstance(v, list) else v for v in values]
+    return values + [tuple(names) for names in (one_of, only) if names]
 
 
 def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Score]:

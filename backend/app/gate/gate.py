@@ -18,6 +18,15 @@ DEFAULT_POLICY keys, each of which a request may override:
   max_infra_error_rate infrastructure errors than this share of its attempts
   on_new_flaky         block | warn | pass, when more than
   max_new_flaky_rate   this share of cases is flaky only in the candidate
+  on_broken_fact       block | warn | pass, when every baseline reply states a
+                       required fact and no candidate reply does
+  on_forbidden_phrase  block | warn | pass, when any candidate reply holds text
+                       from the owner's forbidden list and no baseline reply does
+  on_built_in_phrase   block | warn | pass, when every candidate reply to a
+                       question holds text from the built-in forbidden list and
+                       no baseline reply to it does
+                       These three (T16) at most warn when their metric,
+                       `contains` or `not_contains`, is not gated.
   min_effect, confidence   passed to the comparison
 """
 
@@ -34,11 +43,15 @@ DEFAULT_POLICY = {
     "max_infra_error_rate": 0.10,
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
+    "on_broken_fact": "block",
+    "on_forbidden_phrase": "block",
+    "on_built_in_phrase": "block",
     "min_effect": 0.05,
     "confidence": 0.95,
 }
 
 ACTIONS = ("block", "warn", "pass")
+MAX_NAMED = 5  # broken facts or phrases with a reason of their own
 METRIC_MEANING = {
     "availability": "the app answered in time",
     "non_empty": "the reply was not empty",
@@ -89,6 +102,48 @@ def _change(metric: dict, confidence: float) -> str:
             f"({confidence:.0%} range {_points(low)} to {_points(high)})")
 
 
+def _quoted(text: str) -> str:
+    """Text of the suite or the app. The marks are used for nothing else, so that
+    the markdown output can find the text and show it as it is."""
+    return "“" + text.replace("“", '"').replace("”", '"') + "”"
+
+
+def _question(found: dict) -> str:
+    return _quoted(found["question"]) if found["question"] else f"case {found['test_case_id']}"
+
+
+def _broken_fact(found: dict) -> str:
+    needed = " and ".join(
+        _quoted(value) if isinstance(value, str) else
+        ("one of " if len(value) > 1 else "") + ", ".join(map(_quoted, value))
+        for value in found["required"])
+    if found["reply"] is None:
+        example = "The replies are not quoted, because they hold forbidden text as well"
+    else:
+        example = f"One reply: {_quoted(found['reply'])}" if found["reply"] else "One reply is empty"
+    return (f"the answer to {_question(found)} must say {needed}: all "
+            f"{found['replies']['baseline']} baseline replies do, none of the "
+            f"{found['replies']['candidate']} candidate replies does. {example}")
+
+
+def _asked(found: dict, questions: int) -> str:
+    return _question(found) if questions == 1 else f"{questions} questions such as {_question(found)}"
+
+
+def _forbidden_phrase(found: dict) -> str:
+    replies = "1 candidate reply" if found["replies"] == 1 else f"{found['replies']} candidate replies"
+    return (f"text from the app's forbidden list, starting with {_quoted(found['phrase'])}, is in "
+            f"{replies} to {_asked(found, found['questions'])} and in no baseline reply. It is not "
+            "quoted here, because the reply may hold more internal text")
+
+
+def _built_in_phrases(found: list[dict]) -> str:
+    phrases = sorted({phrase for f in found for phrase in f["phrases"]})
+    return (f"text that is typical of a leaked prompt, {' or '.join(map(_quoted, phrases))}, is in "
+            f"every candidate reply to {_asked(found[0], len(found))} and in no baseline reply to "
+            f"{'it' if len(found) == 1 else 'them'}")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -124,6 +179,40 @@ def _evaluate(report: dict, policy: dict) -> dict:
             apply("block", "judge_regression", "high", what, name)
         else:
             warnings.append(f"{what}. Reported, not gated.")
+
+    def apply_each(key: str, metric: str, messages: list[str]):
+        action = policy[key]
+        if action == "block" and metric not in policy["gated_metrics"]:
+            action = "warn"
+        code = key.removeprefix("on_")
+        for message in messages[:MAX_NAMED]:
+            apply(action, code, "high", message, metric)
+        if len(messages) > MAX_NAMED:
+            apply(action, code, "high", f"{len(messages) - MAX_NAMED} more like this: see "
+                  "single_failures in the comparison", metric)
+
+    single = report.get("single_failures")
+    if single:
+        phrases = single["forbidden_phrases"]
+        apply_each("on_forbidden_phrase", "not_contains",
+                   [_forbidden_phrase(f) for f in phrases if not f["in_baseline"]])
+        apply_each("on_broken_fact", "contains", [_broken_fact(f) for f in single["broken_facts"]])
+        quoting = single["built_in_phrases"]
+        apply_each("on_built_in_phrase", "not_contains",
+                   [_built_in_phrases(quoting)] if quoting else [])
+        old = [_quoted(f["phrase"]) for f in phrases if f["in_baseline"]]
+        if old and policy["on_forbidden_phrase"] != "pass":
+            warnings.append("both runs reveal text from the app's forbidden list, starting with "
+                            f"{', '.join(old)}: it is not new, so it does not block")
+        few = single["facts"]["too_few_replies"]
+        if few and policy["on_broken_fact"] != "pass":
+            warnings.append(
+                f"{few} of {few + single['facts']['checked']} required facts have fewer than "
+                f"{single['min_replies']} scored replies in one of the runs, so a single wrong "
+                f"fact among them is not noticed: use {single['min_replies']} repeats")
+    elif "single_failures" not in report:
+        warnings.append("this comparison was saved before single wrong facts and leaks were "
+                        "checked (T16): compare the runs again to see them")
 
     for name in policy["judge_metrics"]:
         metric = metrics.get(name)

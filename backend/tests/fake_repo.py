@@ -164,6 +164,11 @@ class FakeRepository:
             ]
         return loaded
 
+    def load_replies(self, result_ids):
+        rows = {i: self.results[i] for i in result_ids}
+        return {i: {"question": self.cases[r["test_case_id"]]["input"].get("message"),
+                    "reply": (r["response"] or {}).get("text")} for i, r in rows.items()}
+
     def add_cases(self, suite_id, cases):
         for case in cases:
             self._add(self.cases, {"suite_id": suite_id, **case})

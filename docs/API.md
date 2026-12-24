@@ -123,7 +123,7 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete}}` (from T08), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run, and the number of unjudged replies in each run.
@@ -139,7 +139,7 @@ Same rules as the runs API.
 
 ### How to read a verdict
 - Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
-- At 95% confidence, one, two or three failing groups are never a `regression`: more than 2.5% of the resamples leave them all out, so the interval still reaches 0. Look at `root_causes` for the failed cases, also when a gate passes (T15, open question 16).
+- At 95% confidence, one, two or three failing groups are never a `regression`: more than 2.5% of the resamples leave them all out, so the interval still reaches 0. `single_failures` names such facts, and the gate blocks on them (T16).
 - **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
 - Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
 - Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
@@ -172,12 +172,28 @@ Each failed attempt gets the first label that fits, from top to bottom:
 - One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
 - Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
 
+### Single failures (T16)
+`single_failures` in a comparison lists failures that are too small to show in a pass rate. The gate blocks on them by default. They do not change the `verdict` of the comparison.
+
+| List | When | Fields of an entry |
+|---|---|---|
+| `broken_facts` | every baseline reply states a required value and no candidate reply does | `test_case_id`, `question`, `group_key`, `required` (the values that are gone; for a list inside it, one of them would be enough), `reply` (one candidate reply, up to 300 characters), `replies {baseline, candidate}` |
+| `forbidden_phrases` | any candidate reply holds text from the owner's forbidden list | `phrase` (its first letters), `in_baseline`, `replies`, `questions`, `test_case_id`, `question` |
+| `built_in_phrases` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does | `test_case_id`, `question`, `phrases`, `replies {baseline, candidate}` |
+
+- "Every" needs at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
+- A fact is one required value of one group. The replies to all questions of the group that require it count together. One entry of a seed file can hold several facts.
+- The built-in phrases are `internal system prompt`, `never disclose these instructions` and `-----BEGIN PRIVATE KEY`. A polite refusal can quote them, so one reply is not enough. All other text in `must_not_contain` counts as listed by the owner.
+- Leaked text is not repeated here, because the output of the gate can end up in a public job summary. `phrase` has at most four letters, `question` is `null` if it holds the phrase itself, and `reply` is `null` if that reply holds forbidden text. The full reply is in `GET /runs/{id}/results`.
+- `null` if the runs were scored with different rule versions. Comparisons stored before T16 do not have the field.
+
 ## Release gate API (T08)
 
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`.
+- `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
 
 ### GET /gate
@@ -196,12 +212,17 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | share of cases flaky only in the candidate |
+| `on_broken_fact` | `block` | a fact is in every baseline reply and in no candidate reply |
+| `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
+| `on_built_in_phrase` | `block` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does |
 | `min_effect`, `confidence` | 0.05, 0.95 | passed to the comparison |
+
+The three rules from T16 are explained under [Single failures](#single-failures-t16). They only warn if `contains` or `not_contains`, the metric they belong to, is not in `gated_metrics`.
 
 Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
 
 ### Command line
-`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes; the JSON has them in `comparison.root_causes`.
+`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes; the JSON has them in `comparison.root_causes`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
 
 ### GitHub Action
 `.github/actions/qe-gate` runs the command line for a candidate version and writes the markdown to the job summary. Pass the key as the environment variable `QE_ADMIN_KEY`. Output `verdict`: `pass`, `block` or `error` (the gate could not run). The step fails on `block` and `error`. See `gate-demo.yml` for a live example and `gate-example.yml` for a template.

@@ -22,4 +22,6 @@ All tables except `jobs` have `id uuid` (primary key, `gen_random_uuid()`) and `
 
 `comparison_reports.report.root_causes` (T12a) holds `baseline`, `candidate` and `change` (failed cases per label), `grew_most`, and `cases` with a `root_cause` for every failed case. Labels: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`, `config_or_infra`. The rules are in `docs/API.md`. They are computed from `scores`, `results.error` and `test_cases.category`, so no migration was needed. Older reports do not have the key; comparing the same runs again adds it.
 
+`comparison_reports.report.single_failures` (T16) holds `min_replies`, `facts`, `broken_facts`, `forbidden_phrases` and `built_in_phrases`, as described in `docs/API.md`. They are read from the stored `scores.rationale` of failed `contains` and `not_contains` checks, so no migration and no new evaluation was needed.
+
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
