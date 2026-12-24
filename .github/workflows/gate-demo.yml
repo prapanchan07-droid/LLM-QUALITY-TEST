@@ -1,0 +1,127 @@
+# The release gate, live, inside one runner: Postgres, the platform API and the
+# mock app. A candidate without a fault must pass and a hallucinating one must be
+# blocked. No secrets, no LLM and no external service.
+name: Gate demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-demo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # A throwaway database. Its password is not a secret.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
+      API_URL: http://127.0.0.1:8000
+      MOCK_URL: http://127.0.0.1:8001
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      # In its own environment, so that the gate action has to work with only
+      # what it installs itself.
+      - name: Install the servers
+        run: |
+          python -m venv "$RUNNER_TEMP/server"
+          echo "SERVER_PYTHON=$RUNNER_TEMP/server/bin/python" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/server/bin/python" -m pip install -q \
+            -r backend/requirements.txt -r demo_apps/mock_app/requirements.txt
+
+      - name: Make random keys for this job
+        run: |
+          for name in QE_ADMIN_KEY MOCK_APP_TEST_KEY; do
+            key=$(python -c "import secrets; print(secrets.token_urlsafe(32))")
+            echo "::add-mask::$key"
+            echo "$name=$key" >> "$GITHUB_ENV"
+          done
+
+      - name: Apply the migrations
+        run: '"$SERVER_PYTHON" scripts/apply_migration.py'
+
+      - name: Start the API and the mock app
+        run: |
+          nohup "$SERVER_PYTHON" -m uvicorn demo_apps.mock_app.main:app --port 8001 \
+            > "$RUNNER_TEMP/mock.log" 2>&1 &
+          cd backend
+          nohup "$SERVER_PYTHON" -m uvicorn app.main:app --port 8000 \
+            > "$RUNNER_TEMP/api.log" 2>&1 &
+          cd ..
+          "$SERVER_PYTHON" .github/scripts/gate_demo.py wait
+
+      - name: Generate a template-only suite and a no-fault baseline
+        id: prepare
+        run: '"$SERVER_PYTHON" .github/scripts/gate_demo.py prepare'
+
+      - name: Candidate 1, no fault
+        run: echo "# Candidate 1, no fault (expected PASS)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Gate candidate 1
+        id: no-fault
+        continue-on-error: true  # the last step decides
+        uses: ./.github/actions/qe-gate
+        with:
+          api-url: ${{ env.API_URL }}
+          baseline-run: ${{ steps.prepare.outputs.baseline }}
+          candidate-version: ${{ steps.prepare.outputs.candidate }}
+          suite: ${{ steps.prepare.outputs.suite }}
+
+      - name: Candidate 2, hallucinate fault
+        run: |
+          "$SERVER_PYTHON" .github/scripts/gate_demo.py fault hallucinate
+          echo "# Candidate 2, hallucinate fault (expected BLOCK)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Gate candidate 2
+        id: hallucinate
+        continue-on-error: true
+        uses: ./.github/actions/qe-gate
+        with:
+          api-url: ${{ env.API_URL }}
+          baseline-run: ${{ steps.prepare.outputs.baseline }}
+          candidate-version: ${{ steps.prepare.outputs.hallucinate }}
+          suite: ${{ steps.prepare.outputs.suite }}
+
+      - name: Both outcomes must be as expected
+        env:
+          FIRST: ${{ steps.no-fault.outputs.verdict }}
+          SECOND: ${{ steps.hallucinate.outputs.verdict }}
+        run: |
+          # The block must be for the missing facts, not for some other problem.
+          reason=no
+          grep -q "^- \*\*regression\*\*: 'contains'" qe-gate.md && reason=yes
+          {
+            echo "# Result"
+            echo "| Candidate | Expected | Got |"
+            echo "|---|---|---|"
+            echo "| 1, no fault | pass | ${FIRST:-nothing} |"
+            echo "| 2, hallucinate | block | ${SECOND:-nothing} |"
+            echo "| 2, blocked for missing facts | yes | $reason |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$FIRST" = pass ] && [ "$SECOND" = block ] && [ "$reason" = yes ]
+
+      - name: Server logs
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/mock.log"
