@@ -102,8 +102,8 @@ def _refused(status: int, adapter: HttpChatAdapter) -> tuple[str, str]:
                         "requests_per_minute to what it allows, wait a minute and test again.")
     if status in (400, 413, 415, 422):
         return "format_refused", (f"The app did not accept the message (HTTP {status}). Check the body "
-                                  "template. The app's own explanation is in answer.")
-    return "app_error", f"The app answered with an error (HTTP {status}). Its text is in answer."
+                                  "template.")
+    return "app_error", f"The app answered with an error (HTTP {status})."
 
 
 def _is_stream(text: str) -> bool:
@@ -150,18 +150,22 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     text = response.text
     if response.status_code not in (401, 403):  # those may quote a part of the key
         seen["answer"] = _shown(text, key)
+
+    def failed(problem: str, message: str, **details) -> dict:
+        hint = " What the app sent is in answer." if seen.get("answer") else ""
+        return result(problem, message + hint, **details, **seen)
+
     if not response.is_success:
-        return result(*_refused(response.status_code, adapter), **seen)
+        return failed(*_refused(response.status_code, adapter))
     try:
         data = response.json()
     except ValueError:
         if _is_stream(text):
-            return result("streamed_reply", STREAMED, **seen)
+            return failed("streamed_reply", STREAMED)
         if text.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):
-            return result("wrong_address", "The address returns a web page and not the reply of an "
-                                           "app. Use the address of the app's API.", **seen)
-        return result("not_json", "The app answered, but not with JSON. The platform needs a JSON "
-                                  "reply. What came back is in answer.", **seen)
+            return failed("wrong_address", "The address returns a web page and not the reply of an "
+                                           "app. Use the address of the app's API.")
+        return failed("not_json", "The app answered, but not with JSON. The platform needs a JSON reply.")
 
     path = adapter.response_map["reply"]
     reply = lookup(data, path)
@@ -170,9 +174,9 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
                       reply=scrub(reply, key)[:SHOWN_CHARS], **{**seen, "answer": None})
     fields = scrub(text_fields(data), key)
     if isinstance(reply, str):
-        return result("empty_reply", f"The app answered, but the text at {path} is empty.",
-                      fields=fields, **seen)
+        return failed("empty_reply", f"The app answered, but the text at {path} is empty.",
+                      fields=fields)
     where = (f"There is text at: {', '.join(fields)}. Set response.reply to the one that holds the reply."
-             if fields else "There is no other text in it either. What came back is in answer.")
-    return result("reply_not_found", f"The app answered, but there is no text at {path}. {where}",
-                  fields=fields, **seen)
+             if fields else "There is no other text in it either.")
+    return failed("reply_not_found", f"The app answered, but there is no text at {path}. {where}",
+                  fields=fields)

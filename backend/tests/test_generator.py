@@ -539,6 +539,14 @@ def test_shares_add_up_exactly(total):
     assert making.share(5, {"a": 0, "b": 0}) == {"a": 0, "b": 0} and making.share(5, {}) == {}
 
 
+def generation(repo, suite_id) -> dict:
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        return TestClient(platform_app).get(f"/suites/{suite_id}/generation").json()
+    finally:
+        platform_app.dependency_overrides.clear()
+
+
 def test_a_suite_that_meets_the_daily_limit_keeps_what_was_checked(repo, app_id, counting):
     repo.update_app(app_id, {"daily_limit": 30})
     suite_id, meta = make(repo, app_id, counting, size=60)
@@ -549,13 +557,20 @@ def test_a_suite_that_meets_the_daily_limit_keeps_what_was_checked(repo, app_id,
     assert suite["generation_status"] == "failed"
     assert suite["generation_error"].startswith("daily message limit reached: 30 of 30")
     assert re.match(r"the suite is incomplete, \d+ questions were not sent: daily", meta["warnings"][0])
-
-    platform_app.dependency_overrides[get_repository] = lambda: repo
-    try:
-        shown = TestClient(platform_app).get(f"/suites/{suite_id}/generation").json()
-    finally:
-        platform_app.dependency_overrides.clear()
+    shown = generation(repo, suite_id)
     assert (shown["status"], shown["incomplete"]) == ("failed", True) and shown["error"]
+
+
+def test_the_daily_limit_during_discovery(repo, app_id, counting, tmp_path):
+    repo.update_app(app_id, {"daily_limit": 5})
+    with pytest.raises(NotSent):
+        make(repo, app_id, counting, llm_client(tmp_path, Llm()), seed_text=None,
+             allow_external_llm=True)
+    suite_id = repo.list_suites(app_id)[0]["id"]
+    shown = generation(repo, suite_id)
+    assert (shown["status"], shown["incomplete"]) == ("failed", True)
+    assert shown["error"].startswith("daily message limit reached: 5 of 5")
+    assert len(counting.messages) == 5 and repo.list_cases(suite_id) == []
 
 
 def test_nothing_is_left_for_today(repo, app_id, counting, tmp_path):

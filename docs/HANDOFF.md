@@ -41,7 +41,7 @@ Done: the platform can now test chatbots other than the demo apps. The README ha
 
 Changed on Supabase (no LLM calls, nothing deleted): migration 010, 3 app versions named `T17 check`, 10 runs with 1 repeat, 6 gate results, and the message counts of the three demo apps.
 
-Test result: 669 passed (69 + 78 + 491 + 31 in four parallel parts, the 31 on a real local Postgres). I broke 111 of the new rules on purpose, one at a time. Three went unnoticed at first; with more tests, all are noticed.
+Test result: 677 passed (70 + 78 + 498 + 31 in four parallel parts, the 31 on a real local Postgres). I broke 117 of the new rules on purpose, one at a time. Three went unnoticed at first; with more tests, all are noticed.
 
 Not done / known issues:
 - **No real chatbot was tested**, only stand-ins. Streamed replies, conversations of several turns and a key inside the address are not supported.

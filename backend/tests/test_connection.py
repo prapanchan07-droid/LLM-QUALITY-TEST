@@ -292,6 +292,15 @@ def test_the_apps_own_explanation_is_shown_but_not_after_a_refused_key():
     assert check(answer(401, json={"error": "bad key"}))[0]["answer"] is None
 
 
+@pytest.mark.parametrize("handler, something", [
+    (answer(500, text="Out of memory"), True), (answer(500), False), (answer(401, text="bad key"), False),
+    (answer(text="Hello!"), True), (answer(text=""), False), (answer(json={"n": 1}), True),
+    (answer(500, text=f"no such key: {KEY}"), False)])
+def test_the_message_mentions_the_answer_only_if_there_is_one(handler, something):
+    outcome, _ = check(handler)
+    assert ("is in answer" in outcome["message"]) == bool(outcome["answer"]) == something
+
+
 def test_a_missing_reply_field_lists_the_texts_that_are_there():
     reply = {"id": "a1", "choices": [{"message": {"role": "assistant", "content": "We are open until nine."}}],
              "usage": {"total": 12}}

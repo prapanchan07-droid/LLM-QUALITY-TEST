@@ -191,7 +191,7 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 - Every request to the app counts: questions, the checks while a suite is made, retries, warm-ups and connection tests. They are counted in the database before they are sent, so all servers and the command line share one limit. A day begins at 00:00 UTC.
 - A new app starts at 100 a day. An app on this machine (localhost) has no limit unless you set one.
 - At the limit a run ends as `failed` with `incomplete: true` and the reason in `error`. A question that was not sent has no result, so it never counts as a failure. What was stored can be evaluated. The gate blocks an incomplete run and quotes the reason (`on_incomplete`).
-- A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used.
+- A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used. If the limit is reached during discovery, it is empty.
 - A run cannot be continued the next day. It has to start again, see question 18 in `docs/QUESTIONS.md`.
 - A lower limit also stops running jobs. Only an app without any limit is different: a first limit counts for jobs that start after it.
 - If the database cannot count a message, it is not sent, and the job ends.

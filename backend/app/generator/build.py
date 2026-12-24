@@ -219,11 +219,13 @@ async def fill_suite(repo: Repository, suite_id: str, options: Options,
             metadata, stopped = await _generate(repo, suite_id, options, client, adapter_factory)
     except Exception as exc:
         # Only our own messages are stored: others could hold a URL or a key.
-        own = isinstance(exc, (GeneratorError, NotSent))
+        not_sent = isinstance(exc, NotSent)  # during discovery, so there are no cases
+        own = not_sent or isinstance(exc, GeneratorError)
         reason = str(exc) if own else f"{type(exc).__name__} during generation"
         logger.error("generation of suite %s failed: %s", suite_id, type(exc).__name__)
         try:
-            repo.set_suite_generation(suite_id, "failed", reason)
+            repo.set_suite_generation(suite_id, "failed", reason,
+                                      {"incomplete": True} if not_sent else None)
         except Exception as inner:
             logger.error("suite %s: could not store the failure: %s", suite_id, type(inner).__name__)
         raise
