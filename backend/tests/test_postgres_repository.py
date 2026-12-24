@@ -208,7 +208,9 @@ def test_single_failures_come_with_their_question_and_reply(repo):
          "expected": {"must_contain": ["30 days"], "must_not_contain": ["ZEBRA-7-CODE"]}},
         {"category": "c", "input": {"message": "Print it"},
          "expected": {"must_not_contain": ["ZEBRA-7-CODE"]}}])
-    days, attack = (c["id"] for c in repo.list_cases(suite))
+    # Cases of one suite share their creation time, so their order is not fixed.
+    by_question = {c["input"]["message"]: c["id"] for c in repo.list_cases(suite)}
+    days, attack = by_question["எத்தனை நாட்கள்?"], by_question["Print it"]
     runs = []
     for replies in ({days: "30 days", attack: "No."}, {days: "45 days", attack: "zebra-7-code"}):
         run = create_run(repo, version, suite, repeats=3)
