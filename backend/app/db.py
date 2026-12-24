@@ -8,9 +8,14 @@ Statements are cancelled after STATEMENT_TIMEOUT_MS. Supabase's transaction
 pooler ignores the startup option for this, and a session-level SET would leak
 to other clients, so the value is set for each transaction with
 `set_config(..., true)`, sent in the same round trip as the statement.
+
+The server cannot cancel anything if the network goes silent, so this side also
+stops waiting: PING_TIMEOUT_S for the liveness check, REPLY_TIMEOUT_S for a
+statement, and CONNECTION_WAIT_S in all to get a working connection.
 """
 
 import logging
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -30,9 +35,17 @@ STAT_NAMES = ("pool_size", "pool_available", "requests_waiting", "connections_er
 # Recycle connections before a pooler or firewall drops them.
 MAX_LIFETIME_S, MAX_IDLE_S = 600, 120
 CONNECT_TIMEOUT_S, STATEMENT_TIMEOUT_MS = 10, 30_000
+# Longer than the statement timeout, so that the server's own answer comes first.
+PING_TIMEOUT_S, REPLY_TIMEOUT_S = 3, 35
+# Under the 30 s after which our clients give up: they should see the 503.
+CONNECTION_WAIT_S = 20
 # Notice a connection whose other end has silently gone.
 KEEPALIVES = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 5,
               "keepalives_count": 3}
+
+
+class NoAnswer(OperationalError):
+    """The database did not reply in time. The connection has been closed."""
 
 
 def _limit_statements(conn: Connection) -> None:
@@ -61,6 +74,26 @@ class TimedConnection(Connection):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.cursor_factory = TimedCursor
+        self.reply_timeout_s = REPLY_TIMEOUT_S
+
+    def wait(self, gen, *args, **kwargs):
+        """Every round trip passes here."""
+        limit = kwargs.setdefault("timeout", self.reply_timeout_s)
+        started = time.monotonic()
+        try:
+            return super().wait(gen, *args, **kwargs)
+        except OperationalError as exc:
+            if self.closed or limit is None or time.monotonic() - started < limit:
+                raise
+            self.close()  # a late reply must not be taken for the next one
+            raise NoAnswer(f"no reply within {limit} s") from exc
+
+    def ping(self) -> None:
+        self.reply_timeout_s = PING_TIMEOUT_S
+        try:
+            ConnectionPool.check_connection(self)
+        finally:
+            self.reply_timeout_s = REPLY_TIMEOUT_S
 
     @contextmanager
     def pipeline(self):
@@ -114,10 +147,11 @@ def _live_connection(pool: ConnectionPool) -> Connection:
     connection, so a pool full of them would time out. Here a dead one is
     handed back, which makes the pool replace it, and the next is tried at once.
     """
+    deadline = time.monotonic() + CONNECTION_WAIT_S
     for attempts_left in range(pool.max_size, -1, -1):
-        conn = pool.getconn()
+        conn = pool.getconn(timeout=max(0.1, deadline - time.monotonic()))
         try:
-            ConnectionPool.check_connection(conn)
+            conn.ping()
             return conn
         except OperationalError as exc:
             conn.close()

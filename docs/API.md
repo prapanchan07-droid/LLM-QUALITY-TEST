@@ -14,7 +14,7 @@ Every path except `/health` needs `Authorization: Bearer <QE_ADMIN_KEY>`; a miss
 
 CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials.
 
-Database limits (T06b): 10 s to connect, 30 s per statement. A request that still times out after any retry returns `503 {"detail": "database timed out"}`.
+Database limits: 20 s to get a working connection, 30 s per statement (T06b), 35 s without any reply (T06c). A request that still fails after any retry returns `503`: `{"detail": "database timed out"}`, or `{"detail": "database unavailable"}` if the connection was lost.
 
 Every request needs the admin key (see Authentication). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
@@ -23,6 +23,21 @@ Every request needs the admin key (see Authentication). All ids are UUIDs. `503`
 - `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`.
 - `profile.http` may override field mapping: `{"request": {"message": "message", "language": "language"}, "response": {"reply": "reply", "debug": "debug"}}`. Request maps case-input keys to request fields; response values are dotted paths (`choices.0.message.content`).
 - Response: `201 {"id"}`
+
+### GET /apps
+Newest first: `[{id, name, created_at}]`. `?limit=` 1 to 200 (default 200). The app's address, key variable and profile are never listed.
+
+### GET /apps/{id}/versions
+Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
+
+### GET /apps/{id}/suites
+Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_status}]`. `excluded` cases are held back as suspect and do not run. `generation_status` is `running`, `done`, `failed`, or `null` for a suite that was not generated. `404` unknown app.
+
+### GET /suites/{id}/cases
+`{total, limit, offset, cases: [{id, category, group, input, expected, excluded, suspect_reason}]}`. `total` counts every case that matches the filter.
+- `?excluded=true` or `false`; without it, both kinds.
+- `?limit=` 1 to 500 (default 50), `?offset=` (default 0). The order is stable.
+- `group` is the fact or template that the case rephrases, or `null`. `404` unknown suite.
 
 ### POST /apps/{id}/versions
 - Request: `{"label", "notes": null}`

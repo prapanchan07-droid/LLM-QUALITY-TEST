@@ -9,9 +9,11 @@ backends, so give it a throwaway database, never the project's.
 import asyncio
 import importlib.util
 import os
+import socket
 import threading
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
@@ -342,3 +344,97 @@ def test_a_locked_row_ends_in_a_503(repo, admin, monkeypatch):
         platform_app.dependency_overrides.clear()
     assert response.status_code == 503
     assert response.json() == {"detail": "database timed out"}
+
+
+def test_listing_queries(repo):
+    app, version, plain = setup(repo)
+    suite = repo.create_suite(app, "generated", "generated", [])
+    repo.add_cases(suite, [
+        {"category": "c", "input": {"message": str(n)}, "expected": {}, "tags": [],
+         "excluded": n == 0, "suspect_reason": "why" if n == 0 else None, "group_key": "fact:1"}
+        for n in range(5)])
+    assert repo.list_apps(1)[0].keys() == {"id", "name", "created_at"}
+    assert app in [a["id"] for a in repo.list_apps(200)]
+    assert [v["id"] for v in repo.list_versions(app)] == [version]
+    assert [(s["id"], s["included"], s["excluded"]) for s in repo.list_suites(app)] == [
+        (suite, 4, 1), (plain, 2, 0)]
+    total, page = repo.page_cases(suite, None, 3, 0)
+    _, rest = repo.page_cases(suite, None, 3, 3)
+    assert total == 5 and len({c["id"] for c in page + rest}) == 5
+    total, held = repo.page_cases(suite, True, 50, 0)
+    assert total == 1 and held[0]["suspect_reason"] == "why" and held[0]["group_key"] == "fact:1"
+
+
+class Proxy:
+    """In front of Postgres. After silence(), the connections that exist stay
+    open but nothing passes through them; new ones work."""
+
+    def __init__(self):
+        target = psycopg.conninfo.conninfo_to_dict(URL)
+        host = target["host"].replace("localhost", "127.0.0.1")
+        self.target = (host, int(target.get("port", 5432)))
+        self.epoch = 0
+        self.server = socket.create_server(("127.0.0.1", 0))
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def silence(self):
+        self.epoch += 1
+
+    def _accept(self):
+        while True:
+            try:
+                near, _ = self.server.accept()
+            except OSError:
+                return  # closed at the end of the test
+            far = socket.socket()  # not create_connection: conftest blocks lookups
+            far.connect(self.target)
+            for pair in ((near, far), (far, near)):
+                threading.Thread(target=self._pump, args=(*pair, self.epoch), daemon=True).start()
+
+    def _pump(self, source, sink, epoch):
+        try:
+            while data := source.recv(65536):
+                if epoch == self.epoch:
+                    sink.sendall(data)
+            sink.close()
+        except OSError:
+            pass
+
+
+@pytest.fixture
+def proxied(repo, monkeypatch):
+    proxy = Proxy()
+    port = proxy.server.getsockname()[1]
+    monkeypatch.setenv("DATABASE_URL", psycopg.conninfo.make_conninfo(
+        URL, host="127.0.0.1", port=port))
+    get_settings.cache_clear()
+    db.close_pool()
+    yield proxy
+    proxy.server.close()
+
+
+def test_a_silent_idle_connection_is_replaced(repo, proxied, monkeypatch):
+    """Before T06c this waited for ever."""
+    monkeypatch.setattr(db, "PING_TIMEOUT_S", 0.3)
+    setup(repo)
+    proxied.silence()
+    started = time.monotonic()
+    app = repo.create_app("after", "http://app.test/chat", "MOCK_APP_TEST_KEY", {})
+    assert time.monotonic() - started < 5
+    assert repo.get_app(app)["name"] == "after"
+
+
+@pytest.mark.parametrize("block", ["statement", "pipeline", "transaction"])
+def test_silence_during_a_statement_ends_the_wait(repo, proxied, monkeypatch, block):
+    monkeypatch.setattr(db, "REPLY_TIMEOUT_S", 0.5)
+    started = time.monotonic()
+    with pytest.raises(db.NoAnswer), db.connection() as conn:
+        with {"statement": nullcontext, "pipeline": conn.pipeline,
+              "transaction": conn.transaction}[block]():
+            conn.execute("select 1").fetchone()
+            conn.reply_timeout_s = 0.5
+            proxied.silence()
+            conn.execute("select 1").fetchone()
+    assert time.monotonic() - started < 5
+    assert conn.closed
+    assert repo._all("select 1 as n") == [{"n": 1}]  # the pool replaced it

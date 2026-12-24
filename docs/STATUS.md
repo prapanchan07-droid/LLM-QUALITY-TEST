@@ -15,6 +15,7 @@ Status values: todo, in progress, review, done.
 | T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
 | T06 | done | Claude Code | t06-generator (merged, PR #22) | 2026-12-24 |
 | T06b | done | Claude Code | t06b-clusters (merged, PR #23) | 2026-12-24 |
+| T06c | review | Claude Code | t06c-apps-api | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |
@@ -29,5 +30,5 @@ Status values: todo, in progress, review, done.
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
-| T11 | todo | - | - | - |
+| T11 | in progress | Claude Code | t11-judge-calibration | 2026-12-24 |
 | T12 | todo | - | - | - |

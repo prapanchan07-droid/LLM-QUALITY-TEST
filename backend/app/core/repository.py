@@ -50,12 +50,17 @@ class Repository(Protocol):
     def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict) -> str: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
+    def list_apps(self, limit: int) -> list[dict]: ...
     def create_version(self, app_id: str, label: str, notes: str | None) -> str: ...
+    def list_versions(self, app_id: str) -> list[dict]: ...
     def get_version(self, version_id: str) -> dict | None: ...
     def find_version(self, app_id: str, label: str) -> dict | None: ...
     def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict]) -> str: ...
     def get_suite(self, suite_id: str) -> dict | None: ...
     def find_suite(self, app_id: str, name: str) -> dict | None: ...
+    def list_suites(self, app_id: str) -> list[dict]: ...
+    def page_cases(self, suite_id: str, excluded: bool | None, limit: int,
+                   offset: int) -> tuple[int, list[dict]]: ...
     def list_cases(self, suite_id: str) -> list[dict]: ...
     def create_run(self, fields: dict) -> str: ...
     def set_run_status(self, run_id: str, status: str) -> None: ...
@@ -128,6 +133,20 @@ class PostgresRepository:
             "select * from apps where name = %s order by created_at limit 1", (name,)
         )
 
+    def list_apps(self, limit):
+        """Newest first. Named columns: nothing about the app's key."""
+        return self._all(
+            "select id, name, created_at from apps order by created_at desc, id desc limit %s",
+            (limit,),
+        )
+
+    def list_versions(self, app_id):
+        return self._all(
+            "select id, label, notes, created_at from app_versions where app_id = %s "
+            "order by created_at desc, id desc",
+            (app_id,),
+        )
+
     def create_version(self, app_id, label, notes):
         return self._insert(
             "app_versions", {"app_id": app_id, "label": label, "notes": notes}
@@ -160,6 +179,34 @@ class PostgresRepository:
             "order by created_at limit 1",
             (app_id, name),
         )
+
+    def list_suites(self, app_id):
+        """Newest first, with the number of cases that run and that are held back."""
+        return self._all(
+            "select s.id, s.name, s.created_at, s.generation_status, "
+            "count(c.id) filter (where not c.excluded) as included, "
+            "count(c.id) filter (where c.excluded) as excluded "
+            "from test_suites s left join test_cases c on c.suite_id = s.id "
+            "where s.app_id = %s group by s.id order by s.created_at desc, s.id desc",
+            (app_id,),
+        )
+
+    @_retry_dropped
+    def page_cases(self, suite_id, excluded, limit, offset):
+        """(how many match, the page). `excluded` None means both kinds."""
+        where, params = "suite_id = %s", (suite_id,)
+        if excluded is not None:
+            where, params = where + " and excluded = %s", (suite_id, excluded)
+        with connection() as conn, conn.pipeline():  # one round trip
+            total = conn.cursor()
+            page = conn.cursor(row_factory=dict_row)
+            total.execute(f"select count(*) from test_cases where {where}", params)
+            page.execute(
+                "select id, category, group_key, input, expected, excluded, suspect_reason "
+                f"from test_cases where {where} order by created_at, id limit %s offset %s",
+                (*params, limit, offset),
+            )
+            return total.fetchone()[0], [_plain(row) for row in page.fetchall()]
 
     def list_cases(self, suite_id):
         return self._all(
