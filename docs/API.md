@@ -64,6 +64,11 @@ Same rules as the runs API, `404` for an unknown run.
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
+### Retries to the app under test (FR-30)
+- HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or `profile.http.health_url`; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
+- Other 5xx: up to 2 retries. 4xx and timeouts: none.
+- Each result has `tries`. An attempt that still fails is `infra_error` and is not scored.
+
 ## Comparisons API (T07)
 
 Same rules as the runs API.

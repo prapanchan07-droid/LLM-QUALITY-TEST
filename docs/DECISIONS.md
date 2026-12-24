@@ -45,3 +45,9 @@ Newest first.
 | 2026-12-24 | Admin key is checked in ASGI middleware, inside CORS | Covers `/docs` and unknown paths; a 401 stays readable in the browser | A per-route dependency |
 | 2026-12-24 | `gate.py` uses the standard library only; the CLI needs `httpx` | `--report` and the GitHub Action need no server packages | Importing the comparator (NumPy, SciPy) |
 | 2026-12-24 | The comparison report records `runs.{side}.attempts` and `incomplete` | The gate must work from a saved report | Querying the runs again |
+| 2026-12-24 | `DATABASE_URL` should use Supabase's transaction pooler (port 6543) (Q10) | The session pooler allows 15 clients; the transaction pooler worked with `select ... for update`, transactions, pipeline mode and batched inserts (prepared statements were already off) | A `DB_POOL_MAX` setting |
+| 2026-12-24 | `db.connection()` pings each connection and hands dead ones back at once | `psycopg_pool`'s `check=` sleeps 1, 2, 4... s per dead connection, so five dead ones pass the 30 s timeout | `check=ConnectionPool.check_connection`; no check |
+| 2026-12-24 | Retry once after `OperationalError` only for reads and repeatable writes; run, comparison and gate ids are chosen by the client, with `on conflict do nothing` | A retry after a lost reply cannot duplicate | Retrying every statement; no retry of inserts |
+| 2026-12-24 | App and version and suite creation are not retried | A repeat could create a second row | Client ids there too (not needed for runs or gates) |
+| 2026-12-24 | Other 5xx keep T04's two retries; a warm-up goes to `/health` without the key | The brief lists 429, 502, 503, 504 and connection errors | Treating every 5xx alike |
+| 2026-12-24 | Comparison and summary read through `load_runs` (one connection, pipeline mode, no replies); the report and its rows are one SQL statement | `POST /gate` took 17 to 20 s; the bootstrap was only 0.3 s of it | Vectorising the bootstrap; caching across requests |

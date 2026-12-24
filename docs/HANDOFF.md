@@ -2,6 +2,41 @@
 
 Newest first.
 
+## 2026-12-24 14:46, Claude Code, T04b
+Done: dropped-connection handling, FR-30 retries, transaction pooler (Q10), Postgres integration test with a CI service, faster `POST /gate` and `POST /comparisons`, migration 005 (applied to Supabase). STATUS.md: T08 done, T04b review.
+Test result: `pytest` in `backend/`: 211 passed with `TEST_DATABASE_URL` set to a temporary local Postgres 16; without it the integration tests are skipped.
+
+Dropped connections, reproduced on a local Postgres by terminating the application's backends every 0.25 s during 38-case runs:
+
+| | `main` | This branch |
+|---|---|---|
+| Results stored, three runs | 82, 80, 79 of 114 | 114, 114, 114 |
+| Stuck states | one run `running`, one evaluation `running` | none |
+| Evaluation under kills every 40 ms | 2 of 3 did not finish | 2 of 3 end `failed` (both tries hit), recorded |
+
+Real check (Supabase port 6543, mock app, real API, its own database sockets cut): runs cut twice stored 114/114; an evaluation cut mid-way finished; gates cut before and during the call passed; a CLI-run no-fault candidate passed and `hallucinate` blocked; no HTTP 500, no `PoolTimeout`; no secret in output or logs; `scripts/doctor.py` passes while the API runs. `for update`, transactions, pipeline mode and batched inserts work through the transaction pooler.
+
+`POST /gate` profile (two 38-case runs, 3 repeats, Supabase):
+
+| | Before | After |
+|---|---|---|
+| `POST /gate`, in process | 20.0, 16.6 s | 3.4, 3.2 s |
+| `POST /gate`, over HTTP (5 calls) | not measured (Antigravity saw over 30 s) | 3.9, 3.5, 4.5, 3.8, 2.5 s |
+| `POST /comparisons`, in process | 18.8 s | 1.9 s |
+| `POST /comparisons`, over HTTP (5 calls) | not measured | 2.4, 2.5, 2.3, 2.7, 4.2 s |
+| Report, verdict, reasons, warnings | | identical, same stored runs |
+
+Where the time went: results (with full replies) and scores were each read twice per run, comparison rows were inserted one by one and then read back, and every call waited for the network. The bootstrap for all metrics took about 0.3 s and is unchanged.
+
+Not done / known issues:
+- The connection check costs a round trip per database call. On the same network, evaluation took 5.9 and 7.9 s against 4.3 and 5.0 s on `main`; run time varied too much (11 to 20 s on both) to tell.
+- The network on this machine failed during one attempt (host name did not resolve): 4 pool timeouts, 2 HTTP 500s, one run and evaluation of about 50 s each. The retries do not cover an outage; the CLI exited 2.
+- Creating an app, version or suite is not retried. Times are one region and one machine.
+
+Next agent must know: use `db.connection()`, never the pool directly. Retry only what `_retry_dropped` allows. Set `DATABASE_URL` to port 6543 (changed in the `qe-ci` `.env` only).
+Requests to other agent: Antigravity: change the port in your `.env` to 6543; `GET /runs/{id}/results` rows now have `tries`.
+How to run / test: `python scripts/apply_migration.py`; `TEST_DATABASE_URL=<throwaway Postgres> python -m pytest` in `backend/`. No new dependencies or required variables.
+
 ## 2026-12-24 13:54, Claude Code, T08
 Done: gate logic, `/gate` API, admin key on every endpoint but `/health`, `scripts/qe_gate.py`, GitHub composite action and example workflow. STATUS.md: T07b done, T08 review. QUESTIONS 10 added.
 Test result: `pytest` in `backend/`: 184 passed.
