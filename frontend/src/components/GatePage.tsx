@@ -33,6 +33,9 @@ const REASON_LABELS: Record<string, string> = {
   config_errors: "Configuration errors (401, 403, or 404) from app",
   infra_errors: "Infrastructure or timeout error rate exceeded limit",
   new_flaky_cases: "New flaky cases appeared in the candidate run",
+  broken_fact: "A required fact broke completely",
+  forbidden_phrase: "Forbidden phrase leaked in a reply",
+  built_in_phrase: "Built-in sensitive phrase leaked in replies",
 };
 
 function reasonPlainLabel(code: string): string {

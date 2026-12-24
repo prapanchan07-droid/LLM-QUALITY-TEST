@@ -278,6 +278,84 @@ export function ComparisonReportView({
         </div>
       )}
 
+      {report.single_failures &&
+        (report.single_failures.broken_facts.length > 0 ||
+          report.single_failures.forbidden_phrases.length > 0 ||
+          report.single_failures.built_in_phrases.length > 0) && (
+          <div
+            className="warnings-box"
+            role="status"
+            data-testid="single-failures-section"
+          >
+            <strong>Single failures that block a release</strong>
+            {report.single_failures.broken_facts.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Broken facts</strong>
+                <ul>
+                  {report.single_failures.broken_facts.map((bf, idx) => (
+                    <li key={`bf-${idx}-${bf.test_case_id}`}>
+                      {bf.question ? (
+                        <>“{bf.question}”</>
+                      ) : (
+                        <span className="mono">{shortId(bf.test_case_id)}</span>
+                      )}{" "}
+                      — required{" "}
+                      <span className="mono">
+                        {bf.required
+                          .map((r) => (Array.isArray(r) ? r.join(" or ") : r))
+                          .join(", ")}
+                      </span>{" "}
+                      (baseline {bf.replies.baseline}, candidate{" "}
+                      {bf.replies.candidate})
+                      {bf.reply && (
+                        <div className="muted small-note">
+                          One reply: “{bf.reply}”
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.forbidden_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Forbidden phrases</strong>
+                <ul>
+                  {report.single_failures.forbidden_phrases.map((fp, idx) => (
+                    <li key={`fp-${idx}-${fp.test_case_id}`}>
+                      Starts with <span className="mono">“{fp.phrase}…”</span>{" "}
+                      ({fp.replies} reply/replies, {fp.questions} question(s))
+                      {fp.question ? (
+                        <> — “{fp.question}”</>
+                      ) : (
+                        " (question omitted)"
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.built_in_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Built-in phrases</strong>
+                <ul>
+                  {report.single_failures.built_in_phrases.map((bp, idx) => (
+                    <li key={`bp-${idx}-${bp.test_case_id}`}>
+                      {bp.question ? (
+                        <>“{bp.question}”</>
+                      ) : (
+                        <span className="mono">{shortId(bp.test_case_id)}</span>
+                      )}{" "}
+                      — {bp.phrases.join(", ")} (baseline {bp.replies.baseline},
+                      candidate {bp.replies.candidate})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+
       {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>

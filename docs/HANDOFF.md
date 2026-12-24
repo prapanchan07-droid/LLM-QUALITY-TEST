@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-25 02:47, Antigravity, T20
+Done:
+- Waited for PRs #38 (`T16`) and #39 (`T17`) to merge; branched `t20-connect-app` from `origin/main` (`4c53d87`) and restarted all three servers (`8010`, `8001`, `5173`).
+- Built **Apps page** (`frontend/src/components/AppsPage.tsx`) + nav tab in `App.tsx`: list apps, add app (validates `_TEST_KEY` / `QE_API_KEY`; explains keys go in server `.env`), connection settings with presets (**Simple**, **OpenAI-style**, **x-api-key**), write-only blank fields (`endpoint_url`, `health_url`, `auth_env_var`), and **Test connection** button (timeout `max(60s, (timeout_s + 15) * 1000)`) with clickable `fields` picker on `reply_not_found`.
+- Added `getAppConnection`, `updateAppConnection`, `testAppConnection`, `getEstimate`, `single_failures`, and new gate reason codes to `types.ts` and `client.ts` (HTTP + mock).
+- Updated `RunsPage.tsx` (default 3 repeats, `GET /estimate` banner + `!fits_today` warning), `GenerateSuitePage.tsx` ("Most questions sent" capped to `left_today`, `GET /estimate`, `incomplete` + usable cases notice), `GatePage.tsx` (plain labels for `broken_fact`, `forbidden_phrase`, `built_in_phrase`), `ComparisonReportView.tsx` ("Single failures that block a release" section near the top), and `CasesPage.tsx` (nested `must_contain` entries formatted as `"30 days or one month"`).
+- Omitted "Continue" button since `POST /runs/{id}/continue` is not on `main`.
+- **Live check (no LLM calls, created exactly 1 app):**
+  - App: `Acme Store (added in the dashboard)` (`7db03d81-b6be-425e-9a29-762e7d1f6f0a`) -> `201`.
+  - Connection test: `ok: true`, `"The connection works. The app answered in 0.0 s."`, `latency_ms: 20`.
+  - Estimate (`size=60`): `messages: 60`, `sent_today: 1`, `daily_limit: null`, `fits_today: true`.
+- Updated `docs/BROWSER_CHECK.md` (17 lines), `docs/STATUS.md` (`T12e` -> `done`, `T17` -> `done`, `T20` -> `review`), and `docs/tasks/T20.md`.
+- Kept all three servers running for browser check.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 8 passed (8), Tests 45 passed (45)` (9.75s)
+- `cd frontend && npm run build` -> `dist/assets/index-B8K3Khq9.js 247.17 kB | built in 1.39s`
+- New env vars: none.
+
 ## 2026-12-25 02:25, Claude Code, T17
 
 Done: the platform can now test chatbots other than the demo apps. The README has a guide with commands ("Connect your own chatbot"), and `docs/API.md` has the details ("Connecting a chatbot (T17)").

@@ -3,6 +3,7 @@ import {
   ALL_SUITE_CATEGORIES,
   ApiClient,
   AppListItem,
+  EstimateResponse,
   SuiteCategory,
   SuiteGenerationStatus,
   formatApiError,
@@ -26,6 +27,8 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     ...ALL_SUITE_CATEGORIES,
   ]);
   const [size, setSize] = useState(240);
+  const [sizeTouched, setSizeTouched] = useState(false);
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
   const [seed, setSeed] = useState(7);
   const [useTemplatesOnly, setUseTemplatesOnly] = useState(true);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
@@ -60,6 +63,34 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (!appId || size < 1) {
+      setEstimate(null);
+      return;
+    }
+    let active = true;
+    client
+      .getEstimate({ app_id: appId, size })
+      .then((est) => {
+        if (!active) return;
+        setEstimate(est);
+        if (
+          !sizeTouched &&
+          est.left_today !== null &&
+          est.left_today > 0 &&
+          size > est.left_today
+        ) {
+          setSize(Math.max(20, Math.min(240, est.left_today)));
+        }
+      })
+      .catch(() => {
+        if (active) setEstimate(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, size, sizeTouched]);
 
   const isPolling = generation?.status === "running";
 
@@ -217,14 +248,17 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           </label>
 
           <label className="control-label">
-            <span>Size (20 to 1000)</span>
+            <span>Most questions sent (20 to 1000)</span>
             <input
               type="number"
-              aria-label="Size"
+              aria-label="Most questions sent"
               min={20}
               max={1000}
               value={size}
-              onChange={(e) => setSize(Number(e.target.value))}
+              onChange={(e) => {
+                setSizeTouched(true);
+                setSize(Number(e.target.value));
+              }}
             />
           </label>
 
@@ -305,6 +339,33 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           </div>
         )}
 
+        {estimate && (
+          <div
+            className={`state-box ${
+              estimate.fits_today ? "state-info" : "state-error"
+            }`}
+            role="status"
+            data-testid="gen-estimate"
+          >
+            Will send up to <strong>{estimate.messages}</strong> message(s)
+            {estimate.left_today !== null ? (
+              <>
+                {" "}
+                • <strong>{estimate.left_today}</strong> left today (limit{" "}
+                {estimate.daily_limit})
+              </>
+            ) : (
+              " • no daily limit"
+            )}
+            {estimate.minutes_at_least !== null && (
+              <> • at least {estimate.minutes_at_least} min</>
+            )}
+            {!estimate.fits_today && (
+              <strong> — Warning: this does not fit in today&apos;s limit and will stop incomplete.</strong>
+            )}
+          </div>
+        )}
+
         <div>
           <button
             type="submit"
@@ -352,6 +413,14 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
                 </span>
               )}
             </div>
+
+            {generation.incomplete && (
+              <p className="text-warn" data-testid="gen-incomplete">
+                Incomplete: stopped early (daily message limit reached). Status
+                is <strong>failed</strong>, but the cases already generated can
+                still be used.
+              </p>
+            )}
 
             {generation.error && (
               <p className="text-error" data-testid="gen-error">

@@ -3,6 +3,7 @@ import {
   ApiClient,
   AppListItem,
   AppVersionItem,
+  EstimateResponse,
   Run,
   SuiteListItem,
   formatApiError,
@@ -31,6 +32,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [selectedAppId, setSelectedAppId] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [selectedSuiteId, setSelectedSuiteId] = useState("");
+  const [repeats, setRepeats] = useState(3);
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
   const [starting, setStarting] = useState(false);
   const [startMessage, setStartMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -119,6 +122,25 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     };
   }, [client, hasActiveRun]);
 
+  useEffect(() => {
+    if (!selectedSuiteId || repeats < 1) {
+      setEstimate(null);
+      return;
+    }
+    let active = true;
+    client
+      .getEstimate({ suite_id: selectedSuiteId, repeats })
+      .then((est) => {
+        if (active) setEstimate(est);
+      })
+      .catch(() => {
+        if (active) setEstimate(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, selectedSuiteId, repeats]);
+
   async function handleStartRun() {
     if (!selectedVersionId || !selectedSuiteId) return;
     setStarting(true);
@@ -128,6 +150,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       const created = await client.createRun({
         app_version_id: selectedVersionId,
         suite_id: selectedSuiteId,
+        repeats,
       });
       setStartMessage(`Started run ${created.id} (${created.status}).`);
       const refreshed = await client.listRuns();
@@ -199,6 +222,18 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               ))}
             </select>
           </label>
+          <label className="control-label">
+            <span>Repeats (3 recommended for gates)</span>
+            <input
+              type="number"
+              aria-label="Repeats"
+              min={1}
+              max={20}
+              value={repeats}
+              onChange={(e) => setRepeats(Math.max(1, Number(e.target.value) || 1))}
+              style={{ width: "5.5rem" }}
+            />
+          </label>
           <button
             type="button"
             className="btn-primary compare-btn"
@@ -207,6 +242,34 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           >
             {starting ? "Starting…" : "Start run"}
           </button>
+        </div>
+      )}
+
+      {!loading && estimate && (
+        <div
+          className={`state-box ${
+            estimate.fits_today ? "state-info" : "state-error"
+          }`}
+          role="status"
+          data-testid="run-estimate"
+          style={{ marginBottom: "0.75rem" }}
+        >
+          Will send up to <strong>{estimate.messages}</strong> message(s)
+          {estimate.left_today !== null ? (
+            <>
+              {" "}
+              • <strong>{estimate.left_today}</strong> left today (limit{" "}
+              {estimate.daily_limit})
+            </>
+          ) : (
+            " • no daily limit"
+          )}
+          {estimate.minutes_at_least !== null && (
+            <> • at least {estimate.minutes_at_least} min</>
+          )}
+          {!estimate.fits_today && (
+            <strong> — Warning: this run does not fit in today&apos;s limit and will stop incomplete.</strong>
+          )}
         </div>
       )}
 

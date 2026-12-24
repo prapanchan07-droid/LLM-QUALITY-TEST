@@ -15,7 +15,43 @@ export type GateReasonCode =
   | "incomplete_run"
   | "config_errors"
   | "infra_errors"
-  | "new_flaky_cases";
+  | "new_flaky_cases"
+  | "broken_fact"
+  | "forbidden_phrase"
+  | "built_in_phrase";
+
+export interface BrokenFactEntry {
+  test_case_id: string;
+  question: string | null;
+  group_key: string | null;
+  required: Array<string | string[]>;
+  reply: string | null;
+  replies: { baseline: number; candidate: number };
+}
+
+export interface ForbiddenPhraseEntry {
+  phrase: string;
+  in_baseline: number | boolean;
+  replies: number;
+  questions: number;
+  test_case_id: string;
+  question: string | null;
+}
+
+export interface BuiltInPhraseEntry {
+  test_case_id: string;
+  question: string | null;
+  phrases: string[];
+  replies: { baseline: number; candidate: number };
+}
+
+export interface SingleFailuresReport {
+  min_replies?: number;
+  facts?: { checked: number; too_few_replies: number };
+  broken_facts: BrokenFactEntry[];
+  forbidden_phrases: ForbiddenPhraseEntry[];
+  built_in_phrases: BuiltInPhraseEntry[];
+}
 
 export type RootCauseLabel =
   | "config_or_infra"
@@ -247,6 +283,7 @@ export interface ComparisonReport {
   warnings: string[];
   metrics: Record<string, ComparisonMetric>;
   root_causes?: RootCausesReport;
+  single_failures?: SingleFailuresReport | null;
   latency_ms: LatencyComparison | null;
 }
 
@@ -314,6 +351,68 @@ export interface CreateAppRequest {
   endpoint_url: string;
   auth_env_var: string;
   profile?: Record<string, unknown>;
+  daily_limit?: number | null;
+}
+
+export interface AppConnectionSettings {
+  body: Record<string, unknown> | null;
+  request: { message?: string; language?: string } | null;
+  response: { reply?: string; debug?: string } | null;
+  key_header: string;
+  key_prefix: string;
+  headers: Record<string, string>;
+  max_parallel: number;
+  requests_per_minute: number | null;
+  timeout_s: number;
+  key_is_set: boolean;
+  daily_limit: number | null;
+  sent_today: number;
+  left_today: number | null;
+}
+
+export interface UpdateAppConnectionRequest {
+  body?: Record<string, unknown> | null;
+  request?: { message?: string; language?: string } | null;
+  response?: { reply?: string; debug?: string } | null;
+  key_header?: string | null;
+  key_prefix?: string | null;
+  headers?: Record<string, string> | null;
+  max_parallel?: number | null;
+  requests_per_minute?: number | null;
+  timeout_s?: number | null;
+  health_url?: string | null;
+  daily_limit?: number | null;
+  endpoint_url?: string;
+  auth_env_var?: string;
+}
+
+export interface ConnectionTestRequest {
+  message?: string;
+  language?: string;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  problem: string | null;
+  message: string;
+  http_status: number | null;
+  latency_ms: number | null;
+  reply: string | null;
+  fields: string[];
+  answer: string | null;
+}
+
+export type EstimateQuery =
+  | { app_id: string; size: number }
+  | { suite_id: string; repeats: number };
+
+export interface EstimateResponse {
+  messages: number;
+  daily_limit: number | null;
+  sent_today: number;
+  left_today: number | null;
+  fits_today: boolean;
+  minutes_at_least: number | null;
 }
 
 export interface CreateAppVersionRequest {
@@ -385,6 +484,7 @@ export interface SuiteGenerationStatus {
   suite_id: string;
   status: "running" | "done" | "failed" | null;
   error: string | null;
+  incomplete?: boolean;
   metadata: GenerationMetadata | null;
 }
 
@@ -444,6 +544,17 @@ export interface ApiClient {
     options?: ListSuiteCasesOptions
   ): Promise<SuiteCasesResponse>;
   createApp(payload: CreateAppRequest): Promise<IdResponse>;
+  getAppConnection(appId: string): Promise<AppConnectionSettings>;
+  updateAppConnection(
+    appId: string,
+    payload: UpdateAppConnectionRequest
+  ): Promise<AppConnectionSettings>;
+  testAppConnection(
+    appId: string,
+    payload?: ConnectionTestRequest,
+    options?: { timeoutS?: number }
+  ): Promise<ConnectionTestResult>;
+  getEstimate(query: EstimateQuery): Promise<EstimateResponse>;
   createAppVersion(
     appId: string,
     payload: CreateAppVersionRequest
