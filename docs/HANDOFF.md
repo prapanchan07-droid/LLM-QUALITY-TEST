@@ -106,6 +106,23 @@ How to run / test:
 - `cd frontend && npm run build` -> `dist/assets/index-BeculaNG.js 201.56 kB | built in 890ms`
 - New env vars: none.
 
+## 2026-12-24 19:46, Claude Code, T11 (in progress)
+
+Done: `scripts/calibrate_judge.py` and `backend/app/judge/calibration.py` (fixed RAGTruth sample, metrics, resumable runs), `docs/JUDGE_CALIBRATION.md` with the method and a proposed gate rule (Q12). A Gemini 429 now says which quota was hit. T06b flipped to done.
+
+Test result: `pytest` in `backend/`: 245 passed, 14 skipped (they need `TEST_DATABASE_URL`; CI runs them).
+
+Not done / known issues:
+- **There are no calibration numbers yet.** The free tier allows 20 requests a day for `gemini-3.6-flash` (`GenerateRequestsPerDayPerProjectPerModel-FreeTier=20`), and today's were used by other tasks. The calibration needs at least 90, so about 5 days.
+- This limit also explains the 429 answers in T06 and T06b.
+- The judge prompt is unchanged (`judge-1`), so the `wrong_chunk` check was not repeated.
+
+Next agent must know: run `python scripts/calibrate_judge.py` once a day, from the same folder, because progress is in the git-ignored `backend/.calibration/`. Other use of `gemini-3.6-flash` slows it down. Exit code 3 means that kappa on the dev set is under 0.6 and the prompt needs a decision. Never tune on the test set.
+
+Update 20:42: tried again with `--max-calls 400`. The daily quota stopped it after 5 s (not the 400 cap): 0 verdicts stored, 4 of 400 requests used, all refused. `docs/JUDGE_CALIBRATION.md` proposes a smaller sample, which a person must approve. The three `.env` files use port 5432 again, and `scripts/doctor.py` gets a working database there.
+
+How to run / test: `python scripts/calibrate_judge.py --report` prints the results so far.
+
 ## 2026-12-24 18:47, Claude Code, T06b
 
 Done: cluster bootstrap over groups of paraphrased cases (Q11 resolved), migration 007 (`test_cases.group_key`, applied to Supabase and backfilled), group warnings in `suite-review.md`, database timeouts with a 503, and a fix for `scripts/qe_gate.py` losing its connection. T06 flipped to done.

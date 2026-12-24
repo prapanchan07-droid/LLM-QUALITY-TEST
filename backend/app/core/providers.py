@@ -2,6 +2,7 @@
 register it in PROVIDERS, then list it in models.yaml."""
 
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -63,6 +64,25 @@ def _schema_instruction(schema: dict) -> str:
     return "Reply with only a JSON value matching this JSON Schema:\n" + json.dumps(schema)
 
 
+def _quota(response: httpx.Response) -> tuple[str, float | None]:
+    """Which quota a Google 429 names, and the wait it asks for. Only the
+    quota's id, its number and the delay are taken from the body."""
+    names, delay = [], None
+    try:
+        for detail in response.json()["error"]["details"]:
+            for violation in detail.get("violations", []):
+                quota = re.fullmatch(r"[\w-]{1,100}", str(violation.get("quotaId", "")))
+                value = re.fullmatch(r"\d{1,12}", str(violation.get("quotaValue", "")))
+                if quota:
+                    names.append(quota[0] + (f"={value[0]}" if value else ""))
+            wait = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(detail.get("retryDelay", "")))
+            if wait:
+                delay = float(wait[1])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass  # not Google's error format
+    return (f" ({', '.join(dict.fromkeys(names))})" if names else ""), delay
+
+
 def _post(name: str, url: str, headers: dict, body: dict) -> dict:
     # Error messages carry no headers or bodies, so keys cannot leak into logs.
     try:
@@ -75,8 +95,12 @@ def _post(name: str, url: str, headers: dict, body: dict) -> dict:
             retry_after = float(response.headers.get("retry-after", ""))
         except ValueError:
             retry_after = None
+        quota = ""
+        if status == 429:
+            quota, delay = _quota(response)
+            retry_after = delay if retry_after is None else retry_after
         raise ProviderError(
-            f"{name}: HTTP {status}",
+            f"{name}: HTTP {status}{quota}",
             retryable=status in (408, 429) or status >= 500,
             retry_after=retry_after,
         )

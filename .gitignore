@@ -29,5 +29,8 @@ Thumbs.db
 suite-review*.md
 !docs/suite-reviews/*.md
 
+# RAGTruth download and progress of scripts/calibrate_judge.py
+.calibration/
+
 # llm_client cache and budget counter
 .llm_cache/
