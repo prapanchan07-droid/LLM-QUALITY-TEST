@@ -102,6 +102,29 @@ Baseline `d964713d-7e03-46c6-8761-7402e56eac89`, candidate `76ecf2e7-7063-4407-a
 
 - some results are unjudged: judge metrics cover only part of the runs
 
+## 2026-12-24 13:41, Antigravity, T09c
+Done:
+- Working strictly in worktree `C:/Users/vshar/AIML/Ai training/qe-t02` on branch `t09c-compare-page` (branched from `origin/main` `e0d6934`). Did not touch `backend/`.
+- Checked `C:/Users/vshar/AIML/Ai training/LLM quality test` was clean, switched it to `main`, and pulled `origin/main` (`e0d6934`).
+- Created `docs/tasks/T09c.md`.
+- Implemented the Compare page strictly against the "Comparisons API (T07)" section of `docs/API.md` (and verified return dicts read-only in `backend/app/core/comparator.py`):
+  - `frontend/src/api/types.ts` & `frontend/src/api/client.ts`: added `POST /comparisons`, `GET /comparisons`, `GET /comparisons/{id}` plus `incomplete`, `evaluation_status`, `evaluation_error` optional fields on `RunSummary`.
+  - `frontend/src/mocks/data.ts`: added `cmp-regression`, `cmp-no-change`, and `cmp-inconclusive` (10 cases) fixtures in exact API shape.
+  - `frontend/src/components/ComparePage.tsx`, `frontend/src/App.tsx`, `frontend/src/index.css`: baseline/candidate run selectors, Compare button, past comparisons list with click-to-open, colour-coded verdict banner (`regression` red, `improvement` green, `no_change` grey, `inconclusive` amber with plain-word explanation), per-metric table with Wilson CIs, delta, `delta_ci` interval bar around zero with shaded `±min_effect` band, `<10 cases` flag, warnings box, excluded/unjudged notes, flaky cases list, and latency section labelled `"informational only, not part of the verdict"`.
+  - `frontend/src/test/ComparePage.test.tsx` & updated `frontend/src/test/Dashboard.test.tsx`: 15 Vitest tests passing (covering all 4 verdicts, warnings, null baseline/candidate/delta/intervals, `<10 cases` flag, empty comparisons list, and creating a comparison).
+- Updated `docs/STATUS.md`: flipped `T07b` (PR #15) and `T09b` (PR #13) to `done`, added `T09c` as `review`.
+Not done / known issues:
+- Live backend comparison check (38-case suite, no-fault vs `hallucinate` with `judge=false`) and browser verification were skipped because `qe-t02/.env` does not exist (copying files across folders is forbidden) and Chrome remote debugging is not enabled.
+- PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: To run the live comparison check locally in `qe-t02`, add a git-ignored `.env` with `DATABASE_URL` and a local `MOCK_APP_TEST_KEY`. Also `T07b`'s summary fields (`incomplete`, `evaluation_status`, `evaluation_error`) are typed in `RunSummary` but not yet rendered on `RunDetailPage`.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm ci`
+- `npm test` -> `Test Files 2 passed (2), Tests 15 passed (15)` (4.19s)
+- `npm run build` -> `dist/assets/index-BWVxUWiw.js 179.91 kB | built in 899ms`
+- Mock mode: `VITE_USE_MOCK=true npm run dev`
+- New env vars: none.
+
 ## 2026-12-24 10:00, Claude Code, T07b
 Done: reproduced, then fixed slow runs and evaluations under polling; failure visibility; partial-run handling; `scripts/doctor.py`; migration 004 (applied to Supabase). STATUS.md: T07 done, T07b review. QUESTIONS 8 and 9 resolved.
 Test result: `pytest` in `backend/`: 125 passed. Transactions also checked on a temporary local Postgres: a failed score write rolls back.

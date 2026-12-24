@@ -1,0 +1,148 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import App from "../App";
+import { ApiClient, ComparisonReport, createMockApiClient } from "../api";
+import { MOCK_COMPARISONS_BY_ID } from "../mocks/data";
+
+describe("ComparePage", () => {
+  it("renders past comparisons, opens regression verdict, warnings, flaky cases, low-n flag, null metric, and latency note", async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockApiClient()} mockMode />);
+
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    const openBtn = await screen.findByRole("button", {
+      name: "cmp-regression",
+    });
+    await user.click(openBtn);
+
+    const banner = await screen.findByTestId("verdict-banner");
+    expect(banner).toHaveTextContent("Verdict: regression");
+    expect(banner).toHaveClass("verdict-banner-regression");
+
+    const warnings = screen.getByTestId("comparison-warnings");
+    expect(warnings).toHaveTextContent("only one run has judge verdicts");
+    expect(warnings).toHaveTextContent("some results are unjudged");
+
+    expect(screen.getByTestId("excluded-errors-note")).toHaveTextContent(
+      "baseline 0 config_error / 1 infra_error; candidate 1 config_error / 0 infra_error"
+    );
+    expect(screen.getByTestId("unjudged-compare-note")).toHaveTextContent(
+      "baseline 0, candidate 4"
+    );
+
+    // Flaky cases list.
+    expect(screen.getByTestId("flaky-cases-list")).toHaveTextContent(
+      "tc-return-policy-en"
+    );
+
+    // <10 cases flagged.
+    expect(screen.getByTestId("low-n-not_contains")).toHaveTextContent(
+      "(<10 cases)"
+    );
+
+    // Null baseline/candidate/delta/intervals render safely as em dashes.
+    const correctnessRow = screen.getByTestId("compare-metric-correctness");
+    const dashes = within(correctnessRow).getAllByText("—");
+    expect(dashes.length).toBeGreaterThanOrEqual(4);
+
+    // Latency labelled informational only.
+    expect(screen.getByTestId("latency-section")).toHaveTextContent(
+      "informational only, not part of the verdict"
+    );
+  });
+
+  it("renders no_change verdict banner", async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockApiClient()} mockMode />);
+
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    await user.click(
+      await screen.findByRole("button", { name: "cmp-no-change" })
+    );
+
+    const banner = await screen.findByTestId("verdict-banner");
+    expect(banner).toHaveTextContent("Verdict: no_change");
+    expect(banner).toHaveClass("verdict-banner-no_change");
+  });
+
+  it("renders inconclusive verdict with plain-word explanation", async () => {
+    const user = userEvent.setup();
+    render(<App client={createMockApiClient()} mockMode />);
+
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    await user.click(
+      await screen.findByRole("button", { name: "cmp-inconclusive" })
+    );
+
+    const banner = await screen.findByTestId("verdict-banner");
+    expect(banner).toHaveTextContent("Verdict: inconclusive");
+    expect(banner).toHaveClass("verdict-banner-inconclusive");
+    expect(screen.getByTestId("inconclusive-explain")).toHaveTextContent(
+      "too few cases for a verdict (9 scored, 10 needed)"
+    );
+  });
+
+  it("renders improvement verdict banner", async () => {
+    const user = userEvent.setup();
+    const improvementReport: ComparisonReport = {
+      ...MOCK_COMPARISONS_BY_ID["cmp-no-change"],
+      id: "cmp-improvement",
+      verdict: "improvement",
+      metrics: {
+        contains: {
+          ...MOCK_COMPARISONS_BY_ID["cmp-no-change"].metrics.contains,
+          verdict: "improvement",
+          delta: 0.25,
+          delta_ci: [0.12, 0.38],
+        },
+      },
+    };
+    const base = createMockApiClient();
+    const client: ApiClient = {
+      ...base,
+      listComparisons: vi.fn().mockResolvedValue([
+        {
+          id: "cmp-improvement",
+          created_at: improvementReport.created_at,
+          baseline_run_id: improvementReport.baseline_run_id,
+          candidate_run_id: improvementReport.candidate_run_id,
+          verdict: "improvement",
+        },
+      ]),
+      getComparison: vi.fn().mockResolvedValue(improvementReport),
+    };
+
+    render(<App client={client} />);
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+    await user.click(
+      await screen.findByRole("button", { name: "cmp-improvement" })
+    );
+
+    const banner = await screen.findByTestId("verdict-banner");
+    expect(banner).toHaveTextContent("Verdict: improvement");
+    expect(banner).toHaveClass("verdict-banner-improvement");
+  });
+
+  it("shows empty comparisons list state and runs a new comparison", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const listSpy = vi
+      .spyOn(base, "listComparisons")
+      .mockResolvedValueOnce([]);
+    const createSpy = vi.spyOn(base, "createComparison");
+
+    render(<App client={base} mockMode />);
+    await user.click(screen.getByRole("button", { name: "Compare" }));
+
+    expect(await screen.findByText("No comparisons yet.")).toBeInTheDocument();
+
+    // Two buttons match "Compare" (nav + submit): target the submit button specifically.
+    const buttons = screen.getAllByRole("button", { name: "Compare" });
+    await user.click(buttons[buttons.length - 1]);
+
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalled();
+    expect(await screen.findByTestId("verdict-banner")).toBeInTheDocument();
+  });
+});

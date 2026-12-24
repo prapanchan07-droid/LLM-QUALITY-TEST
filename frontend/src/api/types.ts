@@ -1,5 +1,11 @@
 export type RunStatus = "pending" | "running" | "completed" | "failed";
 
+export type ComparisonVerdict =
+  | "regression"
+  | "improvement"
+  | "no_change"
+  | "inconclusive";
+
 export type ScoreMetric =
   | "non_empty"
   | "contains"
@@ -78,6 +84,92 @@ export interface RunSummary {
   overall: MetricSummary;
   excluded: ExcludedCounts;
   unjudged: number;
+  incomplete?: boolean;
+  evaluation_status?: "running" | "done" | "failed" | null;
+  evaluation_error?: string | null;
+}
+
+export interface ComparisonListItem {
+  id: string;
+  created_at: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  verdict: ComparisonVerdict;
+}
+
+export interface CreateComparisonRequest {
+  baseline_run_id: string;
+  candidate_run_id: string;
+  min_effect?: number;
+  confidence?: number;
+}
+
+export interface MetricSideStats {
+  passed: number;
+  total: number;
+  pass_rate: number;
+  ci: [number, number];
+}
+
+export interface ComparisonCaseRow {
+  test_case_id: string;
+  baseline_pass_fraction: number;
+  candidate_pass_fraction: number;
+  flaky_in: string[];
+}
+
+export interface ComparisonMetric {
+  verdict: ComparisonVerdict;
+  cases_scored: number;
+  attempts: { baseline?: number; candidate?: number };
+  baseline: MetricSideStats | null;
+  candidate: MetricSideStats | null;
+  delta: number | null;
+  delta_ci: [number, number] | null;
+  z_interval: [number, number] | null;
+  delta_including_flaky: number | null;
+  flaky_cases: string[];
+  note: string | null;
+  cases: ComparisonCaseRow[];
+}
+
+export interface LatencyStat {
+  baseline_ms: number;
+  candidate_ms: number;
+  delta_ms: number;
+  delta_ci_ms: [number, number];
+}
+
+export interface LatencyComparison {
+  cases: number;
+  median: LatencyStat;
+  p95: LatencyStat;
+}
+
+export interface ComparisonReport {
+  id: string;
+  created_at: string;
+  baseline_run_id: string;
+  candidate_run_id: string;
+  verdict: ComparisonVerdict;
+  min_effect: number;
+  confidence: number;
+  cases_compared: number;
+  excluded: {
+    baseline: ExcludedCounts;
+    candidate: ExcludedCounts;
+  };
+  unjudged: {
+    baseline: number;
+    candidate: number;
+  };
+  judges: {
+    baseline: string[];
+    candidate: string[];
+  };
+  warnings: string[];
+  metrics: Record<string, ComparisonMetric>;
+  latency_ms: LatencyComparison | null;
 }
 
 export interface IdResponse {
@@ -131,4 +223,7 @@ export interface ApiClient {
   ): Promise<EvaluateRunResponse>;
   getRunScores(runId: string): Promise<ScoreRow[]>;
   getRunSummary(runId: string): Promise<RunSummary>;
+  createComparison(payload: CreateComparisonRequest): Promise<ComparisonReport>;
+  listComparisons(limit?: number): Promise<ComparisonListItem[]>;
+  getComparison(comparisonId: string): Promise<ComparisonReport>;
 }

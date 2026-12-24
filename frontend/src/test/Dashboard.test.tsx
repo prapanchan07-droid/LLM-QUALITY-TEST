@@ -182,11 +182,15 @@ describe("LLM QE Dashboard", () => {
     });
   });
 
-  it("renders the placeholder Compare page", async () => {
+  it("navigates to the Compare page", async () => {
     const user = userEvent.setup();
     render(<App client={createMockApiClient()} />);
 
     await user.click(screen.getByRole("button", { name: "Compare" }));
-    expect(screen.getByText("Comparison arrives with T07")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Compare" })
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Baseline run")).toBeInTheDocument();
+    expect(screen.getByLabelText("Candidate run")).toBeInTheDocument();
   });
 });
