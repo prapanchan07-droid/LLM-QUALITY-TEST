@@ -22,7 +22,7 @@ Done:
 Not done / known issues:
 - **Browser check & screenshots blocked:** Chrome remote debugging was not enabled (`ENOENT: C:\Users\vshar\AppData\Local\Google\Chrome\User Data\DevToolsActivePort`). Could not inspect the rendered UI or save screenshots to `docs/screenshots/`. Once Chrome remote debugging is enabled (`chrome://inspect/#remote-debugging`), re-run the browser checks.
 - **No scores persisted after `evaluate?judge=false`:** Both `GET /runs/f9e3b0a8-ff85-4e25-978f-f679e20c9870/summary` and `GET /runs/1a4ab3db-4783-4c89-a8ef-2f50434a8bcd/summary` still returned `evaluated: false, metrics: {}, overall: {passed: 0, failed: 0, pass_rate: null}` even ~2 minutes after `202 Accepted`.
-Next agent must know: PR #13 is not merged; waiting for review/approval after CI completes. `.env` was not modified or printed.
+Next agent must know: PR #13 is not merged; waiting for review/approval after CI completes. `.env` was not modified or printed. A worktree's `.env` needs its own `MOCK_APP_TEST_KEY` (a random value, git-ignored, never printed).
 Requests to other agent:
 - Investigate `backend/app/core/repository.py` / `runner.py` pool sizing: live run `f9e3b0a8-ff85-4e25-978f-f679e20c9870` failed mid-run with `PoolTimeout` against Supabase.
 - Investigate why `POST /runs/{id}/evaluate?judge=false` returned `202` on a `failed` run (`f9e3b0a8-ff85-4e25-978f-f679e20c9870`) instead of `409`, and why both evaluated runs (`f9e3b0a8-ff85-4e25-978f-f679e20c9870` and completed `1a4ab3db-4783-4c89-a8ef-2f50434a8bcd`) remained `evaluated: false` with no scores and no error logged.
