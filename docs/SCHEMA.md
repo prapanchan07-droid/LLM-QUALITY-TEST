@@ -2,11 +2,11 @@
 
 Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`; `backend/migrations/003_comparison_reports.sql` adds `comparison_reports` and `comparisons.report_id`; `backend/migrations/004_run_reliability.sql` adds evaluation columns and `expected_results` to `runs`.
 
-All tables except `jobs` have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
+All tables except `jobs` and `app_usage` have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
 
 | Table | Columns | Relations and constraints |
 |-------|---------|---------------------------|
-| `apps` | name text, endpoint_url text, auth_type text (default `bearer`), auth_env_var text, profile jsonb | `auth_env_var` holds the NAME of the environment variable with the test key (uppercase identifier), never the key |
+| `apps` | name text, endpoint_url text, auth_type text (default `bearer`), auth_env_var text, profile jsonb; from 010: daily_limit integer (nullable) | `auth_env_var` holds the NAME of the environment variable with the test key (uppercase identifier), never the key. `profile.http` holds the connection settings (`docs/API.md`), `profile.forbidden` more forbidden phrases. `daily_limit` null: 100 a day, or none if the address is on localhost |
 | `app_versions` | app_id uuid, label text, notes text | app_id -> apps; unique (app_id, label) |
 | `test_suites` | app_id uuid, name text, pack text; from 006: metadata jsonb, generation_status text (`running`, `done`, `failed`), generation_error text | app_id -> apps |
 | `test_cases` | suite_id uuid, category text, input jsonb, expected jsonb, tags text[]; from 006: excluded boolean not null default false, suspect_reason text; from 007: group_key text (nullable: the fact or template a case rephrases) | suite_id -> test_suites |
@@ -16,10 +16,13 @@ All tables except `jobs` have `id uuid` (primary key, `gen_random_uuid()`) and `
 | `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean; from 003: report_id uuid | both -> runs (run_a baseline, run_b candidate); report_id -> comparison_reports. No row for a metric with no comparable case |
 | `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result; from T12a it holds `root_causes` |
 | `gate_verdicts` | comparison_set jsonb, verdict text, reasons jsonb | verdict is `pass` or `block` |
+| `app_usage` (010) | app_id uuid, day date (UTC), sent int, granted int, next_at timestamptz | primary key app_id -> apps. At most one row per app: the messages sent to it on `day`. `next_at` is when the next one may go (`requests_per_minute`); `granted` belongs to the last claim |
 | `jobs` (009) | kind text (`run`, `evaluation`, `generation`), target_id uuid (the run, or the suite being generated), beat_at timestamptz | primary key (kind, target_id), no foreign key. One row per unfinished job, written and removed together with its status. `beat_at` is its last sign of life |
 
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
 
 `comparison_reports.report.root_causes` (T12a) holds `baseline`, `candidate` and `change` (failed cases per label), `grew_most`, and `cases` with a `root_cause` for every failed case. Labels: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`, `config_or_infra`. The rules are in `docs/API.md`. They are computed from `scores`, `results.error` and `test_cases.category`, so no migration was needed. Older reports do not have the key; comparing the same runs again adds it.
+
+**Counting messages (010).** A job claims its messages before it sends them, with one `insert ... on conflict do update` that returns how many it may send. Two servers that claim at the same time wait for each other's row, so `sent` never passes the limit. An app without a limit and without a pace is counted once, when a job ends.
 
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
