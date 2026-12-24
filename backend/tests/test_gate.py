@@ -297,3 +297,56 @@ def test_idle_connections_are_dropped_before_the_server_closes_them():
     assert cli.KEEPALIVE_SECONDS < 5
     pool = cli.Api("http://127.0.0.1:1").http._transport._pool
     assert pool._keepalive_expiry == cli.KEEPALIVE_SECONDS
+
+
+# --- scores of different rule versions (T12b)
+
+def age(repo, run_id, version=1):
+    for score in repo.list_scores(run_id):
+        score["rule_version"] = version
+
+
+@pytest.mark.parametrize("old", ["baseline", "candidate"])
+def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
+    repo = setup[0]
+    runs = {"baseline": make_run(setup), "candidate": make_run(setup, "wrong_language")}
+    age(repo, runs[old])
+    post = lambda **policy: TestClient(platform_app).post("/gate", json={
+        "baseline_run_id": runs["baseline"], "candidate_run_id": runs["candidate"],
+        "policy": policy}).json()
+
+    body = post()
+
+    comparison = body["comparison"]
+    assert comparison["verdict"] == "inconclusive"
+    assert {m["verdict"] for m in comparison["metrics"].values()} == {"inconclusive"}
+    assert {m["note"] for m in comparison["metrics"].values()} == {
+        "scored with different rule versions"}
+    assert comparison["metrics"]["language"]["delta"] < 0  # the numbers stay visible
+    assert not any(row["significant"] for row in repo.comparisons.values())
+    assert body["verdict"] == "block"
+    assert [r["code"] for r in body["reasons"]] == ["inconclusive"]
+    text = cli.as_text(body)
+    assert text.count("different versions of the rules") == 1 and "evaluate both again" in text
+    # Allowed by the policy, but never silent.
+    for action in ("warn", "pass"):
+        allowed = post(on_inconclusive=action)
+        assert allowed["verdict"] == "pass"
+        assert sum("different versions of the rules" in w for w in allowed["warnings"]) == 1
+
+    evaluate_run(repo, runs[old], use_judge=False)
+    again = post()
+    assert [r["metric"] for r in again["reasons"]] == ["language"]
+    assert again["comparison"]["rule_versions"] == {"baseline": [2], "candidate": [2]}
+
+
+def test_two_old_runs_and_old_reports_are_still_comparable(setup):
+    repo = setup[0]
+    base, cand = make_run(setup), make_run(setup)
+    age(repo, base), age(repo, cand)
+    body = TestClient(platform_app).post(
+        "/gate", json={"baseline_run_id": base, "candidate_run_id": cand}).json()
+    assert body["verdict"] == "pass"
+    assert body["comparison"]["rule_versions"] == {"baseline": [1], "candidate": [1]}
+    assert "rule_versions" not in report()  # saved before T12b
+    assert evaluate(report())["verdict"] == "pass"

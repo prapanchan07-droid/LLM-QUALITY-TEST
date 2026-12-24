@@ -315,7 +315,8 @@ class PostgresRepository:
                 "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
             cursors[2].execute(
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
-                "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge)) "
+                "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, "
+                "s.rule_version)) "
                 "filter (where s.id is not null), '[]') as scores "
                 "from results r left join scores s on s.result_id = r.id "
                 "where r.run_id = any(%s::uuid[]) group by r.id "
@@ -328,8 +329,8 @@ class PostgresRepository:
             loaded["cases"].setdefault(case["suite_id"], []).append(case)
         for result in map(_plain, results):
             result["scores"] = [
-                {"metric": metric, "passed": passed, "judge": judge}
-                for metric, passed, judge in result["scores"]
+                dict(zip(("metric", "passed", "judge", "rule_version"), score))
+                for score in result["scores"]
             ]
             loaded["results"][result["run_id"]].append(result)
         return loaded
@@ -378,7 +379,8 @@ class PostgresRepository:
                 (run_id,),
             )
             # One statement: a row per round trip takes minutes on a remote database.
-            columns = ("result_id", "metric", "value", "passed", "judge", "rationale")
+            columns = ("result_id", "metric", "value", "passed", "judge", "rationale",
+                       "rule_version")
             marks = "(" + ", ".join(["%s"] * len(columns)) + ")"
             for start in range(0, len(rows), 1000):
                 batch = rows[start:start + 1000]

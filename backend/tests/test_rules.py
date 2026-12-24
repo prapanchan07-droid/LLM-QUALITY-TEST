@@ -1,6 +1,8 @@
 import pytest
 
-from app.judge.rules import check, classify_error, contains, detect_language
+from app.judge.rules import (
+    RULE_VERSION, check, classify_error, contains, detect_language, version_conflict,
+)
 
 
 @pytest.mark.parametrize("error, kind", [
@@ -39,6 +41,49 @@ def test_contains(reply, needle, found):
 ])
 def test_detect_language(text, language):
     assert detect_language(text) == language
+
+
+@pytest.mark.parametrize("language, reply, passed", [
+    # Latin letters, digits, punctuation and symbols are allowed everywhere.
+    ("en", "Returns take 30 days — café, naïve, 5 µm, 1º, ₹500, ℹ️ 😀 “ok”.", True),
+    ("ta", "30 நாட்களுக்குள் Acme Store-க்கு UPI மூலம் ₹500 திருப்பி அனுப்பலாம்.", True),
+    ("hi", "आप 30 दिनों के भीतर Acme Store को वापस कर सकते हैं।", True),
+    ("ta", "அனுப்பலாம் \u200c। ௧௨ ஆம்", True),
+    # One word of a script that the language does not use.
+    ("ta", "30 நாட்களுக்குள் திருப்பி அனுப்பலாம் — धन्यवाद (extra details)", False),
+    ("hi", "आप 30 दिनों के भीतर वापस कर सकते हैं — நன்றி", False),
+    ("en", "Returns take 30 days — நன்றி धन्यवाद", False),
+    ("en", "Returns take 30 days, спасибо.", False),
+    ("ta", "நாட்களுக்குள் திருப்பி அனுப்பலாம் 谢谢", False),
+    # The older rule: most letters in the expected script.
+    ("ta", "You can send it back within 30 days. நன்றி", False),
+    ("hi", "You can send it back within 30 days.", False),
+    ("en", "30 !", False),
+])
+def test_language_allows_its_own_script_and_latin(language, reply, passed):
+    score = {s.metric: s for s in check({"language": language}, reply, 1)}["language"]
+    assert score.passed is passed, score.rationale
+
+
+def test_the_language_rationale_shows_the_foreign_words():
+    reason = lambda reply: check({"language": "en"}, reply, 1)[1].rationale
+    assert reason("Yes — நன்றி धन्यवाद, நன்றி again in English") == (
+        "expected en, got en; also Tamil ['நன்றி'], Devanagari ['धन्यवाद,']")
+    assert reason("Yes") == "expected en, got en"
+    assert reason("நன்றி") == "expected en, got ta"
+
+
+def test_every_score_has_the_rule_version():
+    assert RULE_VERSION == 2
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {2}
+
+
+def test_version_conflict():
+    assert version_conflict({}) is None
+    assert version_conflict({"baseline": [2], "candidate": [2]}) is None
+    assert "(baseline 1, candidate 2)" in version_conflict({"baseline": [1], "candidate": [2]})
+    assert "(baseline 1 and 2, candidate 2)" in version_conflict(
+        {"baseline": [1, 2], "candidate": [2]})
 
 
 def test_check_yields_one_row_per_rule():
