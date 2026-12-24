@@ -3,11 +3,13 @@
 import pytest
 
 from app.core.llm_client import (
+    CONFIG_PATH,
     AllProvidersFailed,
     Budget,
     BudgetExceeded,
     InvalidJSON,
     LLMClient,
+    build_client,
 )
 from app.core.providers import FakeProvider, ProviderError
 
@@ -178,3 +180,45 @@ def test_invalid_json_twice_raises_and_is_not_cached(make, tmp_path):
         make(fake).complete("hi", json_schema=SCHEMA)
     assert len(fake.calls) == 2
     assert list((tmp_path / "cache").glob("*.json")) == []
+
+
+# --- providers per purpose (T06d)
+
+def test_each_purpose_has_its_own_providers(make):
+    gemini, groq = FakeProvider(["g1", "g2"], "gemini"), FakeProvider(["q1"], "groq")
+    client = make(gemini, groq, order={"judge": ["gemini", "groq"], "generate": ["groq"]})
+
+    assert client.complete("a", purpose="judge").provider == "gemini"
+    assert client.complete("b", purpose="generate").provider == "groq"
+    # Generation gives up rather than spend the judge's quota.
+    groq.replies = [ProviderError("groq: HTTP 401", retryable=False)]
+    with pytest.raises(AllProvidersFailed):
+        client.complete("c", purpose="generate")
+    assert len(gemini.calls) == 1
+
+
+def test_the_order_decides_not_the_list_of_providers(make):
+    gemini, groq = FakeProvider(["g"], "gemini"), FakeProvider(["q"], "groq")
+    client = make(gemini, groq, order={"generate": ["groq", "gemini"]})
+    assert client.complete("a", purpose="generate").provider == "groq"
+    # The calibration keeps one judge by leaving only Gemini in the list.
+    client.providers = [gemini]
+    assert client.complete("b", purpose="generate").provider == "gemini"
+
+
+def config(tmp_path, change=lambda text: text):
+    path = tmp_path / "models.yaml"
+    path.write_text(change(CONFIG_PATH.read_text(encoding="utf-8")), encoding="utf-8")
+    return build_client(path, tmp_path / "cache")
+
+
+def test_generation_never_uses_gemini_and_the_judge_order_is_unchanged(tmp_path):
+    client = config(tmp_path)
+    names = lambda purpose: [p.name for p in client._providers_for(purpose)]
+    assert names("generate") == ["groq", "openrouter"]
+    assert names("judge") == ["gemini", "groq", "openrouter"]
+
+
+def test_a_misspelt_provider_is_an_error(tmp_path):
+    with pytest.raises(ValueError, match="grok"):
+        config(tmp_path, lambda text: text.replace("[groq, openrouter]", "[grok]"))
