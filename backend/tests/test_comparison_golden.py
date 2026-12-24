@@ -85,6 +85,7 @@ def snapshot(groups: int | None = None) -> dict:
 def without_later_fields(got: dict) -> dict:
     del got["report"]["root_causes"]  # T12a, see test_root_cause.py
     del got["report"]["single_failures"]  # T16, see test_single_failures.py
+    del got["report"]["settings_changed"]  # T17b, see test_continue.py
     assert got["report"].pop("rule_versions") == {"baseline": [2], "candidate": [2]}  # T12b
     for name in NAMES:  # T14, see test_listing.py
         del got["report"][name]

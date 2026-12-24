@@ -156,7 +156,7 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
     by_result: dict[str, list[dict]] = {}
     by_metric: dict[str, list[bool]] = {}
     excluded = dict.fromkeys(UNSCORED, 0)
-    unjudged = 0
+    unjudged = unscored = 0
     for result in results:
         own = result["scores"]
         if own:
@@ -167,6 +167,7 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
         if kind in excluded:
             excluded[kind] += 1
             continue
+        unscored += not own
         expected = cases[str(result["test_case_id"])].get("expected") or {}
         if (
             kind is None and own and all(s["passed"] for s in own)
@@ -180,7 +181,8 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
         stored = len(suite_cases) * (run["config"] or {}).get("repeats", 1)
     return {
         "run_id": str(run["id"]),
-        "evaluated": bool(by_result),
+        # A run that was continued has new replies, so it must be evaluated again.
+        "evaluated": bool(by_result) and not unscored and run["status"] in ("completed", "failed"),
         "metrics": {m: _tally(v) for m, v in sorted(by_metric.items())},
         "overall": _tally([all(s["passed"] for s in v) for v in by_result.values()]),
         "excluded": excluded,

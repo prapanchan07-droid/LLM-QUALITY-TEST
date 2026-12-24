@@ -132,10 +132,29 @@ class FakeRepository:
         self._job("run", run_id, fields["status"])
         return run_id
 
-    def set_run_status(self, run_id, status, error=None):
+    def _clock(self):
+        return datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=self.today)
+
+    def set_run_status(self, run_id, status, error=None, settings=None):
         self.status_history.append(status)
-        self.runs[run_id].update(status=status, error=error)
+        run = self.runs[run_id]
+        run.update(status=status, error=error)
+        if status == "running":
+            run["started_at"] = run.get("started_at") or self._clock()
+        if status in ("completed", "failed"):
+            run["finished_at"] = self._clock()
+        if run.get("connection_settings") is None:
+            run["connection_settings"] = settings
         self._job("run", run_id, status)
+
+    def restart_run(self, run_id):
+        run = self.runs[run_id]
+        if run["status"] not in ("completed", "failed") or run["evaluation_status"] == "running":
+            return False
+        run.update(status="pending", error=None, finished_at=None,
+                   evaluation_status=None, evaluation_error=None)
+        self._job("run", run_id, "pending")
+        return True
 
     def _named(self, run):
         version = self.versions.get(run.get("app_version_id")) or {}
@@ -156,7 +175,14 @@ class FakeRepository:
         existing = self._find(self.results, **key)
         if existing:
             return existing["id"]
-        return self._add(self.results, dict(fields))
+        return self._add(self.results, {**fields, "created_at": self._clock()})
+
+    def stored_attempts(self, run_id):
+        return {(r["test_case_id"], r["repeat_index"]) for r in self.list_results(run_id)}
+
+    @staticmethod
+    def _day(result):
+        return result["created_at"].date().isoformat() if result.get("created_at") else None
 
     def list_results(self, run_id):
         return [r for r in self.results.values() if r["run_id"] == run_id]
@@ -173,6 +199,7 @@ class FakeRepository:
             run_id: {
                 "results": len(self.list_results(run_id)),
                 "errors": sum(1 for r in self.list_results(run_id) if r["error"]),
+                "days": sorted({self._day(r) for r in self.list_results(run_id)}),
             }
             for run_id in run_ids
         }
@@ -187,7 +214,7 @@ class FakeRepository:
             loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"])
             scores = self.list_scores(run_id)
             loaded["results"][run_id] = [
-                {**r, "scores": [s for s in scores if s["result_id"] == r["id"]]}
+                {**r, "day": self._day(r), "scores": [s for s in scores if s["result_id"] == r["id"]]}
                 for r in self.list_results(run_id)
             ]
         return loaded

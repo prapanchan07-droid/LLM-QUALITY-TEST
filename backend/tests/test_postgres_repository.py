@@ -34,7 +34,7 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.repository import NAMES, DuplicateError, PostgresRepository
-from app.core.runner import create_run, execute_run
+from app.core.runner import continue_run, create_run, execute_run
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 
@@ -131,7 +131,9 @@ def test_runs_results_and_scores(repo):
     assert first == again != other
     stored = repo.list_results(run)
     assert [(r["latency_ms"], r["tries"]) for r in stored] == [(5, 3), (5, 1)]
-    assert repo.count_results([run]) == {run: {"results": 2, "errors": 1}}
+    today = datetime.now(timezone.utc).date().isoformat()
+    assert repo.count_results([run]) == {run: {"results": 2, "errors": 1, "days": [today]}}
+    assert repo.stored_attempts(run) == {(case, 0), (case, 1)}
     repo.set_run_status(run, "completed")
     repo.set_evaluation(run, "running")
     row = {"result_id": first, "metric": "non_empty", "value": 1.0, "passed": True,
@@ -482,9 +484,58 @@ def test_a_run_survives_terminated_connections(repo, admin):
         killer.join()
 
     assert repo.get_run(run)["status"] == "completed"
-    assert repo.count_results([run])[run] == {"results": 20, "errors": 0}
+    counts = repo.count_results([run])[run]
+    assert (counts["results"], counts["errors"]) == (20, 0)
     evaluate_run(repo, run, use_judge=False)
     assert not summarize(repo, run)["incomplete"]
+
+
+def test_a_run_goes_on_with_what_is_missing(repo, admin):
+    app, version, suite = setup(repo, cases=5)
+    repo.update_app(app, {"daily_limit": 7})
+    bot = httpx.MockTransport(lambda request: httpx.Response(200, json={"reply": "hi"}))
+    factory = lambda a: HttpChatAdapter(a["endpoint_url"], a["auth_env_var"], transport=bot)
+    run = create_run(repo, version, suite, repeats=2)
+    asyncio.run(execute_run(repo, run, factory))
+    first = repo.get_run(run)
+    assert (first["status"], repo.count_results([run])[run]["results"]) == ("failed", 7)
+    assert first["connection_settings"]["key_header"] == "Authorization"
+    assert "app.test" not in str(first) and "connection_settings" not in repo.list_runs(limit=1)[0]
+
+    # As if all that was yesterday.
+    admin.execute("update results set created_at = created_at - interval '1 day' where run_id = %s", (run,))
+    admin.execute("update app_usage set day = day - 1 where app_id = %s", (app,))
+    repo.set_evaluation(run, "failed", "why")
+    assert continue_run(repo, first) == 3
+    waiting = repo.get_run(run)
+    assert (waiting["status"], waiting["error"], waiting["finished_at"], waiting["evaluation_status"],
+            waiting["evaluation_error"]) == ("pending", None, None, None, None)
+    assert ("run", run) in {(j["kind"], j["target_id"]) for j in repo.list_jobs()}
+    # The settings of today are for the next run, not for this one.
+    repo.update_app(app, {"profile": {"http": {"timeout_s": 99}}})
+    asyncio.run(execute_run(repo, run, factory))
+
+    done = repo.get_run(run)
+    assert (done["status"], done["started_at"], done["connection_settings"]) == (
+        "completed", first["started_at"], first["connection_settings"])
+    assert done["finished_at"] > first["finished_at"]
+    assert ("run", run) not in {(j["kind"], j["target_id"]) for j in repo.list_jobs()}
+    counts = repo.count_results([run])[run]
+    assert counts["results"] == 10 == len(repo.stored_attempts(run)) and len(counts["days"]) == 2
+    assert counts["days"] == sorted({r["day"] for r in repo.load_runs([run])["results"][run]})
+
+
+def test_only_one_of_two_can_continue_a_run(repo):
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite)
+    assert not repo.restart_run(run)  # not finished
+    repo.set_run_status(run, "failed", "why")
+    repo.set_evaluation(run, "running")
+    assert not repo.restart_run(run)  # being evaluated
+    repo.set_evaluation(run, "done")
+    with ThreadPoolExecutor(4) as threads:
+        assert sorted(threads.map(repo.restart_run, [run] * 4)) == [False] * 3 + [True]
+    assert not repo.restart_run(str(uuid.uuid4()))
 
 
 def test_generated_suite_cases_and_metadata(repo):

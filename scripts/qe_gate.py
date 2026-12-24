@@ -22,11 +22,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 import httpx  # noqa: E402
 
+from app.adapters.settings import SECRET_NAME  # noqa: E402
 from app.core.root_cause import ROOT_CAUSES  # noqa: E402
 from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # noqa: E402
 
 EXIT = {"pass": 0, "block": 1}
 POLL_SECONDS = 5
+# Of the connection settings that differ, only numbers and texts like the name of a
+# model are printed. Anything else may be a prompt.
+PRINTABLE = re.compile(r"[A-Za-z0-9_./:@+-]{0,60}")
+MAX_SETTINGS = 20
 # uvicorn closes a connection after 5 idle seconds. Reusing one at that moment
 # fails, and a failed POST /runs must not be repeated, so drop idle ones sooner.
 KEEPALIVE_SECONDS = 2
@@ -153,6 +158,44 @@ def _causes(result: dict) -> tuple[list[dict], str | None]:
     return rows, causes["grew_most"]
 
 
+def without_texts(result: dict) -> dict:
+    """The output of a CI job can be public, so of a changed prompt only its place
+    in the settings is left. The API returns the texts."""
+    report = result["comparison"]
+    if not report.get("settings_changed"):
+        return result
+
+    def private(change: dict) -> bool:
+        return bool(SECRET_NAME.search(change["setting"].rpartition(".")[2])) or any(
+            isinstance(value, str) and not PRINTABLE.fullmatch(value)
+            for value in (change["baseline"], change["candidate"]))
+
+    changed = [{**c, "baseline": None, "candidate": None} if private(c) else c
+               for c in report["settings_changed"]]
+    return {**result, "comparison": {**report, "settings_changed": changed}}
+
+
+def _settings(result: dict, code=str) -> tuple[list[tuple], str | None]:
+    """[(setting, baseline, candidate)] to print, and a last line. `code` marks
+    what comes from the settings."""
+    changed = result["comparison"].get("settings_changed", [])  # missing before T17b
+    if changed is None:
+        return [], "Not known: at least one of the runs is older than this list."
+
+    def shown(value) -> str:
+        if value is None:
+            return "(not set)"
+        return code(value if value and isinstance(value, str) else json.dumps(value))
+
+    rows = []
+    for c in changed[:MAX_SETTINGS]:
+        values = c["baseline"], c["candidate"]
+        rows.append((code(" ".join(c["setting"].split())),
+                     *(("(not printed)",) * 2 if values == (None, None) else map(shown, values))))
+    more = len(changed) - len(rows)
+    return rows, f"{more} more: see settings_changed in the comparison." if more else None
+
+
 def as_text(result: dict) -> str:
     blocked = result["verdict"] == "block"
     lines = ["BLOCK: do not release this candidate." if blocked
@@ -171,16 +214,24 @@ def as_text(result: dict) -> str:
     for r in causes:
         note = " (grew most)" if r["name"] == top else ""
         lines.append(f"  {r['name']:18} {r['baseline']:>4} -> {r['candidate']:<4} {r['meaning']}{note}")
+    changed, last = _settings(result)
+    if changed or last:
+        lines += ["", "Connection settings that differ, baseline -> candidate:"]
+    lines += [f"  {name}: " + ("changed, not printed here" if before == after else f"{before} -> {after}")
+              for name, before, after in changed]
+    lines += [f"  {last}"] if last else []
     return "\n".join(lines)
+
+
+def _code(text: str) -> str:
+    fence = "`" * (1 + max(map(len, re.findall("`+", text)), default=0))
+    return f"{fence} {text} {fence}"
 
 
 def _md(message: str) -> str:
     """Quoted questions and replies as code, so that nothing in them becomes
     markup, a link or a mention."""
-    def code(quoted):
-        fence = "`" * (1 + max(map(len, re.findall("`+", quoted[1])), default=0))
-        return f"{fence} {quoted[1]} {fence}"
-    return re.sub("“([^”]*)”", code, message)
+    return re.sub("“([^”]*)”", lambda quoted: _code(quoted[1]), message)
 
 
 def as_markdown(result: dict) -> str:
@@ -209,6 +260,13 @@ def as_markdown(result: dict) -> str:
             lines += ["", f"Grew most: **{top}**." if top else "No cause grew."]
         else:
             lines.append("No case failed.")
+    changed, last = _settings(result, lambda text: _code(text).replace("|", "\\|"))
+    if changed or last:
+        lines += ["", "### Connection settings that differ", ""]
+    if changed:
+        lines += ["| Setting | Baseline | Candidate |", "|---|---|---|"]
+        lines += [f"| {' | '.join(row)} |" for row in changed] + [""] * bool(last)
+    lines += [last] if last else []
     lines += ["", "### Reasons", ""]
     lines += [f"- **{r['code']}**: {_md(r['message'])}" for r in result["reasons"]] or ["None."]
     lines += ["", "### Warnings", ""]
@@ -264,7 +322,7 @@ def main(argv: list[str] | None = None, transport=None, sleep=time.sleep) -> int
             })
         render = {"text": as_text, "markdown": as_markdown,
                   "json": lambda r: json.dumps(r, indent=2)}[args.format]
-        output = render(result)
+        output = render(without_texts(result))
         code = EXIT[result["verdict"]]
         print(output)
     except (CliError, GateError) as exc:
