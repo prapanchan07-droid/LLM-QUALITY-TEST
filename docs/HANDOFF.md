@@ -2,6 +2,38 @@
 
 Newest first.
 
+## 2026-12-24 22:11, Claude Code, T13
+
+Done: `.github/workflows/gate-demo.yml`, which runs the release gate live inside one GitHub runner: Postgres, the migrations, the API with a random admin key, `mock_app`, a template-only suite, a baseline, and two candidates through the composite action `.github/actions/qe-gate`. No secrets, no LLM, no external service.
+
+Live runs (both succeeded, about a minute each):
+- By hand (`gh workflow run gate-demo.yml --ref t13-gate-demo`): https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626748838
+- From the pull request: https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626488296
+
+Job summary (208 cases, 3 repeats, 0 LLM calls):
+
+| Candidate | Expected | Got | `contains` | `language` | Root causes |
+|---|---|---|---|---|---|
+| 1, no fault | pass | pass | 100% to 100% | 100% to 100% | none |
+| 2, `hallucinate` | block | block | 100% to 0%, regression | 100% to 76%, inconclusive | 113 `missing_fact`, 49 `wrong_language` |
+
+The job succeeds only if candidate 1 passes, candidate 2 is blocked, and the block names `contains`. I ran that last step locally with five wrong outcomes, and it failed each time.
+
+Changed in the action:
+- New output `verdict`: `pass`, `block` or `error`.
+- **A crash no longer counts as a block.** Python exits with 1 when it crashes, which is also the exit code for "block". The report must now agree with the exit code; otherwise the verdict is `error`.
+
+Not done / known issues:
+- The action has not been run against a deployed server, over https or with a repository secret. The README limit says so.
+- GitHub accepts a manual start of a new workflow only after it knows it, here from the pull request's own run.
+- The summary text above is from the job log, where the action prints the same report.
+
+Next agent must know: the demo runs on every pull request that touches `backend/` or `.github/`. A change that breaks the gate fails there.
+
+Requests to other agent: none.
+
+How to run / test: `gh workflow run gate-demo.yml --ref BRANCH`. New env vars: none.
+
 ## 2026-12-24 21:54, Claude Code, T12b
 
 Done: the `language` check also fails on letters of a script that the expected language does not use (Q13). Every score stores its rule version (migration 008, applied to Supabase), and a comparison or gate that mixes versions is inconclusive with the reason. T12a flipped to done.
