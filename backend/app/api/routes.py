@@ -29,7 +29,6 @@ from app.core.runner import (
     execute_run,
     expected_results,
     is_incomplete,
-    runnable,
 )
 from app.db import open_pool
 from app.generator.build import MAX_SIZE, MIN_SIZE, Options, create_suite_shell, fill_in_background
@@ -206,8 +205,8 @@ def get_estimate(
     suite = repo.get_suite(str(suite_id))
     if suite is None:
         raise HTTPException(404, "suite not found")
-    cases = runnable(repo.list_cases(str(suite_id)))
-    return estimate(repo, repo.get_app(suite["app_id"]), len(cases) * repeats)
+    cases, _ = repo.page_cases(str(suite_id), excluded=False, limit=1, offset=0)
+    return estimate(repo, repo.get_app(suite["app_id"]), cases * repeats)
 
 
 @router.get("/apps/{app_id}/versions")
