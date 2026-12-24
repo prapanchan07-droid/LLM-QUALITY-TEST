@@ -270,8 +270,8 @@ def test_the_estimate(repo):
     repo.add_messages(app["id"], 20)
     assert estimate(repo, app, 30) == {
         "messages": 30, "daily_limit": 50, "sent_today": 20, "left_today": 30, "fits_today": True,
-        "minutes_at_least": 6.2}
-    assert estimate(repo, app, 31)["fits_today"] is False
+        "minutes_at_least": 6.0}
+    assert estimate(repo, app, 31)["fits_today"] is False and estimate(repo, app, 0)["minutes_at_least"] == 0
     free = estimate(repo, repo.get_app(an_app(repo, LOCAL)), 5000)
     assert (free["fits_today"], free["left_today"], free["minutes_at_least"]) == (True, None, None)
 

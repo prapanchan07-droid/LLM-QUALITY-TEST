@@ -62,7 +62,7 @@ def estimate(repo: Repository, app: dict, messages: int) -> dict:
     return {
         "messages": messages, **own,
         "fits_today": own["left_today"] is None or messages <= own["left_today"],
-        "minutes_at_least": round(messages * gap / 60, 1) if gap else None,
+        "minutes_at_least": round(max(0, messages - 1) * gap / 60, 1) if gap else None,
     }
 
 
