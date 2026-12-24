@@ -7,6 +7,12 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from app.adapters.http_chat import check_auth_env_var
+from app.core.comparator import (
+    DEFAULT_CONFIDENCE,
+    DEFAULT_MIN_EFFECT,
+    ComparisonError,
+    compare_runs,
+)
 from app.core.evaluator import evaluate_run, summarize
 from app.core.repository import DuplicateError, PostgresRepository, Repository
 from app.core.runner import AdapterFactory, build_adapter, create_run, execute_run
@@ -143,3 +149,45 @@ def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list
 def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     _require_run(repo, run_id)
     return summarize(repo, str(run_id))
+
+
+class ComparisonIn(BaseModel):
+    baseline_run_id: UUID
+    candidate_run_id: UUID
+    min_effect: float = Field(DEFAULT_MIN_EFFECT, ge=0, le=1)
+    confidence: float = Field(DEFAULT_CONFIDENCE, ge=0.5, le=0.999)
+
+
+COMPARISON_FIELDS = ("id", "created_at", "baseline_run_id", "candidate_run_id", "verdict")
+
+
+@router.post("/comparisons", status_code=201)
+def post_comparison(
+    body: ComparisonIn, repo: Repository = Depends(get_repository)
+) -> dict:
+    try:
+        return compare_runs(
+            repo, str(body.baseline_run_id), str(body.candidate_run_id),
+            body.min_effect, body.confidence,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ComparisonError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.get("/comparisons")
+def get_comparisons(
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+) -> list[dict]:
+    return [{f: c[f] for f in COMPARISON_FIELDS} for c in repo.list_comparisons(limit)]
+
+
+@router.get("/comparisons/{comparison_id}")
+def get_comparison(
+    comparison_id: UUID, repo: Repository = Depends(get_repository)
+) -> dict:
+    found = repo.get_comparison(str(comparison_id))
+    if found is None:
+        raise HTTPException(404, "comparison not found")
+    return found

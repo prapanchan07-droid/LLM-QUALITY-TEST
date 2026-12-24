@@ -11,6 +11,7 @@ class FakeRepository:
         self.apps, self.versions, self.suites = {}, {}, {}
         self.cases, self.runs, self.results = {}, {}, {}
         self.scores = {}
+        self.reports, self.comparisons = {}, {}
         self.status_history: list[str] = []
 
     @staticmethod
@@ -108,3 +109,16 @@ class FakeRepository:
     def list_scores(self, run_id):
         mine = {r["id"] for r in self.list_results(run_id)}
         return [s for s in self.scores.values() if s["result_id"] in mine]
+
+    def create_comparison(self, report, rows):
+        created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.reports))
+        report_id = self._add(self.reports, {"created_at": created.isoformat(), **report})
+        for row in rows:
+            self._add(self.comparisons, {**row, "report_id": report_id})
+        return self.get_comparison(report_id)
+
+    def get_comparison(self, comparison_id):
+        return self.reports.get(comparison_id)
+
+    def list_comparisons(self, limit):
+        return list(reversed(self.reports.values()))[:limit]

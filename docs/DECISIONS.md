@@ -28,3 +28,9 @@ Newest first.
 | 2026-12-23 | An answered result also gets `availability` passed=true | Without it the availability pass rate could only be 0 | Rows for timeouts only |
 | 2026-12-23 | Overall pass rate is per result (all its scores pass); results awaiting a verdict count on their rules and are reported as `unjudged` | Keeps the number meaningful without an LLM; consumers can block on `unjudged` | Dropping unjudged results |
 | 2026-12-23 | Judge model is Gemini `gemini-3.6-flash`; request timeout 120 s | 3.8-flash returned 503 or timed out; 3.6-flash judged 5 results in 24 s | Waiting for 3.8-flash |
+| 2026-12-24 | Migration 003: `comparison_reports` holds the full result as jsonb; `comparisons` rows link to it | `comparisons` is one row per metric with nothing to group or return them | Recomputing on GET (scores can be replaced); jsonb on every metric row |
+| 2026-12-24 | The 10-case floor applies per metric | A verdict from 1 or 4 cases is not honest | Applying it to the run's total cases |
+| 2026-12-24 | A second, 38-case mock-app suite for comparisons; the 10-case suite is unchanged | Every rule metric needs at least 10 cases | Editing the 10-case suite |
+| 2026-12-24 | Flaky cases are excluded from rates, delta and verdict, with `delta_including_flaky` and a warning | T07 brief; the extra number shows what exclusion hides | Averaging flaky cases into the verdict |
+| 2026-12-24 | Latency percentiles are over per-case mean latency, paired bootstrap | Repeats averaged first, as for pass rates | Percentiles over all attempts |
+| 2026-12-24 | Scores are written with one multi-row insert | Row-by-row took over 5 minutes for about 700 rows on Supabase | One round trip per row |

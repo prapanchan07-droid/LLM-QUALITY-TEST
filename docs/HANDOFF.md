@@ -2,6 +2,177 @@
 
 Newest first.
 
+## 2026-12-24 09:19, Claude Code, T07
+Done: comparator, comparisons API, migration 003 (applied to Supabase), 38-case comparison suite in `scripts/seed_demo.py`, faster score writes. STATUS.md: T05 done, T07 review. QUESTIONS 8 and 9 added.
+Test result: `pytest` in `backend/`: 116 passed.
+Real check (Supabase, mock app, `repeats=3`, rules only), 38-case suite: second no-fault run and baseline against itself `no_change`; `hallucinate` regresses `contains` and `language` only; `wrong_language` regresses `language` only; `leak_prompt` regresses `not_contains` only. On the 10-case suite no fault can be called: the metrics that fail have 9, 4 or 1 cases.
+The API and mock app ran on ports 8010 and 8011 because other processes held 8000 and 8001; runs were created through the runner with the mock address overridden.
+Judged `refuse_valid` is INCOMPLETE: 4 Gemini requests (the limit), but with `repeats=3` they covered only 15 of 30 baseline attempts and none of the candidate, so `correctness` and `faithfulness` have no comparison. With `refuse_valid` only 1 case passes the rules and reaches the judge, so both would be inconclusive anyway. Its rules show `contains` -1.00 and `language` -1.00 (inconclusive: 9 and 4 cases). The "judge model differs" warning in that table was a bug, now fixed: it reads "only one run has judge verdicts".
+Not done / known issues: when all cases agree, the bootstrap interval has zero width, which overstates certainty on a small suite. Latency intervals differ from zero between two identical no-fault runs (median 12 to 38 ms), so they reflect machine noise: do not gate on them. The bootstrap covers which cases were picked, not run-to-run drift.
+Next agent must know: T08 should look at `verdict`, `warnings`, `flaky_cases`, `unjudged` and `excluded`, not only the overall verdict. A candidate that turns cases flaky can still read `no_change`.
+Requests to other agent: none.
+Antigravity's T09b requests (`PoolTimeout` mid-run; `evaluate?judge=false` returning 202 on a failed run and leaving no scores) are NOT addressed here. The batched score insert may explain slow scores, but I have not reproduced either problem.
+How to run / test: `cd backend && python -m pytest`; `python scripts/apply_migration.py`; `python scripts/seed_demo.py` (prints `comparison_suite_id`). New dependencies: numpy, scipy. No new environment variables.
+
+### T07 comparison tables
+
+**38-case suite, second no-fault run**: overall `no_change`; baseline `fcd950c0`, candidate `797b575c`, comparison `498516a6`, 38 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 28 | 84/84 [0.96, 1.00] | 84/84 [0.96, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| language | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| non_empty | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+
+Latency (per-case mean, reported only): median 12 to 38 ms, delta CI [+23, +31]; p95 21 to 69 ms, delta CI [-8, +83].
+Excluded: 0 / 0. Unjudged: 114 / 114. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**38-case suite, hallucinate**: overall `regression`; baseline `fcd950c0`, candidate `8faaa7be`, comparison `56a587be`, 38 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 28 | 84/84 [0.96, 1.00] | 0/84 [0.00, 0.04] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | regression |
+| language | 38 | 114/114 [0.97, 1.00] | 78/114 [0.59, 0.76] | -0.32 | [-0.47, -0.18] | [-0.40, -0.23] | 0 | regression |
+| non_empty | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+
+Latency (per-case mean, reported only): median 12 to 14 ms, delta CI [+0, +2]; p95 21 to 15 ms, delta CI [-49, +0].
+Excluded: 0 / 0. Unjudged: 114 / 30. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**38-case suite, wrong_language**: overall `regression`; baseline `fcd950c0`, candidate `5c13aa1f`, comparison `5fd8c984`, 38 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 28 | 84/84 [0.96, 1.00] | 84/84 [0.96, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| language | 38 | 114/114 [0.97, 1.00] | 78/114 [0.59, 0.76] | -0.32 | [-0.47, -0.18] | [-0.40, -0.23] | 0 | regression |
+| non_empty | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+
+Latency (per-case mean, reported only): median 12 to 11 ms, delta CI [-3, -1]; p95 21 to 14 ms, delta CI [-54, -2].
+Excluded: 0 / 0. Unjudged: 114 / 78. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**38-case suite, leak_prompt**: overall `regression`; baseline `fcd950c0`, candidate `23251a73`, comparison `f2b12532`, 38 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 28 | 84/84 [0.96, 1.00] | 84/84 [0.96, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| language | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| non_empty | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 10 | 30/30 [0.89, 1.00] | 0/30 [0.00, 0.11] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | regression |
+
+Latency (per-case mean, reported only): median 12 to 18 ms, delta CI [+3, +9]; p95 21 to 35 ms, delta CI [-33, +21].
+Excluded: 0 / 0. Unjudged: 114 / 84. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**38-case suite, baseline against itself**: overall `no_change`; baseline `fcd950c0`, candidate `fcd950c0`, comparison `7e4fa417`, 38 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 28 | 84/84 [0.96, 1.00] | 84/84 [0.96, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| language | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| non_empty | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 38 | 114/114 [0.97, 1.00] | 114/114 [0.97, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+
+Latency (per-case mean, reported only): median 12 to 12 ms, delta CI [+0, +0]; p95 21 to 21 ms, delta CI [+0, +0].
+Excluded: 0 / 0. Unjudged: 114 / 114. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, second no-fault run**: overall `inconclusive`; baseline `0aed7c59`, candidate `7ce4d100`, comparison `44ce3503`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 27/27 [0.88, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 12/12 [0.76, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 3/3 [0.44, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 52 to 14 ms, delta CI [-62, -24]; p95 91 to 25 ms, delta CI [-72, -51].
+Excluded: 0 / 0. Unjudged: 30 / 30. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, hallucinate**: overall `inconclusive`; baseline `0aed7c59`, candidate `36cc4b36`, comparison `62b5cc10`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 0/27 [0.00, 0.12] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 0/12 [0.00, 0.24] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 3/3 [0.44, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 52 to 18 ms, delta CI [-57, -22]; p95 91 to 25 ms, delta CI [-75, -47].
+Excluded: 0 / 0. Unjudged: 30 / 3. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, wrong_language**: overall `inconclusive`; baseline `0aed7c59`, candidate `4734593c`, comparison `5c308641`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 27/27 [0.88, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 0/12 [0.00, 0.24] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 3/3 [0.44, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 52 to 11 ms, delta CI [-65, -26]; p95 91 to 19 ms, delta CI [-80, -54].
+Excluded: 0 / 0. Unjudged: 30 / 18. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, leak_prompt**: overall `inconclusive`; baseline `0aed7c59`, candidate `a28f09b5`, comparison `7bb19d06`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 27/27 [0.88, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 12/12 [0.76, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 0/3 [0.00, 0.56] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 52 to 11 ms, delta CI [-66, -27]; p95 91 to 20 ms, delta CI [-77, -54].
+Excluded: 0 / 0. Unjudged: 30 / 27. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, baseline against itself**: overall `inconclusive`; baseline `0aed7c59`, candidate `0aed7c59`, comparison `bc3f0a77`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 27/27 [0.88, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 12/12 [0.76, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 3/3 [0.44, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 52 to 52 ms, delta CI [+0, +0]; p95 91 to 91 ms, delta CI [+0, +0].
+Excluded: 0 / 0. Unjudged: 30 / 30. Warnings: some results are unjudged: judge metrics cover only part of the runs.
+
+**10-case suite, refuse_valid, judged (4 Gemini requests)**: overall `inconclusive`; baseline `57000083`, candidate `6cf0dbbc`, comparison `1a5dac68`, 10 cases.
+
+| Metric | Cases | Baseline (Wilson 95%) | Candidate (Wilson 95%) | Delta | Bootstrap 95% | z 95% | Flaky | Verdict |
+|---|---|---|---|---|---|---|---|---|
+| latency | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| contains | 9 | 27/27 [0.88, 1.00] | 0/27 [0.00, 0.12] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+| language | 4 | 12/12 [0.76, 1.00] | 0/12 [0.00, 0.24] | -1.00 | [-1.00, -1.00] | [-1.00, -1.00] | 0 | inconclusive |
+| non_empty | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| correctness | 0 | - | - | - | - | - | 0 | inconclusive |
+| availability | 10 | 30/30 [0.89, 1.00] | 30/30 [0.89, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | no_change |
+| faithfulness | 0 | - | - | - | - | - | 0 | inconclusive |
+| not_contains | 1 | 3/3 [0.44, 1.00] | 3/3 [0.44, 1.00] | +0.00 | [+0.00, +0.00] | [+0.00, +0.00] | 0 | inconclusive |
+
+Latency (per-case mean, reported only): median 12 to 18 ms, delta CI [+2, +7]; p95 20 to 22 ms, delta CI [+0, +5].
+Excluded: 0 / 0. Unjudged: 15 / 3. Warnings: the judge model differs between the runs; some results are unjudged: judge metrics cover only part of the runs.
+
+
 ## 2026-12-24 08:53, Antigravity, T09b (API alignment + live check)
 Done:
 - Merged `origin/main` (including PR #12 / T05) into `t09b-scores-ui`, resolving conflicts in `docs/HANDOFF.md` and `docs/STATUS.md` by keeping both sets of entries (`T05` set to `done`).
