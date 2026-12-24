@@ -8,7 +8,7 @@ string is accepted only if the seed text holds it.
 import json
 import random
 
-from app.core.llm_client import LLMError
+from app.core.llm_client import BudgetExceeded, LLMError
 from app.generator.seed import Fact, Seed
 from app.judge.rules import contains, detect_language, normalize
 
@@ -200,7 +200,7 @@ _TASKS = {
 
 
 def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidden: list[str],
-              run_seed: int, batch_number: int) -> int:
+              run_seed: int, batch_number: int, models: set[str]) -> int:
     """One batch of at most 20. Raises LLMError if no provider delivers."""
     facts = _facts_for(seed, category) if category not in ("refusal", "injection") else seed.facts
     if not facts:
@@ -219,6 +219,7 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
               + f"\nBatch {batch_number + 1}.\nFacts:\n{text}")
     reply = client.complete(prompt, system=_SYSTEM, json_schema=_SCHEMA, purpose="generate",
                             seed=run_seed)
+    models.add(f"{reply.provider}:{reply.model}")
     by_id = {f.id: f for f in shown}
     added = 0
     for item in reply.data["cases"][:n]:
@@ -242,11 +243,12 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
 
 
 def llm_fill(client, seed: Seed, wanted: dict[str, int], pool: Pool, forbidden: list[str],
-             run_seed: int, max_calls: int) -> tuple[int, str | None]:
-    """Spend at most `max_calls` batches, one category at a time in turn.
-    Returns the calls made and why the LLM was abandoned, if it was."""
+             run_seed: int, max_calls: int, models: set[str]) -> tuple[int, str | None]:
+    """Spend at most `max_calls` batches, one category at a time in turn. A
+    spent budget, or two failed batches in a row, ends it. Returns the batches
+    tried and the error type of the last failure, if any."""
     left = {c: n for c, n in wanted.items() if c in _TASKS}
-    calls, batch = 0, 0
+    calls, batch, failures, problem = 0, 0, 0, None
     while calls < max_calls and any(left.values()):
         for category in list(left):
             if calls >= max_calls or not left[category]:
@@ -254,9 +256,13 @@ def llm_fill(client, seed: Seed, wanted: dict[str, int], pool: Pool, forbidden: 
             try:
                 calls += 1
                 added = llm_cases(client, seed, category, left[category], pool, forbidden,
-                                  run_seed, batch)
+                                  run_seed, batch, models)
             except LLMError as exc:
-                return calls, type(exc).__name__
+                failures, problem = failures + 1, type(exc).__name__
+                if isinstance(exc, BudgetExceeded) or failures == 2:
+                    return calls, problem
+                continue
+            failures = 0
             left[category] = max(0, left[category] - max(added, 1)) if added else 0
         batch += 1
-    return calls, None
+    return calls, problem

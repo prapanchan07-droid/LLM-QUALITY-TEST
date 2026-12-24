@@ -12,7 +12,7 @@ from jsonschema import Draft202012Validator
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_adapter_factory, get_repository
 from app.core.llm_client import Budget, LLMClient
-from app.core.providers import FakeProvider, Reply
+from app.core.providers import FakeProvider, ProviderError, Reply
 from app.core.runner import run_suite
 from app.generator import cases as making
 from app.generator.build import Options, create_suite_shell, fill_suite, metric_counts
@@ -177,7 +177,7 @@ def test_falls_back_to_templates_when_the_llm_fails(repo, app_id, mock_app, tmp_
         client.budget.per_day = 0
     suite_id, meta = generate(repo, app_id, mock_app, client)
     assert meta["path"] == "template" and meta["included"] >= 200
-    assert any("templates were used" in w for w in meta["warnings"])
+    assert any("templates filled the gap" in w for w in meta["warnings"])
 
 
 def test_discovery_needs_the_flag(repo, app_id):
@@ -270,3 +270,15 @@ def test_cli(repo, app_id, mock_app, tmp_path, capsys):
     assert "suite_id=" in out and "path=template" in out and review.read_text(encoding="utf-8")
     assert cli.main(["--app-id", app_id], repo=repo) == 1
     assert "--allow-external-llm" in capsys.readouterr().err
+
+
+def test_one_failed_batch_does_not_end_the_llm(repo, app_id, mock_app, tmp_path):
+    class Flaky(Llm):
+        def generate(self, request):
+            if not self.prompts:
+                self.prompts.append(request.prompt)
+                raise ProviderError("fake: HTTP 400", retryable=False)
+            return super().generate(request)
+
+    suite_id, meta = generate(repo, app_id, mock_app, llm_client(tmp_path, Flaky()))
+    assert meta["path"] == "llm+template" and any("batch failed" in w for w in meta["warnings"])

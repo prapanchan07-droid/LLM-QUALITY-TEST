@@ -122,13 +122,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         rng = random.Random(options.seed)
         pool = making.Pool()
 
-        calls, gave_up, used = 0, None, []
+        calls, gave_up, models = 0, None, set()
         if options.use_llm:
             client = client or get_client()
             client.budget.reset_run()
             calls, gave_up = await asyncio.to_thread(
                 making.llm_fill, client, seed, wanted, pool, forbidden, options.seed,
-                options.max_llm_calls)
+                options.max_llm_calls, models)
         have = Counter(c["category"] for c in pool.cases)
         for category, count in wanted.items():
             making.template_cases(seed, category, count - have[category], pool, forbidden, rng)
@@ -174,14 +174,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         for metric, n in counts.items() if n < TARGET_PER_METRIC
     ]
     if gave_up:
-        warnings.append(f"the LLM was abandoned after {calls} call(s) ({gave_up}); templates were used")
+        warnings.append(f"an LLM batch failed ({gave_up}, {calls} tried); templates filled the gap")
     sources = Counter(c["tags"][0] for c in pool.cases)
     path = "llm+template" if sources["llm"] and sources["template"] else next(iter(sources), "none")
-    models = client.models_used if hasattr(client, "models_used") else None
     suspects = [c for c in pool.cases if c["suspect"]]
     metadata = {
         "generator": "app.generator", "path": path, "prompt_version": making.PROMPT_VERSION,
-        "model": sorted(models) if models else None, "seed": options.seed,
+        "model": sorted(models) or None, "seed": options.seed,
         "llm_calls": calls, "seed_source": seed.source, "languages": seed.languages,
         "dataset_version": dataset_version(
             [c for c in repo.list_cases(suite_id) if not c.get("excluded")]),
