@@ -4,6 +4,8 @@ import asyncio
 import copy
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -32,6 +34,17 @@ def load(name):
 
 
 seed_demo, cli = load("seed_demo"), load("qe_gate")
+
+
+def test_the_command_line_needs_only_httpx():
+    """The gate action installs nothing else (.github/actions/qe-gate)."""
+    code = (
+        "import sys, httpx; before = set(sys.modules); sys.path.insert(0, 'scripts'); import qe_gate; "
+        "print(sorted({name.partition('.')[0] for name, module in sys.modules.items() if name not in "
+        "before and 'site-packages' in (getattr(module, '__file__', None) or '')}))")
+    done = subprocess.run([sys.executable, "-c", code], cwd=SCRIPTS.parent, capture_output=True,
+                          text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 # --- synthetic reports -------------------------------------------------------

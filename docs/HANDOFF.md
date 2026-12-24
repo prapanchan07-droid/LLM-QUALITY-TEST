@@ -64,7 +64,9 @@ Speed on Supabase is as before: the list of 177 runs 1.1 s, one run 0.8 s, readi
 
 Changed on Supabase (no LLM calls, nothing deleted): migration 011, 3 app versions named `T17b check`, 3 runs with 1 repeat, 33 gate results.
 
-Test result: 770 passed (in six parallel parts, 34 of them on a real local Postgres). I broke 88 of the new rules on purpose, one at a time. Six went unnoticed at first; with sharper tests, all are noticed.
+Test result: 771 passed (in six parallel parts, 34 of them on a real local Postgres). I broke 88 of the new rules on purpose, one at a time. Six went unnoticed at first; with sharper tests, all are noticed.
+
+The gate demo in CI found one more mistake: `scripts/qe_gate.py` had begun to need `pydantic`, and the gate action installs only `httpx`. It is fixed, and a unit test now checks it.
 
 Not done / known issues:
 - Small suites and changing answers, see above (question 19). `on_inconclusive: warn` in the policy avoids most of these false alarms today.
@@ -75,6 +77,7 @@ Not done / known issues:
 Next agent must know:
 - Migration 011 is already on Supabase. Any other database needs `scripts/apply_migration.py` before this code runs on it.
 - Restart API servers after the merge. Older code stores no settings with a run and still uses the old rules of question 17.
+- `scripts/qe_gate.py` may import only modules that need nothing but `httpx`.
 - `run["connection_settings"]` holds a fingerprint of the address. Return it only through `without_address`.
 - A run that has `started_at` counts as continued: `execute_run` then sends only what is missing.
 

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 import httpx  # noqa: E402
 
-from app.adapters.settings import SECRET_NAME  # noqa: E402
+from app.adapters.secret_names import SECRET_NAME  # noqa: E402
 from app.core.root_cause import ROOT_CAUSES  # noqa: E402
 from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # noqa: E402
 
