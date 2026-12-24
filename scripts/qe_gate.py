@@ -120,6 +120,7 @@ def _rows(result: dict) -> list[dict]:
         rate = lambda side: "-" if side is None else f"{side['pass_rate']:.0%} ({side['passed']}/{side['total']})"
         rows.append({
             "name": name, "cases": m["cases_scored"], "gated": gated,
+            "groups": m.get("groups_scored", m["cases_scored"]),
             "baseline": rate(m["baseline"]), "candidate": rate(m["candidate"]),
             "change": "-" if m["delta"] is None else f"{m['delta'] * 100:+.0f}",
             "range": "-" if m["delta_ci"] is None else
@@ -152,11 +153,11 @@ def as_markdown(result: dict) -> str:
         f"Baseline `{result['baseline_run_id']}`, candidate `{result['candidate_run_id']}`, "
         f"{report['cases_compared']} cases.",
         "",
-        f"| Metric | Cases | Baseline | Candidate | Change (points) | {report['confidence']:.0%} range | Result | Gated |",
-        "|---|---|---|---|---|---|---|---|",
+        f"| Metric | Cases | Groups | Baseline | Candidate | Change (points) | {report['confidence']:.0%} range | Result | Gated |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     lines += [
-        "| {name} | {cases} | {baseline} | {candidate} | {change} | {range} | {verdict} | {gated} |".format(**r)
+        "| {name} | {cases} | {groups} | {baseline} | {candidate} | {change} | {range} | {verdict} | {gated} |".format(**r)
         for r in _rows(result)
     ]
     lines += ["", "### Reasons", ""]

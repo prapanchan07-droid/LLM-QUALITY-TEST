@@ -1,8 +1,10 @@
 """Compare a candidate run with a baseline run of the same suite (FR-9, NFR-2).
 
-The verdict comes from a paired bootstrap over test cases: each case's repeats
-are averaged first, so repeats do not count as extra evidence. The Wilson and
-two-proportion intervals are over attempts and are for reference only.
+The verdict comes from a paired cluster bootstrap. Cases that rephrase one fact
+or template share a `group_key` and are resampled together, because they are not
+independent evidence; a case without one is its own group. Each case's repeats
+are averaged first. The Wilson and two-proportion intervals are over attempts
+and are for reference only.
 """
 
 import logging
@@ -18,6 +20,7 @@ from app.judge.rules import classify_error
 RESAMPLES = 10_000
 SEED = 20261224
 MIN_CASES = 10
+MIN_GROUPS = 10
 DEFAULT_MIN_EFFECT = 0.05
 DEFAULT_CONFIDENCE = 0.95
 _EPS = 1e-9
@@ -58,9 +61,24 @@ def _interval(samples: np.ndarray, confidence: float) -> list[float]:
     return [float(q) for q in np.quantile(samples, [tail, 1 - tail])]
 
 
-def decide(delta: float, ci: list[float], cases: int, min_effect: float) -> str:
+def _cluster_means(diffs: list[float], groups: list) -> np.ndarray:
+    """One mean difference per resample of the groups, over all cases in the
+    chosen groups. With one case per group this is the case bootstrap."""
+    index: dict = {}
+    for group in groups:
+        index.setdefault(group, len(index))
+    sums, sizes = np.zeros(len(index)), np.zeros(len(index))
+    for diff, group in zip(diffs, groups):
+        sums[index[group]] += diff
+        sizes[index[group]] += 1
+    picks = _resample(len(index))
+    return sums[picks].sum(axis=1) / sizes[picks].sum(axis=1)
+
+
+def decide(delta: float, ci: list[float], cases: int, min_effect: float,
+           groups: int | None = None) -> str:
     low, high = ci
-    if cases < MIN_CASES:
+    if cases < MIN_CASES or (groups is not None and groups < MIN_GROUPS):
         return "inconclusive"
     if high < -_EPS and delta <= -min_effect + _EPS:
         return "regression"
@@ -76,8 +94,10 @@ def compare_metric(
     cand: dict[str, list[bool]],
     min_effect: float = DEFAULT_MIN_EFFECT,
     confidence: float = DEFAULT_CONFIDENCE,
+    groups: dict[str, str] | None = None,
 ) -> dict:
-    """`base` and `cand` map a case id to the pass/fail of each scored attempt."""
+    """`base` and `cand` map a case id to the pass/fail of each scored attempt;
+    `groups` maps a case id to its group, for cases that have one."""
     paired = sorted(set(base) & set(cand))
     mixed = lambda attempts: 0 < sum(attempts) < len(attempts)
     cases = [
@@ -93,9 +113,17 @@ def compare_metric(
         for c in paired
     ]
     stable = [c for c in cases if not c["flaky_in"]]
+    # A pair, so that a group key can never collide with a case id.
+    group_of = [
+        ("group", groups[c["test_case_id"]]) if groups and groups.get(c["test_case_id"])
+        else ("case", c["test_case_id"])
+        for c in stable
+    ]
+    group_count = len(set(group_of))
     result = {
         "verdict": "inconclusive",
         "cases_scored": len(stable),
+        "groups_scored": group_count,
         "flaky_cases": [c["test_case_id"] for c in cases if c["flaky_in"]],
         "attempts": {},
         "baseline": None,
@@ -110,6 +138,11 @@ def compare_metric(
     if len(stable) < MIN_CASES:
         result["note"] = (
             f"too few cases for a verdict ({len(stable)} scored, {MIN_CASES} needed)"
+        )
+    elif group_count < MIN_GROUPS:
+        result["note"] = (
+            f"too few independent groups for a verdict ({group_count} scored, "
+            f"{MIN_GROUPS} needed)"
         )
     difference = lambda c: c["candidate_pass_fraction"] - c["baseline_pass_fraction"]
     if cases:
@@ -127,14 +160,14 @@ def compare_metric(
             "passed": passed, "total": total, "pass_rate": passed / total,
             "ci": wilson(passed, total, confidence),
         }
-    diffs = np.array([difference(c) for c in stable])
-    delta = float(diffs.mean())
-    ci = _interval(diffs[_resample(len(diffs))].mean(axis=1), confidence)
+    diffs = [difference(c) for c in stable]
+    delta = float(np.mean(diffs))
+    ci = _interval(_cluster_means(diffs, group_of), confidence)
     result.update(
         delta=delta,
         delta_ci=ci,
         z_interval=two_proportion(counts["baseline"], counts["candidate"], confidence),
-        verdict=decide(delta, ci, len(stable), min_effect),
+        verdict=decide(delta, ci, len(stable), min_effect, group_count),
     )
     return result
 
@@ -227,11 +260,12 @@ def compare_runs(
 
     base, cand = data["baseline"], data["candidate"]
     shared = base["cases"] & cand["cases"]
+    groups = {str(c["id"]): c["group_key"] for c in suite_cases if c.get("group_key")}
     only = lambda values: {k: v for k, v in values.items() if k in shared}
     metrics = {
         name: compare_metric(
             only(base["metrics"].get(name, {})), only(cand["metrics"].get(name, {})),
-            min_effect, confidence,
+            min_effect, confidence, groups,
         )
         for name in sorted(set(base["metrics"]) | set(cand["metrics"]))
     }

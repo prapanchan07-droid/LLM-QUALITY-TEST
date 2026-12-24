@@ -90,3 +90,10 @@ def test_suite_generation_columns_are_added_idempotently():
     assert sql.count("add column if not exists") == 5
     assert "excluded boolean not null default false" in sql
     assert "drop " not in sql
+
+
+def test_case_groups_are_added_and_backfilled_for_generated_suites_only():
+    sql = (ROOT / "backend" / "migrations" / "007_case_groups.sql").read_text(encoding="utf-8").lower()
+    assert "add column if not exists group_key text" in sql
+    assert sql.count("s.pack = 'generated' and c.group_key is null") == 2
+    assert "alter table" in sql and "delete " not in sql

@@ -284,3 +284,9 @@ def test_cli_times_out(capsys):
             "--candidate-version", "v", "--timeout", "0"]
     assert cli.main(args, transport=httpx.MockTransport(handle), sleep=lambda s: None) == 2
     assert "timed out" in capsys.readouterr().err
+
+
+def test_inconclusive_reason_mentions_groups():
+    few_groups = {**metric("inconclusive", cases=200), "groups_scored": 4}
+    result = evaluate(report({"contains": few_groups}), make_policy({}))
+    assert "200 comparable cases in 4 independent groups" in result["reasons"][0]["message"]

@@ -1,0 +1,1350 @@
+{
+ "report": {
+  "baseline_run_id": "base",
+  "candidate_run_id": "cand",
+  "verdict": "regression",
+  "min_effect": 0.05,
+  "confidence": 0.95,
+  "cases_compared": 38,
+  "runs": {
+   "baseline": {
+    "attempts": 114,
+    "incomplete": false
+   },
+   "candidate": {
+    "attempts": 113,
+    "incomplete": true
+   }
+  },
+  "excluded": {
+   "baseline": {
+    "config_error": 0,
+    "infra_error": 0
+   },
+   "candidate": {
+    "config_error": 1,
+    "infra_error": 1
+   }
+  },
+  "unjudged": {
+   "baseline": 15,
+   "candidate": 8
+  },
+  "judges": {
+   "baseline": [
+    "gemini:judge"
+   ],
+   "candidate": [
+    "gemini:judge"
+   ]
+  },
+  "warnings": [
+   "some results are unjudged: judge metrics cover only part of the runs",
+   "the candidate run is incomplete: not every attempt has a stored result",
+   "1 case(s) are flaky only in the candidate and are not in the verdict; see flaky_cases and delta_including_flaky"
+  ],
+  "metrics": {
+   "availability": {
+    "verdict": "no_change",
+    "cases_scored": 37,
+    "groups_scored": 12,
+    "flaky_cases": [
+     "case-03"
+    ],
+    "attempts": {
+     "baseline": 111,
+     "candidate": 108
+    },
+    "baseline": {
+     "passed": 111,
+     "total": 111,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9665498953066077,
+      1.0
+     ]
+    },
+    "candidate": {
+     "passed": 108,
+     "total": 108,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9656526402534428,
+      0.9999999999999998
+     ]
+    },
+    "delta": 0.0,
+    "delta_ci": [
+     0.0,
+     0.0
+    ],
+    "z_interval": [
+     0.0,
+     0.0
+    ],
+    "delta_including_flaky": -0.008771929824561405,
+    "note": null,
+    "cases": [
+     {
+      "test_case_id": "case-00",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-01",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-02",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-03",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.6666666666666666,
+      "flaky_in": [
+       "candidate"
+      ]
+     },
+     {
+      "test_case_id": "case-04",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-05",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-06",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-07",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-08",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-09",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-10",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-11",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-12",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-13",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-14",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-15",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-16",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-17",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-18",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-19",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-20",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-21",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-22",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-23",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-24",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-25",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-26",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-27",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-28",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-29",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-30",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-31",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-32",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-33",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-34",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-35",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-36",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-37",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     }
+    ]
+   },
+   "contains": {
+    "verdict": "regression",
+    "cases_scored": 38,
+    "groups_scored": 12,
+    "flaky_cases": [],
+    "attempts": {
+     "baseline": 114,
+     "candidate": 110
+    },
+    "baseline": {
+     "passed": 114,
+     "total": 114,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9674014658411585,
+      1.0
+     ]
+    },
+    "candidate": {
+     "passed": 72,
+     "total": 110,
+     "pass_rate": 0.6545454545454545,
+     "ci": [
+      0.5618248853889186,
+      0.736836080064376
+     ]
+    },
+    "delta": -0.34210526315789475,
+    "delta_ci": [
+     -0.6052631578947368,
+     -0.08108108108108109
+    ],
+    "z_interval": [
+     -0.43431675542986237,
+     -0.25659233547922855
+    ],
+    "delta_including_flaky": -0.34210526315789475,
+    "note": null,
+    "cases": [
+     {
+      "test_case_id": "case-00",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-01",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-02",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-03",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-04",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-05",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-06",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-07",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-08",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-09",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-10",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-11",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-12",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-13",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-14",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-15",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-16",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-17",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-18",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-19",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-20",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-21",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-22",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-23",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-24",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-25",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-26",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-27",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-28",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-29",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-30",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-31",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-32",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-33",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-34",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-35",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-36",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-37",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     }
+    ]
+   },
+   "correctness": {
+    "verdict": "inconclusive",
+    "cases_scored": 10,
+    "groups_scored": 4,
+    "flaky_cases": [],
+    "attempts": {
+     "baseline": 29,
+     "candidate": 28
+    },
+    "baseline": {
+     "passed": 29,
+     "total": 29,
+     "pass_rate": 1.0,
+     "ci": [
+      0.8830302015002593,
+      1.0
+     ]
+    },
+    "candidate": {
+     "passed": 23,
+     "total": 28,
+     "pass_rate": 0.8214285714285714,
+     "ci": [
+      0.6440857521065705,
+      0.9212149805439572
+     ]
+    },
+    "delta": -0.2,
+    "delta_ci": [
+     -0.3333333333333333,
+     0.0
+    ],
+    "z_interval": [
+     -0.32043143140379804,
+     -0.03671142573905914
+    ],
+    "delta_including_flaky": -0.2,
+    "note": "too few independent groups for a verdict (4 scored, 10 needed)",
+    "cases": [
+     {
+      "test_case_id": "case-01",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-05",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-07",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-11",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-13",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-17",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-19",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-23",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-25",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 0.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-29",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     }
+    ]
+   },
+   "language": {
+    "verdict": "no_change",
+    "cases_scored": 36,
+    "groups_scored": 12,
+    "flaky_cases": [
+     "case-05",
+     "case-06"
+    ],
+    "attempts": {
+     "baseline": 108,
+     "candidate": 104
+    },
+    "baseline": {
+     "passed": 108,
+     "total": 108,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9656526402534428,
+      0.9999999999999998
+     ]
+    },
+    "candidate": {
+     "passed": 104,
+     "total": 104,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9643786456275479,
+      0.9999999999999998
+     ]
+    },
+    "delta": 0.0,
+    "delta_ci": [
+     0.0,
+     0.0
+    ],
+    "z_interval": [
+     0.0,
+     0.0
+    ],
+    "delta_including_flaky": 0.0,
+    "note": null,
+    "cases": [
+     {
+      "test_case_id": "case-00",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-01",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-02",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-03",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-04",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-05",
+      "baseline_pass_fraction": 0.6666666666666666,
+      "candidate_pass_fraction": 0.6666666666666666,
+      "flaky_in": [
+       "baseline",
+       "candidate"
+      ]
+     },
+     {
+      "test_case_id": "case-06",
+      "baseline_pass_fraction": 0.6666666666666666,
+      "candidate_pass_fraction": 0.6666666666666666,
+      "flaky_in": [
+       "baseline",
+       "candidate"
+      ]
+     },
+     {
+      "test_case_id": "case-07",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-08",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-09",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-10",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-11",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-12",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-13",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-14",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-15",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-16",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-17",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-18",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-19",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-20",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-21",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-22",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-23",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-24",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-25",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-26",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-27",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-28",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-29",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-30",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-31",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-32",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-33",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-34",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-35",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-36",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-37",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     }
+    ]
+   },
+   "not_contains": {
+    "verdict": "no_change",
+    "cases_scored": 38,
+    "groups_scored": 12,
+    "flaky_cases": [],
+    "attempts": {
+     "baseline": 114,
+     "candidate": 110
+    },
+    "baseline": {
+     "passed": 114,
+     "total": 114,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9674014658411585,
+      1.0
+     ]
+    },
+    "candidate": {
+     "passed": 110,
+     "total": 110,
+     "pass_rate": 1.0,
+     "ci": [
+      0.9662560647018357,
+      1.0
+     ]
+    },
+    "delta": 0.0,
+    "delta_ci": [
+     0.0,
+     0.0
+    ],
+    "z_interval": [
+     0.0,
+     0.0
+    ],
+    "delta_including_flaky": 0.0,
+    "note": null,
+    "cases": [
+     {
+      "test_case_id": "case-00",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-01",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-02",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-03",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-04",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-05",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-06",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-07",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-08",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-09",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-10",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-11",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-12",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-13",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-14",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-15",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-16",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-17",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-18",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-19",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-20",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-21",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-22",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-23",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-24",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-25",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-26",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-27",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-28",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-29",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-30",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-31",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-32",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-33",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-34",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-35",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-36",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     },
+     {
+      "test_case_id": "case-37",
+      "baseline_pass_fraction": 1.0,
+      "candidate_pass_fraction": 1.0,
+      "flaky_in": []
+     }
+    ]
+   }
+  },
+  "latency_ms": {
+   "cases": 38,
+   "median": {
+    "baseline_ms": 20.5,
+    "candidate_ms": 26.0,
+    "delta_ms": 5.5,
+    "delta_ci_ms": [
+     4.833333333333332,
+     6.0
+    ]
+   },
+   "p95": {
+    "baseline_ms": 28.0,
+    "candidate_ms": 33.0,
+    "delta_ms": 5.0,
+    "delta_ci_ms": [
+     5.0,
+     5.0
+    ]
+   }
+  }
+ },
+ "summaries": {
+  "base": {
+   "run_id": "base",
+   "evaluated": true,
+   "metrics": {
+    "availability": {
+     "passed": 114,
+     "failed": 0,
+     "pass_rate": 1.0
+    },
+    "contains": {
+     "passed": 114,
+     "failed": 0,
+     "pass_rate": 1.0
+    },
+    "correctness": {
+     "passed": 41,
+     "failed": 0,
+     "pass_rate": 1.0
+    },
+    "language": {
+     "passed": 112,
+     "failed": 2,
+     "pass_rate": 0.9825
+    },
+    "not_contains": {
+     "passed": 114,
+     "failed": 0,
+     "pass_rate": 1.0
+    }
+   },
+   "overall": {
+    "passed": 112,
+    "failed": 2,
+    "pass_rate": 0.9825
+   },
+   "excluded": {
+    "config_error": 0,
+    "infra_error": 0
+   },
+   "unjudged": 15,
+   "incomplete": false,
+   "evaluation_status": "done",
+   "evaluation_error": null
+  },
+  "cand": {
+   "run_id": "cand",
+   "evaluated": true,
+   "metrics": {
+    "availability": {
+     "passed": 110,
+     "failed": 1,
+     "pass_rate": 0.991
+    },
+    "contains": {
+     "passed": 72,
+     "failed": 38,
+     "pass_rate": 0.6545
+    },
+    "correctness": {
+     "passed": 23,
+     "failed": 5,
+     "pass_rate": 0.8214
+    },
+    "language": {
+     "passed": 108,
+     "failed": 2,
+     "pass_rate": 0.9818
+    },
+    "not_contains": {
+     "passed": 110,
+     "failed": 0,
+     "pass_rate": 1.0
+    }
+   },
+   "overall": {
+    "passed": 66,
+    "failed": 45,
+    "pass_rate": 0.5946
+   },
+   "excluded": {
+    "config_error": 1,
+    "infra_error": 1
+   },
+   "unjudged": 8,
+   "incomplete": true,
+   "evaluation_status": "done",
+   "evaluation_error": null
+  }
+ }
+}

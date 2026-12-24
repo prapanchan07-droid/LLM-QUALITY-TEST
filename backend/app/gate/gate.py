@@ -135,7 +135,9 @@ def _evaluate(report: dict, policy: dict) -> dict:
     verdicts = [m["verdict"] for m in gated.values()]
     unsure = sorted(n for n, m in gated.items() if m["verdict"] == "inconclusive")
     detail = ", ".join(
-        f"{n} ({gated[n]['cases_scored']} comparable cases)" for n in unsure
+        f"{n} ({gated[n]['cases_scored']} comparable cases in "
+        f"{gated[n].get('groups_scored', gated[n]['cases_scored'])} independent groups)"
+        for n in unsure
     ) or "no gated metric was scored"
     message = f"the runs cannot show that quality held: inconclusive for {detail}"
     if "regression" not in verdicts and "improvement" not in verdicts and (
