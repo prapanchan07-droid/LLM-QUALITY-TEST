@@ -2,6 +2,34 @@
 
 Newest first.
 
+## 2026-12-24 20:55, Antigravity, T09h
+Done:
+- Branched `t09h-dropdowns` from `origin/main` (`c3bc05b`, T06c) in `C:/Users/vshar/AIML/Ai training/qe-t02`. Did not touch `backend/` or `demo_apps/`.
+- **Live check (ONE API server on `8010`, `mock_app` on `8011`, graceful stop):**
+  - `POST /apps`: `201` in `1.09 s`; `GET /apps`: `200` in `0.41 s` (`['created_at', 'id', 'name']`).
+  - `POST /apps/{id}/generate-suite` (`use_llm=false`, `size=40`): `202` in `3.16 s` (`status: running`).
+  - `GET /suites/{id}/generation`: `200` in `1.03 s` (polled 15 times every ~5.4 s; at `+76.1 s` the Python `httpx` client hit uvicorn's 5 s idle keep-alive close `RemoteProtocolError`). Re-check with `Connection: close` returned `200` (`status=running` because the script stopped uvicorn mid-generation).
+  - `GET /apps/{id}/versions`: `200` in `1.07 s`; `GET /apps/{id}/suites`: `200` in `1.03 s` (`cases: {included, excluded}`, `generation_status`); `GET /suites/{id}/cases`: `200` in `1.20 s` (`{total, limit, offset, cases}`).
+- **Frontend:**
+  - Extended `frontend/src/api/types.ts` and `client.ts` with `listApps`, `listAppVersions`, `listAppSuites`, `listSuiteCases`, `DEFAULT_REQUEST_TIMEOUT_MS = 60_000`, and plain-language `503` messages for `"database timed out"` and `"database unavailable"`.
+  - Replaced manual App ID input on `GenerateSuitePage.tsx` with `GET /apps` dropdown.
+  - Added App / Version / Suite dropdowns (with `included`/`excluded` counts and `generation_status`) to `RunsPage.tsx` (New run bar).
+  - Added `CasesPage.tsx` (**Cases** tab) with App/Suite dropdowns, excluded filter (`all`, `included`, `excluded`), paging (`Previous`/`Next`), and `suspect_reason` column.
+  - Added **Retry** buttons to error banners across `RunsPage`, `RunDetailPage`, `ComparePage`, `GatePage`, `GenerateSuitePage`, and `CasesPage`.
+  - Updated `frontend/src/mocks/data.ts` and added `frontend/src/test/DropdownsAndCases.test.tsx`.
+- **Tests & build:** `npm test` -> `Test Files 6 passed (6), Tests 33 passed (33)` (5.44s); `npm run build` -> `dist/assets/index-D9FG-5XC.js 212.67 kB | built in 881ms`.
+- Updated `docs/STATUS.md` (`T06c` and `T09g` -> `done`, `T09h` -> `review`).
+Not done / known issues:
+- Browser screenshots were not captured because Chrome remote debugging is not enabled.
+- During the live check, template-only generation for `size=40` was still `running` at `+76.1 s` when the polling client hit uvicorn's idle keep-alive disconnect.
+- PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test` -> `Test Files 6 passed (6), Tests 33 passed (33)`
+- `cd frontend && npm run build` -> `dist/assets/index-D9FG-5XC.js 212.67 kB | built in 881ms`
+- New env vars: none.
+
 ## 2026-12-24 20:37, Claude Code, T06c
 
 Done: the cause of the `POST /apps` timeouts, client-side limits on every database wait, and four listing endpoints.

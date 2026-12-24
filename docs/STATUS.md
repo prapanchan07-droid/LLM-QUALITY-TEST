@@ -15,7 +15,7 @@ Status values: todo, in progress, review, done.
 | T05 | done | Claude Code | t05-evaluator (merged, PR #12) | 2026-12-23 |
 | T06 | done | Claude Code | t06-generator (merged, PR #22) | 2026-12-24 |
 | T06b | done | Claude Code | t06b-clusters (merged, PR #23) | 2026-12-24 |
-| T06c | review | Claude Code | t06c-apps-api | 2026-12-24 |
+| T06c | done | Claude Code | t06c-apps-api (merged, PR #26) | 2026-12-24 |
 | T07 | done | Claude Code | t07-comparator (merged, PR #14) | 2026-12-24 |
 | T07b | done | Claude Code | t07b-reliability (merged, PR #15) | 2026-12-24 |
 | T08 | done | Claude Code | t08-gate (merged, PR #17) | 2026-12-24 |
@@ -26,7 +26,8 @@ Status values: todo, in progress, review, done.
 | T09d | done | Antigravity | t09d-gate-live (merged, PR #18) | 2026-12-24 |
 | T09e | done | Antigravity | t09e-gate-loading-demo (merged, PR #19) | 2026-12-24 |
 | T09f | done | Antigravity | t09f-readme (merged, PR #21) | 2026-12-24 |
-| T09g | review | Antigravity | t09g-generate-suite | 2026-12-24 |
+| T09g | done | Antigravity | t09g-generate-suite (merged, PR #25) | 2026-12-24 |
+| T09h | review | Antigravity | t09h-dropdowns | 2026-12-24 |
 | T10 | todo | - | - | - |
 | T10a | done | Antigravity | t10a-rag-bot (merged, PR #7) | 2026-12-23 |
 | T10b | done | Antigravity | t10b-multilingual-bot (merged, PR #10) | 2026-12-23 |
