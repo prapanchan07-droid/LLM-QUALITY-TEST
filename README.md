@@ -158,7 +158,7 @@ frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
 scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
 docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
-.github/        workflows/ci.yml and composite gate action
+.github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
 ---
@@ -173,6 +173,8 @@ GitHub Actions (`.github/workflows/ci.yml`) runs five jobs on every pull request
 4. **`multilingual-bot`** (Python 3.11): runs `pytest demo_apps/multilingual_bot` offline (`httpx.post` blocked).
 5. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
 
+`.github/workflows/gate-demo.yml` (**Gate demo**) shows the release gate at work. It runs on pull requests that touch `backend/` or `.github/`, or by hand from the Actions tab. In one runner it starts Postgres, the API and `mock_app` with random keys, generates a suite from templates (no LLM), and gates two candidates with the composite action: one without a fault, which must **pass**, and one with `hallucinate`, which must be **blocked** for missing facts. The job fails if either outcome is different. The gate reports are in the job summary.
+
 No secrets are passed to CI. All tests use fakes, offline fallbacks, and the throwaway Postgres service.
 
 ---
@@ -183,7 +185,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **Free-tier LLM limits:** `llm_client` uses free tiers (Gemini first, then Groq and OpenRouter). Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
 - **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
 - **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
-- **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.
+- **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).
 - **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
 - **Language check looks at scripts, not languages:** It tells English, Tamil and Hindi apart by their letters. French counts as English, Marathi counts as Hindi, and Tamil written in Latin letters fails. One word in another script fails the reply, even if it is a quotation.
 - **Rule changes need a re-evaluation:** Runs scored with different versions of the rules give `inconclusive` until both are evaluated again (`POST /runs/{id}/evaluate`; no app calls).
