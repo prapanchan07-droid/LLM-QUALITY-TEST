@@ -4,6 +4,7 @@ use an in-memory fake."""
 import functools
 import logging
 import uuid
+from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
@@ -63,7 +64,7 @@ class Repository(Protocol):
                    offset: int) -> tuple[int, list[dict]]: ...
     def list_cases(self, suite_id: str) -> list[dict]: ...
     def create_run(self, fields: dict) -> str: ...
-    def set_run_status(self, run_id: str, status: str) -> None: ...
+    def set_run_status(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def get_run(self, run_id: str) -> dict | None: ...
     def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def add_result(self, fields: dict) -> str: ...
@@ -83,15 +84,66 @@ class Repository(Protocol):
     def create_gate(self, comparison_set: dict, verdict: str, reasons: list) -> dict: ...
     def get_gate(self, gate_id: str) -> dict | None: ...
     def list_gates(self, limit: int) -> list[dict]: ...
+    def renew_job(self, kind: str, target_id: str) -> None: ...
+    def list_jobs(self) -> list[dict]: ...
+    def fail_job(self, kind: str, target_id: str, beat_at: datetime, reason: str) -> bool: ...
+
+
+# Names for ids, joined so that a list needs no query per row. Never select an
+# app's address or key variable here.
+_RUNS = (
+    "select r.*, a.name as app_name, v.label as version_label, s.name as suite_name "
+    "from runs r join app_versions v on v.id = r.app_version_id "
+    "join apps a on a.id = v.app_id join test_suites s on s.id = r.suite_id "
+)
+NAMES = ("app_name", "suite_name", "suite_id", "baseline_label", "candidate_label")
+_NAMES = (
+    "a.name as app_name, s.name as suite_name, s.id as suite_id, "
+    "va.label as baseline_label, vb.label as candidate_label"
+)
+
+
+def _named(baseline: str, candidate: str) -> str:
+    """The joins for _NAMES, from two run ids. Outer joins: a gate result stays
+    when its runs are deleted, and then has no names."""
+    return (
+        f" left join runs ra on ra.id = {baseline} left join runs rb on rb.id = {candidate} "
+        "left join test_suites s on s.id = ra.suite_id left join apps a on a.id = s.app_id "
+        "left join app_versions va on va.id = ra.app_version_id "
+        "left join app_versions vb on vb.id = rb.app_version_id "
+    )
+
+
+_ONE_COMPARISON = (f"select c.*, {_NAMES} from comparison_reports c"
+                   + _named("c.run_a_id", "c.run_b_id") + "where c.id = %s")
+
+
+# Put before the update of a job's status, so both happen in one statement: every
+# unfinished job has a row in `jobs`, from its first moment to its last.
+_JOB_STARTS = (
+    "with job as (insert into jobs (kind, target_id) values (%s, %s) "
+    "on conflict (kind, target_id) do update set beat_at = now()) "
+)
+_JOB_ENDS = "with job as (delete from jobs where kind = %s and target_id = %s) "
+
+
+def _job(status: str) -> str:
+    return _JOB_STARTS if status in ("pending", "running") else _JOB_ENDS
+
+
+# Where each kind of job keeps its status and the reason of a failure.
+_JOB_COLUMNS = {
+    "run": ("runs", "status", "error"),
+    "evaluation": ("runs", "evaluation_status", "evaluation_error"),
+    "generation": ("test_suites", "generation_status", "generation_error"),
+}
 
 
 def _plain(row: dict | None) -> dict | None:
     """UUIDs as strings, so both implementations return the same types."""
     if row is None:
         return None
-    return {
-        k: str(v) if k == "id" or k.endswith("_id") else v for k, v in row.items()
-    }
+    return {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in row.items()}
 
 
 class PostgresRepository:
@@ -226,30 +278,33 @@ class PostgresRepository:
         marks = ", ".join(["%s"] * len(fields))
         with connection() as conn:
             conn.execute(
-                f"insert into runs ({columns}) values ({marks}) on conflict (id) do nothing",
-                tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
+                f"{_JOB_STARTS}insert into runs ({columns}) values ({marks}) "
+                "on conflict (id) do nothing",
+                ("run", fields["id"],
+                 *(Jsonb(v) if isinstance(v, dict) else v for v in fields.values())),
             )
 
     @_retry_dropped
-    def set_run_status(self, run_id, status):
+    def set_run_status(self, run_id, status, error=None):
         with connection() as conn:
             conn.execute(
-                "update runs set status = %s, "
+                f"{_job(status)}update runs set status = %s, error = %s, "
                 "started_at = case when %s = 'running' then now() else started_at end, "
                 "finished_at = case when %s in ('completed', 'failed') then now() "
                 "else finished_at end where id = %s",
-                (status, status, status, run_id),
+                ("run", run_id, status, error, status, status, run_id),
             )
 
     def get_run(self, run_id):
-        return self._one("select * from runs where id = %s", (run_id,))
+        return self._one(f"{_RUNS}where r.id = %s", (run_id,))
 
     @_retry_dropped
     def set_evaluation(self, run_id, status, error=None):
         with connection() as conn:
             conn.execute(
-                "update runs set evaluation_status = %s, evaluation_error = %s where id = %s",
-                (status, error, run_id),
+                f"{_job(status)}update runs set evaluation_status = %s, evaluation_error = %s "
+                "where id = %s",
+                ("evaluation", run_id, status, error, run_id),
             )
 
     @_retry_dropped
@@ -281,9 +336,9 @@ class PostgresRepository:
 
     def list_runs(self, suite_id=None, limit=None):
         """Newest first. `limit null` in Postgres means no limit."""
-        where, params = ("where suite_id = %s", (suite_id,)) if suite_id else ("", ())
+        where, params = ("where r.suite_id = %s", (suite_id,)) if suite_id else ("", ())
         return self._all(
-            f"select * from runs {where} order by created_at desc, id desc limit %s",
+            f"{_RUNS}{where} order by r.created_at desc, r.id desc limit %s",
             (*params, limit),
         )
 
@@ -355,9 +410,10 @@ class PostgresRepository:
     def set_suite_generation(self, suite_id, status, error=None, metadata=None):
         with connection() as conn:
             conn.execute(
-                "update test_suites set generation_status = %s, generation_error = %s, "
-                "metadata = coalesce(%s, metadata) where id = %s",
-                (status, error, None if metadata is None else Jsonb(metadata), suite_id),
+                f"{_job(status)}update test_suites set generation_status = %s, "
+                "generation_error = %s, metadata = coalesce(%s, metadata) where id = %s",
+                ("generation", suite_id, status, error,
+                 None if metadata is None else Jsonb(metadata), suite_id),
             )
 
     @_retry_dropped
@@ -399,7 +455,8 @@ class PostgresRepository:
 
     @staticmethod
     def _comparison(row: dict) -> dict:
-        return {"id": row["id"], "created_at": row["created_at"].isoformat(), **row["report"]}
+        return {"id": row["id"], "created_at": row["created_at"].isoformat(),
+                **{name: row[name] for name in NAMES}, **row["report"]}
 
     def create_comparison(self, report, rows):
         return self._create_comparison(str(uuid.uuid4()), report, rows)
@@ -412,14 +469,14 @@ class PostgresRepository:
             "with stored as ("
             " insert into comparison_reports (id, run_a_id, run_b_id, verdict, report)"
             " values (%s, %s, %s, %s, %s) on conflict (id) do nothing"
-            " returning id, created_at, report"
+            " returning id, created_at, report, run_a_id, run_b_id"
             "), per_metric as ("
             " insert into comparisons"
             " (run_a_id, run_b_id, metric, delta, ci_low, ci_high, significant, report_id)"
             " select x.*, stored.id from stored, jsonb_to_recordset(%s) as x("
             " run_a_id uuid, run_b_id uuid, metric text, delta float8,"
             " ci_low float8, ci_high float8, significant boolean)"
-            ") select * from stored"
+            f") select c.*, {_NAMES} from stored c" + _named("c.run_a_id", "c.run_b_id")
         )
         with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             stored = cur.execute(sql, (
@@ -427,23 +484,23 @@ class PostgresRepository:
                 report["verdict"], Jsonb(report), Jsonb(rows),
             )).fetchone()
             if stored is None:  # an earlier try reached the database
-                stored = cur.execute(
-                    "select id, created_at, report from comparison_reports where id = %s",
-                    (report_id,),
-                ).fetchone()
+                stored = cur.execute(_ONE_COMPARISON, (report_id,)).fetchone()
         return self._comparison(_plain(stored))
 
     def get_comparison(self, comparison_id):
-        row = self._one("select * from comparison_reports where id = %s", (comparison_id,))
+        row = self._one(_ONE_COMPARISON, (comparison_id,))
         return self._comparison(row) if row else None
 
     def list_comparisons(self, limit):
-        """Newest first."""
+        """Newest first, without the reports: those are most of the data."""
         rows = self._all(
-            "select * from comparison_reports order by created_at desc, id desc limit %s",
+            "select c.id, c.created_at, c.run_a_id as baseline_run_id, "
+            f"c.run_b_id as candidate_run_id, c.verdict, {_NAMES} from comparison_reports c"
+            + _named("c.run_a_id", "c.run_b_id")
+            + "order by c.created_at desc, c.id desc limit %s",
             (limit,),
         )
-        return [self._comparison(r) for r in rows]
+        return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
 
     @staticmethod
     def _gate(row: dict) -> dict:
@@ -474,9 +531,41 @@ class PostgresRepository:
         return self._gate(row) if row else None
 
     def list_gates(self, limit):
-        """Newest first."""
+        """Newest first, without reasons, policy and warnings."""
+        ids = {name: f"(g.comparison_set->>'{name}')::uuid"
+               for name in ("comparison_id", "baseline_run_id", "candidate_run_id")}
         rows = self._all(
-            "select * from gate_verdicts order by created_at desc, id desc limit %s",
+            "select g.id, g.created_at, g.verdict, "
+            + ", ".join(f"{value} as {name}" for name, value in ids.items())
+            + f", {_NAMES} from gate_verdicts g"
+            + _named(ids["baseline_run_id"], ids["candidate_run_id"])
+            + "order by g.created_at desc, g.id desc limit %s",
             (limit,),
         )
-        return [self._gate(r) for r in rows]
+        return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
+
+    # Jobs: see app/core/jobs.py. The rows are made and removed with the status.
+
+    @_retry_dropped
+    def renew_job(self, kind, target_id):
+        with connection() as conn:
+            conn.execute("update jobs set beat_at = now() where kind = %s and target_id = %s",
+                         (kind, target_id))
+
+    def list_jobs(self):
+        return self._all("select kind, target_id, beat_at from jobs")
+
+    @_retry_dropped
+    def fail_job(self, kind, target_id, beat_at, reason):
+        """Mark a job as failed, unless it was renewed since `beat_at` or has
+        finished. True if it was marked."""
+        table, status, error = _JOB_COLUMNS[kind]
+        ended = ", finished_at = gone.beat_at" if kind == "run" else ""
+        with connection() as conn:
+            return conn.execute(
+                "with gone as (delete from jobs where kind = %s and target_id = %s "
+                "and beat_at = %s returning target_id, beat_at) "
+                f"update {table} t set {status} = 'failed', {error} = %s{ended} from gone "
+                f"where t.id = gone.target_id and t.{status} in ('pending', 'running')",
+                (kind, target_id, beat_at, reason),
+            ).rowcount == 1

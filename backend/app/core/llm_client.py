@@ -56,6 +56,10 @@ class InvalidJSON(LLMError):
     pass
 
 
+class NotCached(LLMError):
+    pass
+
+
 @dataclass(frozen=True)
 class LLMResult:
     text: str
@@ -196,8 +200,10 @@ class LLMClient:
         purpose: Purpose = "judge",
         seed: int | None = None,
         variant: str | None = None,
+        cached_only: bool = False,
     ) -> LLMResult:
-        """`variant` only separates cache entries, e.g. for a second judge."""
+        """`variant` only separates cache entries, e.g. for a second judge.
+        `cached_only` raises NotCached instead of sending a request."""
         if purpose not in ("judge", "generate"):
             raise ValueError(f"unknown purpose: {purpose}")
         if json_schema is not None:
@@ -206,12 +212,16 @@ class LLMClient:
         path = self._cache_path(
             prompt, system, json_schema, seed, *([variant] if variant else [])
         )
+        providers = self._providers_for(purpose)
         cached = self._read_cache(path)
-        if cached:
+        # A provider that no longer serves this purpose must not answer from the cache.
+        if cached and cached.provider in {p.name for p in providers}:
             return cached
+        if cached_only:
+            raise NotCached("no stored reply")
 
         failures = []
-        for provider in self._providers_for(purpose):
+        for provider in providers:
             if not provider.available:
                 failures.append(f"{provider.name}: no API key")
                 continue

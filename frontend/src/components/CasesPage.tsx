@@ -39,6 +39,7 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
       ? LANGUAGE_NAMES[expected.language] ?? expected.language
       : null;
   const mustContain = asStringArray(expected.must_contain);
+  const mustContainAny = asStringArray(expected.must_contain_any);
   const mustNotContain = asStringArray(expected.must_not_contain);
   const behaviour =
     typeof expected.behaviour === "string" && expected.behaviour.trim()
@@ -52,6 +53,7 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
   const hasPlainFields =
     Boolean(lang) ||
     mustContain.length > 0 ||
+    mustContainAny.length > 0 ||
     mustNotContain.length > 0 ||
     Boolean(behaviour) ||
     maxLatency !== null ||
@@ -67,6 +69,11 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
       {mustContain.length > 0 && (
         <div>
           <strong>Must mention:</strong> {mustContain.join(", ")}
+        </div>
+      )}
+      {mustContainAny.length > 0 && (
+        <div>
+          <strong>At least one of:</strong> {mustContainAny.join(", ")}
         </div>
       )}
       {behaviour && (

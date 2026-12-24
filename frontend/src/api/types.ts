@@ -97,6 +97,7 @@ export interface Run {
   counts: RunCounts;
   expected_results?: number;
   incomplete?: boolean;
+  error?: string | null;
 }
 
 export interface ResultResponse {

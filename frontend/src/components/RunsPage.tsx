@@ -284,6 +284,14 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                           </span>
                         )}
                       </div>
+                      {run.status === "failed" && run.error && (
+                        <div
+                          className="text-error small-note"
+                          data-testid={`run-error-${run.id}`}
+                        >
+                          {run.error}
+                        </div>
+                      )}
                     </td>
                     <td className="mono">{versionDisplay}</td>
                     <td className="mono">

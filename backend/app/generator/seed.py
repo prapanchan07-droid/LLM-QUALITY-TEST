@@ -12,6 +12,8 @@ Markdown seed file:
     A: You can return unused items within 30 days.
     Key: 30               optional; otherwise numbers are taken from the answer
 
+A number is required together with its unit, as the answer writes it: 30 days.
+
 A paragraph without Q: and A: is also a fact. JSON seed files have the keys
 "facts" [{question, answer, language, key_facts}], "forbidden", "out_of_scope".
 """
@@ -20,6 +22,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from app.judge.quantities import with_unit
 from app.judge.rules import contains, detect_language
 
 LANGUAGES = ("en", "ta", "hi")
@@ -64,13 +67,18 @@ class Seed:
         return [lang for lang in LANGUAGES if any(f.language == lang for f in self.facts)]
 
 
+def in_full(values: list[str], answer: str) -> list[str]:
+    """Bare numbers as the answer writes them: "5" and "7" are "5 to 7 days"."""
+    return list(dict.fromkeys(with_unit(value, answer) for value in values))
+
+
 def key_facts(answer: str) -> list[str]:
     """Up to two checkable strings from the first sentence that has any."""
     for sentence in re.split(r"(?<=[.!?।])\s+", answer):
         found = list(dict.fromkeys(m.rstrip(".,") for m in _TOKEN.findall(sentence)))
         if found:
             numbers = [f for f in found if f[0].isdigit()]
-            return (numbers or found)[:2]
+            return in_full((numbers or found)[:2], answer)
     return []
 
 
@@ -80,7 +88,7 @@ def _fact(number: int, answer: str, question: str | None, language: str | None,
     if language not in LANGUAGES:
         raise GeneratorError(f"unsupported language in seed file: {language}")
     # A key fact must be taken from the seed text, never made up.
-    keys = [k for k in keys or [] if contains(answer, k)] or key_facts(answer)
+    keys = in_full([k for k in keys or [] if contains(answer, k)], answer) or key_facts(answer)
     return Fact(f"f{number}", answer, language, question, keys)
 
 

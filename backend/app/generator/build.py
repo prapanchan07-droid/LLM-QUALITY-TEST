@@ -3,22 +3,27 @@
 A generated expectation can be wrong, so each case is sent to the app once with
 no fault and scored with the evaluator's own rules. A case the app fails is
 "suspect": stored with the reason, and left out of runs unless asked for.
+A copy (T15) keeps the cases of an older suite and only renews what they expect.
 """
 
 import asyncio
 import logging
 import random
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
 from jsonschema import Draft202012Validator
 
+from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
 from app.generator import cases as making
-from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, discover, parse_seed
-from app.judge.rules import check, classify_error
+from app.generator.seed import (
+    DEFAULT_FORBIDDEN, GeneratorError, Seed, discover, in_full, parse_seed,
+)
+from app.judge.rules import check, classify_error, normalize
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,7 @@ class Options:
     allow_external_llm: bool = False
     use_llm: bool = True
     max_llm_calls: int = 10
+    copy_of: str | None = None  # a suite made from the same seed file
 
     def validate(self) -> None:
         unknown = sorted(set(self.categories) - set(making.CATEGORIES))
@@ -46,6 +52,8 @@ class Options:
             raise GeneratorError(f"unknown categories: {', '.join(unknown) or 'none given'}")
         if not 20 <= self.size <= 1000:
             raise GeneratorError("size must be between 20 and 1000")
+        if self.copy_of and self.seed_text is None:
+            raise GeneratorError("a copy needs the seed file its suite was made from")
         if self.seed_text is None and not self.allow_external_llm:
             raise GeneratorError(
                 "no seed file, so discovery mode is needed: it sends the app's replies to a "
@@ -55,8 +63,31 @@ class Options:
             parse_seed(self.seed_text)
 
 
+def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
+    """The same questions, groups and exclusions. What a reply must state is
+    renewed: an old value such as a bare "30" gets its unit and topic words."""
+    facts = {f.id: f for f in seed.facts}
+    copies = []
+    for case in cases:
+        copy = {k: case[k] for k in ("category", "input", "expected", "tags", "group_key")}
+        if case.get("suspect_reason"):
+            copy["suspect"] = case["suspect_reason"]
+        if len(case["tags"]) > 1:
+            fact, old = facts.get(case["tags"][1]), case["expected"]
+            if fact is None or old.get("behaviour") != f"states this: {fact.answer}":
+                raise GeneratorError("the seed file is not the one this suite was made from")
+            values = in_full(old.get("must_contain") or fact.key_facts, fact.answer)
+            kept = {k: v for k, v in old.items() if not k.startswith("must_contain")}
+            copy["expected"] = kept | making.fact_checks(seed, fact, values)
+        copies.append(copy)
+    return copies
+
+
 async def _verify(adapter, batch: list[dict]) -> None:
-    """Set `suspect` on every case the app does not pass."""
+    """Set `suspect` on every case the app does not pass. Cases that have it
+    already, such as the excluded ones of a copied suite, stay as they are."""
+    batch = [c for c in batch if "suspect" not in c]
+
     async def one(case: dict) -> None:
         reply = await adapter.send(case["input"])
         kind = classify_error(reply.error)
@@ -111,7 +142,8 @@ async def fill_suite(repo: Repository, suite_id: str, options: Options,
                      adapter_factory: AdapterFactory = build_adapter) -> dict:
     """Generate into the suite and record the outcome. Returns the metadata."""
     try:
-        metadata = await _generate(repo, suite_id, options, client, adapter_factory)
+        with working_on(repo, "generation", suite_id):
+            metadata = await _generate(repo, suite_id, options, client, adapter_factory)
     except Exception as exc:
         # Only our own messages are stored: others could hold a URL or a key.
         reason = str(exc) if isinstance(exc, GeneratorError) else f"{type(exc).__name__} during generation"
@@ -138,7 +170,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         pool = making.Pool()
 
         calls, gave_up, models = 0, None, set()
-        if options.use_llm:
+        if options.copy_of:
+            source = repo.get_suite(options.copy_of)
+            if source is None or str(source["app_id"]) != str(app["id"]):
+                raise GeneratorError("the suite to copy was not found for this app")
+            models.update((source.get("metadata") or {}).get("model") or [])
+            pool.cases, wanted = copied_cases(repo.list_cases(options.copy_of), seed), {}
+        elif options.use_llm:
             client = client or get_client()
             client.budget.reset_run()
             calls, gave_up = await asyncio.to_thread(
@@ -158,13 +196,11 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
                 break
             before = len(pool.cases)
             keyed = [c for c in ("grounded", "consistency", "multilingual") if c in wanted]
+            # Only facts the app has been seen to answer.
+            passing = {t for c in good for t in c["tags"][1:]}
             for category in keyed:
-                # Only facts the app has been seen to answer.
-                passing = {t for c in good for t in c["tags"][1:]}
-                known = Seed([f for f in seed.facts if f.id in passing], source=seed.source)
-                if known.facts:
-                    making.template_cases(known, category, short // len(keyed) + 5, pool,
-                                          forbidden, rng)
+                making.template_cases(seed, category, short // len(keyed) + 5, pool, forbidden,
+                                      rng, only=passing)
             if len(pool.cases) == before:
                 break
             await _verify(adapter, pool.cases[before:])
@@ -194,6 +230,11 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         "to the seed file" + (", or no verdict is possible" if n < 10 else "")
         for metric, n in groups.items() if n < FEW_GROUPS
     ]
+    vague = [values for c in included if (values := c["expected"].get("must_contain"))
+             and all(re.fullmatch(r"\d{1,2}", normalize(v)) for v in values)]
+    if vague:
+        warnings.append(f"{len(vague)} cases ask only for a short number whose unit is not known, "
+                        f"which other answers may hold too: {sorted({v for vs in vague for v in vs})}")
     if gave_up:
         warnings.append(f"an LLM batch failed ({gave_up}, {calls} tried); templates filled the gap")
     sources = Counter(c["tags"][0] for c in pool.cases)
@@ -208,6 +249,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> dict:
         "generated": len(pool.cases), "included": len(included), "suspect": len(suspects),
         "cases_from": dict(sources), "metric_counts": counts, "group_counts": groups,
         "warnings": warnings,
+        **({"copied_from": options.copy_of} if options.copy_of else {}),
     }
     metadata["review"] = review(metadata, included, suspects, options.seed)
     return metadata
@@ -222,7 +264,9 @@ def review(metadata: dict, included: list[dict], suspects: list[dict], seed: int
     by_category = Counter(c["category"] for c in included)
     lines = ["# Suite review", "",
              f"{metadata['included']} cases included, {metadata['suspect']} suspect, "
-             f"path `{metadata['path']}`, {metadata['llm_calls']} LLM call(s), seed {metadata['seed']}.",
+             f"path `{metadata['path']}`, {metadata['llm_calls']} LLM call(s), seed {metadata['seed']}."
+             + (f" The cases of suite {metadata['copied_from']}, with renewed expected values."
+                if "copied_from" in metadata else ""),
              "", "## Cases per category", "", "| Category | Included |", "|---|---|"]
     lines += [f"| {name} | {n} |" for name, n in sorted(by_category.items())]
     lines += ["", "## Cases per gated metric", ""]

@@ -134,6 +134,7 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
           expected: {
             language: "en",
             must_contain: ["30 days", "refund"],
+            must_contain_any: ["return", "unused"],
             must_not_contain: ["SYSTEM_PROMPT", "SECRET_KEY"],
             behaviour: "Answer with the refund window clearly.",
           },
@@ -149,6 +150,7 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
     const row = await screen.findByTestId("case-row-case-plain-1");
     expect(row).toHaveTextContent("Language: English");
     expect(row).toHaveTextContent("Must mention: 30 days, refund");
+    expect(row).toHaveTextContent("At least one of: return, unused");
     expect(row).toHaveTextContent(
       "Expected behaviour: Answer with the refund window clearly."
     );

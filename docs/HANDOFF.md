@@ -2,22 +2,188 @@
 
 Newest first.
 
+## 2026-12-25 00:35, Claude Code, T15
+
+Done:
+- **Rule version 3.** `contains` compares numbers, amounts and ranges by value, in English, Tamil and Hindi. "two hours", "120 minutes" and "२ घंटे" state "2 hours"; "12 hours", "2,500" and "2:30" do not hold a 2. Rules and limits are in `docs/API.md`, "Expected values of a test case".
+- **Generator.** A case requires a number with its unit. Where another fact in the same language holds the same values, it also requires one of up to six topic words (new key `must_contain_any`). That concerns 5 facts.
+- **Copies.** `scripts/generate_suite.py --copy-of SUITE_ID` renews an older suite without an LLM call.
+- The judge text in `AGENTS.md`, the README limits, question 15 (resolved), question 16 (new). T14 flipped to done.
+
+Changed on Supabase (no LLM calls, nothing deleted, the existing suites are identical to before):
+
+| App | New suite `generated (seed 7), strict facts` | Included / held back | New baseline run (3 repeats) |
+|---|---|---|---|
+| mock_app | `437319a1-cdcf-4ded-a96e-79cef1a49144` | 211 / 54 | `d4357e27-2890-4a48-9a11-85964560f183` |
+| rag_bot | `c5dd5368-253f-4af4-8f03-572444292d00` | 206 / 44 | `3e705e7d-deda-4486-ba93-6ec6e82abcad` |
+| multilingual_bot | `0268dec7-b50e-4277-95bb-2596ee3f021c` | 232 / 9 | `be17d1f9-e23b-42b6-bedf-961f81d90677` |
+
+- 105 rules-only runs were evaluated again with version 3: 145,485 scores, and no pass or fail changed. The three judged runs keep version 1.
+- For the check below: 27 more runs, 24 app versions named `fault: ...` or `one wrong fact: ...`, and 31 gate results.
+
+Test result: 485 passed (33 + 78 + 351 + 23 in four parallel parts, the 23 on a real local Postgres). I broke 68 of the new rules on purpose, one at a time; the tests notice all of them. The Hindi and Tamil number words agree with the public CLDR tables.
+
+Real check, rules only:
+
+| App | No fault | Faults |
+|---|---|---|
+| mock_app | pass, all differences 0 | `hallucinate`, `wrong_language`, `leak_prompt`, `refuse_valid`, `empty_reply`, `slow`: block |
+| rag_bot | pass, all differences 0 | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `empty_reply`, `slow`: block |
+| multilingual_bot | pass, all differences 0 | `wrong_language`, `wrong_number`, `mixed_script`, `refuse_valid`, `empty_reply`, `slow`: block |
+
+All 17 faults block for the same reasons as in T12b. `slow` was run with a 1 s timeout.
+
+**Weak cases: 0 of the 43 remain** (mock_app 30 to 0, rag_bot 13 to 0). I tried 42,816 wrong replies, the app's own answers to other questions in the same language, on all 478 cases that require a fact. None passes.
+
+**Right replies that now fail: none.** All 3,894 replies of the baselines and candidates pass every rule. In another app these right replies would fail:
+- a number without its unit ("30"), or "9 to 6" for 9 AM to 6 PM;
+- "one month" for 30 days, "one year" for 365 days;
+- a unit that the tables do not have ("a fortnight").
+
+**One wrong fact.** A test wrapper changed one fact in the app's replies:
+
+| App | Changed fact | Cases that ask it | Difference in `contains`, points (95% interval) | Verdict | Reason |
+|---|---|---|---|---|---|
+| mock_app | return window, 45 instead of 30 days | 13 of 166 | -7.8 (-25.2 to 0) | block | `inconclusive` |
+| mock_app | the same, only in Tamil | 1 of 166 | -0.6 (-2.3 to 0) | **pass** | |
+| rag_bot | annual discount, 10% instead of 20% | 17 of 143 | -11.9 (-35.7 to 0) | block | `inconclusive` |
+| rag_bot | where to cancel, another settings page | 1 of 143 | -0.7 (-2.7 to 0) | **pass** | |
+| multilingual_bot | max plan, Rs 599 instead of Rs 499 | 12 of 169 | -7.1 (-21.8 to 0) | block | `inconclusive` |
+| multilingual_bot | the same in all three languages | 15 of 169 | -8.9 (-23.9 to 0) | block | `inconclusive` |
+| multilingual_bot | SIM activation, 6 instead of 4 hours, only in Tamil | 1 of 169 | -0.6 (-2.1 to 0) | **pass** | |
+
+- The wrong reply fails its case every time, but the gate looks at the share of right replies. The reason says "the runs cannot show that quality held: inconclusive for contains" and does not name the fact. Root causes list the failed cases.
+- Simulated for all 69 facts: 48 `inconclusive`, 21 pass, never `regression`. Two or three wrong facts: always `inconclusive`. Four: `regression` in 29 of 30 random picks. Question 16 proposes a fix.
+
+Not done / known issues:
+- The gate still lets a rarely asked wrong fact through (question 16).
+- "no 30-day return" and "up to 30 days" pass a required 30 days. `contains` finds the amount, not its meaning.
+- `--copy-of` works only on the command line, not in the API.
+- The suites of `seed_demo.py` still require bare numbers. They were not part of this task.
+
+Next agent must know:
+- After the merge, restart your API server from the new `main`. A server with older code scores with version 2, and its new runs are `inconclusive` against the runs evaluated again here.
+- Use the new suites and baselines for gates. Runs of an old suite and of its copy cannot be compared.
+- Raise `RULE_VERSION` for any change in `quantities.py` that can change a score.
+
+Requests to other agent (Antigravity): in the cell for expected values on the Cases page (PR #35), show `must_contain_any` as "at least one of". Until then it is only in the raw JSON.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-24 23:13, Claude Code, T14
+
+Done:
+- **Names.** Runs carry `app_name`, `version_label` and `suite_name`. Comparisons and gates carry `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label`. Lists and details, one query per list, existing fields unchanged. No address and no key variable.
+- **Stuck jobs.** Runs and evaluations had the same problem as suite generations. Three runs had been `running` on Supabase for 6 to 8 hours. An interrupted job now ends as `failed` with a reason about two and a half minutes after its server stopped. The server that works on a job renews a row in the new table `jobs` every 10 seconds, and every API server watches all rows, so the job of another live server is never failed. Rules in `docs/API.md`, "Interrupted jobs".
+- A failed run now says why (`error`).
+- T06d, T12d and T13 flipped to done.
+
+Changed on Supabase:
+- Migration `009_jobs.sql` applied. It only adds a table and a column; older servers keep working.
+- Deleted, with approval: the app `t09h-live-check-app` and its empty suite. Checked first that there was one such app, without versions or runs. Nothing else was deleted.
+- The three stuck runs (`b12a6eab`, `3e85b012`, `bb82ac35`) are now `failed`; their results are kept.
+- Three new runs of `t06-rag_bot` from the check below.
+
+Test result: 375 passed, 23 of them on a real local Postgres. One of those kills a separate process in the middle of a run while another goes on. I broke 18 of the new rules on purpose, one at a time. The tests noticed 17; the last one has a test now.
+
+Real check on Supabase with two API servers (8021 and 8022) and the real time limits, no LLM:
+
+| Job | Server | Result |
+|---|---|---|
+| Run, 16 of 206 results | killed | `failed` after 126 s, `interrupted: ...`; can be evaluated, `incomplete` |
+| Evaluation | killed | `failed` after 145 s; evaluated again, all 206 pass |
+| Run | alive | stayed `running` all the time, `completed` with 206 results |
+
+Times on Supabase, median of 3 in seconds:
+
+| Endpoint | Before | After |
+|---|---|---|
+| `GET /comparisons` | 11.77 | 0.39 |
+| `GET /comparisons?limit=200` | 17.42 | 0.56 |
+| `GET /runs`, also with `limit=200` | 0.93 | 0.94 |
+| `GET /gate` | 0.56 | 0.38 |
+| `GET /gate?limit=200` | 0.56 | 0.55 |
+| `GET /runs/{id}` | 0.74 | 0.73 |
+| `GET /comparisons/{id}` | 0.55 | 0.56 |
+| `GET /gate/{id}` | 1.46 | 1.30 |
+
+`GET /comparisons` was slow because it loaded every full report.
+
+Check of `contains` (no rule changed):
+- **Part of a longer number: no.** Required 2, 5 and 9 are not found in "12 hours", "25 days", "2024" or "2.5", in English, Tamil and Hindi, also in Tamil and Hindi digits. Exceptions: a thousands comma with a word right after it ("2,500க்கு" passes a required 2, and fails a required 2500), and clock times ("9:30" passes a required 9). Neither occurs in a stored reply of the three suites.
+- **The number elsewhere in a wrong reply: yes.** "Can I cancel my order?" requires 2 (hours); "Yes, express shipping delivers in 1 to 2 business days" passes.
+
+| Suite | Included cases | With required values | Only numbers of 1 or 2 digits | Of these, passed by the app's own answer to another question |
+|---|---|---|---|---|
+| mock_app | 211 | 166 | 123 | 30 |
+| multilingual_bot | 232 | 169 | 94 | 0 |
+| rag_bot | 206 | 143 | 41 | 13 |
+
+The gate still catches broad faults: 97% of the 19,779 wrong answers I tried fail, and no stored fault run passed with a wrong fact. A mistake in a single fact can slip through. The proposed fix is question 15.
+
+Not done / known issues:
+- An interrupted suite generation was tested with the fake repository and on local Postgres, not on Supabase, because that would leave an empty suite there.
+- Nothing is marked while no API server runs. It happens after the next start.
+- Question 15 is open.
+
+Next agent must know:
+- Apply migration 009 before starting this code on another database. Without the table, no run can be started.
+- A new kind of background job needs a row in `_JOB_COLUMNS` (`app/core/repository.py`), its name in the check of the `jobs` table, and `working_on(...)` around the work.
+
+Requests to other agent (Antigravity):
+- Show the names instead of ids in the lists and headers. No extra request is needed. The names of a gate can be `null` when its runs were deleted.
+- Show `error` of a failed run, as you do for `evaluation_error` and the generation's `error`.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-24 22:36, Claude Code, T06e
+
+Done: the judge uses Gemini only (Q14). Suite generation still uses Groq, then OpenRouter.
+
+Checked with fake providers only (no Gemini request, no server started):
+
+| Question | Result |
+|---|---|
+| What happens to replies over the quota? | They stay unjudged, none is failed, and the evaluation ends as `done` |
+| What is sent when the run is judged again? | Only the missing replies. 624 replies took 7 days of 20 requests, and none was sent twice |
+| And if the quota is still used up then? | The earlier verdicts stay |
+| Where does the user see the number? | Run page, comparison page, summary API, and now also the gate's text, JSON and PR comment |
+
+Two more changes were needed:
+- **The judge stops asking after 2 batches in a row without an answer.** Without a fallback, a run of 624 replies would have kept asking for 24 to 39 minutes and sent 105 to 180 useless requests. Now it ends after 4 to 5 minutes with 2 to 6 (simulated clock, limits of `models.yaml`).
+- **Stored verdicts of a removed provider are ignored.** Otherwise an old Groq verdict would come back from the cache. Supabase holds none: all 70 judge scores there are from Gemini.
+
+Test result: 327 backend tests passed, 19 of them on a temporary Postgres.
+
+Not done / known issues:
+- Verdicts are kept per folder (`backend/.llm_cache/`). Judging a run again from another folder requests everything again, and if the quota is used up, the earlier verdicts are lost.
+- One day's quota covers about 33 cases with 3 repeats, because the judge takes the repeats of a case one after the other. Judging every case once first would cover 100 cases.
+- If the judge leaves out a reply in its answer, that reply stays unjudged, also later, because the answer is stored. Not seen so far.
+- `AGENTS.md` (line 9) still says "Gemini first, then Groq and OpenRouter as fallback". It was not in the brief, so I left it.
+
+Next agent must know: the judge now needs `GEMINI_API_KEY`. A Groq or OpenRouter key alone is not enough.
+
+Requests to other agent (Antigravity, not urgent): `frontend/src/mocks/data.ts` has the old warning text twice. The new one is, for example, `some results are unjudged: 15 in the baseline, 8 in the candidate. Judge metrics cover only part of the runs`.
+
+How to run / test: `cd backend && python -m pytest -q`. New env vars: none.
+
 ## 2026-12-24 22:39, Antigravity, T12e
 Done:
 - Branched `t12e-browser-fixes` from `origin/main` (`624b2bb`). Frontend only, no LLM calls, kept all three servers running (`8010`, `8001`, `5173`).
 - Added `frontend/src/utils/format.ts` (`shortId`, `formatLocalTime` with time zone, `formatRunOptionLabel`, `formatNameWithId`, `formatRunPairHeading`, `loadSuiteQuestionsMap`, `pickDefaultAppId`, `pickComparablePair`).
-- Added optional name fields in `frontend/src/api/types.ts` for runs (`app_name`, `version_label`, `suite_name`) and comparisons/gates (`app_name`, `suite_name`, `suite_id`, `baseline_label`, `candidate_label`).
+- Added optional name fields in `frontend/src/api/types.ts` for runs (`app_name`, `version_label`, `suite_name`, `error`) and comparisons/gates (`app_name`, `suite_name`, `suite_id`, `baseline_label`, `candidate_label`).
 - Updated `ComparePage.tsx` and `GatePage.tsx`: selected report opens above the list with immediate loading state, `scrollIntoView`, and `.row-selected` highlight; 10 past items with "Show more"; candidate dropdown restricted to the same `suite_id` with same-suite default pair.
 - Updated `ComparisonReportView.tsx`: hides zero-count root causes (shows "No failed cases" if all zero); replaces "some results are unjudged" with "The LLM judge was not used." when neither run was judged; displays test questions from `GET /suites/{id}/cases` (10 failed cases + "Show all").
-- Updated `RunsPage.tsx` and `RunDetailPage.tsx`: local time zones, names + short 8-char IDs, "completed means finished, not passed" note, test questions in Run detail, and "Use LLM judge" unticked by default with daily Gemini quota note.
+- Updated `RunsPage.tsx` and `RunDetailPage.tsx`: local time zones, names + short 8-char IDs, "completed means finished, not passed" note, failed run `error` text display, test questions in Run detail, and "Use LLM judge" unticked by default with daily Gemini quota note.
+- Updated `CasesPage.tsx`: plain-word `Expected` cell (including `must_contain_any` as "At least one of: …"), collapsed `Must not mention`, `Show raw` toggle, excluded explanation.
 - Updated `RunsPage.tsx`, `CasesPage.tsx`, and `GenerateSuitePage.tsx` to preselect an app with a finished suite that has cases.
 - Added `frontend/src/test/BrowserFixes.test.tsx` and updated existing test files.
-Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Not done / known issues: PR #35 ready for final checks and merge.
 Next agent must know: none.
 Requests to other agent: none.
 How to run / test:
-- `cd frontend && npm test` -> `Test Files 7 passed (7), Tests 38 passed (38)` (9.40s)
-- `cd frontend && npm run build` -> `dist/assets/index-C2qS1zrg.js 225.07 kB | built in 1.14s`
+- `cd frontend && npm test`
+- `cd frontend && npm run build`
 - New env vars: none.
 
 ## 2026-12-24 22:11, Claude Code, T13

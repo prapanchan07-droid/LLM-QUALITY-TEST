@@ -2,7 +2,7 @@
 
 Tables are created in `backend/migrations/001_init.sql`. `backend/migrations/002_run_reproducibility.sql` adds columns to `runs` and `results`; `backend/migrations/003_comparison_reports.sql` adds `comparison_reports` and `comparisons.report_id`; `backend/migrations/004_run_reliability.sql` adds evaluation columns and `expected_results` to `runs`.
 
-All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
+All tables except `jobs` have `id uuid` (primary key, `gen_random_uuid()`) and `created_at timestamptz not null default now()`; these are not repeated below. All foreign keys are `on delete cascade` and indexed. Row level security is enabled with no policies, so Supabase's REST API cannot read or write them; the backend connects as the table owner.
 
 | Table | Columns | Relations and constraints |
 |-------|---------|---------------------------|
@@ -10,12 +10,13 @@ All tables have `id uuid` (primary key, `gen_random_uuid()`) and `created_at tim
 | `app_versions` | app_id uuid, label text, notes text | app_id -> apps; unique (app_id, label) |
 | `test_suites` | app_id uuid, name text, pack text; from 006: metadata jsonb, generation_status text (`running`, `done`, `failed`), generation_error text | app_id -> apps |
 | `test_cases` | suite_id uuid, category text, input jsonb, expected jsonb, tags text[]; from 006: excluded boolean not null default false, suspect_reason text; from 007: group_key text (nullable: the fact or template a case rephrases) | suite_id -> test_suites |
-| `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb; from 004: evaluation_status text (`running`, `done`, `failed`), evaluation_error text, expected_results integer | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
+| `runs` | app_version_id uuid, suite_id uuid, status text (default `pending`), started_at, finished_at, cost_estimate numeric(12,6); from 002: model text, prompt_version text, dataset_version text, seed bigint, temperature float8, config jsonb; from 004: evaluation_status text (`running`, `done`, `failed`), evaluation_error text, expected_results integer; from 009: error text (why the run failed) | -> app_versions, test_suites. 002 columns are nullable (NFR-1) |
 | `results` | run_id uuid, test_case_id uuid, response jsonb, latency_ms int, error text; from 002: repeat_index int not null default 0; from 005: tries int not null default 1, unique (run_id, test_case_id, repeat_index) | -> runs, test_cases; several rows per (run, case) are expected ; one per repeat |
 | `scores` | result_id uuid, metric text, value float8, passed boolean, judge text, rationale text; from 008: rule_version integer not null default 1 | result_id -> results. `rule_version` is `app.judge.rules.RULE_VERSION`; the default marks scores from before T12b |
 | `comparisons` | run_a_id uuid, run_b_id uuid, metric text, delta float8, ci_low float8, ci_high float8, significant boolean; from 003: report_id uuid | both -> runs (run_a baseline, run_b candidate); report_id -> comparison_reports. No row for a metric with no comparable case |
 | `comparison_reports` (003) | run_a_id uuid, run_b_id uuid, verdict text, report jsonb | baseline and candidate run; verdict is `regression`, `improvement`, `no_change` or `inconclusive`; `report` is the full API result; from T12a it holds `root_causes` |
 | `gate_verdicts` | comparison_set jsonb, verdict text, reasons jsonb | verdict is `pass` or `block` |
+| `jobs` (009) | kind text (`run`, `evaluation`, `generation`), target_id uuid (the run, or the suite being generated), beat_at timestamptz | primary key (kind, target_id), no foreign key. One row per unfinished job, written and removed together with its status. `beat_at` is its last sign of life |
 
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
 

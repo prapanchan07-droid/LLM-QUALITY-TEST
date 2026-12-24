@@ -192,6 +192,51 @@ describe("LLM QE Dashboard", () => {
     });
   });
 
+  it("shows failed run error text on Runs and Run detail pages", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const failedRun = {
+      id: "run-failed-1234",
+      status: "failed" as const,
+      app_version_id: "v1",
+      suite_id: "smoke-pack-v1",
+      app_name: "Acme Store",
+      version_label: "v1",
+      suite_name: "Smoke Pack",
+      model: "gemini-2.5-flash",
+      created_at: "2026-12-24T12:00:00Z",
+      counts: { results: 16, errors: 0 },
+      error: "interrupted: server stopped renewing heartbeat",
+    };
+    const client: ApiClient = {
+      ...base,
+      listRuns: vi.fn().mockResolvedValue([failedRun]),
+      getRun: vi.fn().mockResolvedValue(failedRun),
+      getRunResults: vi.fn().mockResolvedValue([]),
+      getRunScores: vi.fn().mockResolvedValue([]),
+      getRunSummary: vi.fn().mockResolvedValue({
+        run_id: failedRun.id,
+        evaluated: false,
+        metrics: {},
+        overall: { passed: 0, failed: 0, pass_rate: null },
+        excluded: { config_error: 0, infra_error: 0 },
+        unjudged: 0,
+      }),
+    };
+
+    render(<App client={client} />);
+    expect(
+      await screen.findByTestId("run-error-run-failed-1234")
+    ).toHaveTextContent("interrupted: server stopped renewing heartbeat");
+
+    await user.click(
+      screen.getByRole("button", { name: "run-failed-1234" })
+    );
+    expect(await screen.findByTestId("run-error-text")).toHaveTextContent(
+      "Run failed: interrupted: server stopped renewing heartbeat"
+    );
+  });
+
   it("navigates to the Compare page", async () => {
     const user = userEvent.setup();
     render(<App client={createMockApiClient()} />);

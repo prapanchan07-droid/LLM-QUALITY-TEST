@@ -15,6 +15,7 @@ from app.api.routes import get_adapter_factory, get_repository
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
 from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy
+from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -206,7 +207,8 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
                          "--candidate-run", cand]
 
     assert cli.main(args(good), transport=through(client, seen)) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    text = capsys.readouterr().out
+    assert text.startswith("PASS") and "unjudged: 114 in the baseline, 114 in the" in text
     assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
     saved = capsys.readouterr().out
     assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
@@ -221,6 +223,7 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
     assert markdown.startswith("## Release gate: BLOCK")
     assert "| language | 38 |" in markdown and "- **regression**: 'language'" in markdown
     assert "### Warnings" in markdown and KEY not in markdown + saved
+    assert "unjudged: 114 in the baseline" in markdown
     path.write_text(json.dumps(json.loads(saved)["comparison"]), encoding="utf-8")
     assert cli.main(["--report", str(path)], transport=no_api) == 1
 
@@ -337,7 +340,8 @@ def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
     evaluate_run(repo, runs[old], use_judge=False)
     again = post()
     assert [r["metric"] for r in again["reasons"]] == ["language"]
-    assert again["comparison"]["rule_versions"] == {"baseline": [2], "candidate": [2]}
+    assert again["comparison"]["rule_versions"] == {
+        "baseline": [RULE_VERSION], "candidate": [RULE_VERSION]}
 
 
 def test_two_old_runs_and_old_reports_are_still_comparable(setup):

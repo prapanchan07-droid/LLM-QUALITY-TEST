@@ -13,6 +13,8 @@ from psycopg_pool import PoolTimeout
 
 from app.api.auth import AdminKeyMiddleware, warn_if_open
 from app.api.routes import router
+from app.core.jobs import Watcher
+from app.core.repository import PostgresRepository
 from app.db import NoAnswer, close_pool, open_pool
 
 logger = logging.getLogger(__name__)
@@ -21,8 +23,12 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     warn_if_open()
-    open_pool()
+    watcher = Watcher(PostgresRepository()) if open_pool() else None
+    if watcher:
+        watcher.start()
     yield
+    if watcher:
+        watcher.stop()
     close_pool()
 
 

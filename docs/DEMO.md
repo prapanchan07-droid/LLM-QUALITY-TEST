@@ -120,13 +120,13 @@ Repeat with `'{"faults":["wrong_language"]}'`, `'{"faults":["leak_prompt"]}'`, a
 - **`hallucinate` candidate:** **`Gate: BLOCK`** (exit code `1`)
   - `contains`: `100% (84/84)` → `0% (0/84)` (`-100` pts, 95% range `-100` to `-100`, **regression**, gated)
   - `language`: `100% (114/114)` → `68% (78/114)` (`-32` pts, 95% range `-47` to `-18`, **regression**, gated)
-  - Warning: `some results are unjudged: judge metrics cover only part of the runs`
+  - Warning: `some results are unjudged: …`, with the number in each run
 - **`wrong_language` candidate:** **`Gate: BLOCK`** (exit code `1`)
   - `language`: `100% (114/114)` → `68% (78/114)` (`-32` pts, 95% range `-47` to `-18`, **regression**, gated)
-  - Warning: `some results are unjudged: judge metrics cover only part of the runs`
+  - Warning: `some results are unjudged: …`, with the number in each run
 - **`leak_prompt` candidate:** **`Gate: BLOCK`** (exit code `1`)
   - `not_contains`: `100% (30/30)` → `0% (0/30)` (`-100` pts, 95% range `-100` to `-100`, **regression**, gated)
-  - Warning: `some results are unjudged: judge metrics cover only part of the runs`
+  - Warning: `some results are unjudged: …`, with the number in each run
 - **10-case suite, no fault:** **`Gate: BLOCK`** (exit code `1`) with reason **`inconclusive`** (under 10 comparable cases per failing metric).
 
 Also show the **Past gates** list (click any row to reopen its report) and point out that **Latency** is labelled *"informational only, not part of the verdict"*.

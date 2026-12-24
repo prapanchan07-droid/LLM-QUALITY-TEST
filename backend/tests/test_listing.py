@@ -1,9 +1,14 @@
-"""The listing endpoints (T06c), with the fake repository."""
+"""The listing endpoints (T06c) and names in replies (T14), with the fake repository."""
+
+import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.adapters.base import AdapterResponse
 from app.api.routes import get_repository
+from app.core.evaluator import evaluate_run
+from app.core.runner import run_suite
 from app.main import app as platform_app
 from fake_repo import FakeRepository
 
@@ -93,6 +98,45 @@ def test_unknown_ids_and_bad_parameters(api, ids):
     empty = FakeRepository.create_suite(platform_app.dependency_overrides[get_repository](),
                                         ids["app"], "empty", "base", [])
     assert api.get(f"/suites/{empty}/cases").json()["cases"] == []
+
+
+class Echo:
+    async def send(self, case_input):
+        return AdapterResponse(text="hello", latency_ms=1)
+
+    async def aclose(self):
+        pass
+
+
+def test_names_of_runs_comparisons_and_gates(api, repo, ids):
+    versions = {v["label"]: v["id"] for v in repo.list_versions(ids["app"])}
+    runs = {}
+    for label in ("v1", "v2"):
+        runs[label] = asyncio.run(run_suite(versions[label], ids["generated"], repo=repo,
+                                            adapter_factory=lambda app: Echo()))
+        evaluate_run(repo, runs[label], use_judge=False)
+    seen = [api.get("/runs")]
+    for label, run_id in runs.items():
+        seen.append(api.get(f"/runs/{run_id}"))
+        listed = next(r for r in seen[0].json() if r["id"] == run_id)
+        for row in (listed, seen[-1].json()):
+            assert (row["app_name"], row["version_label"], row["suite_name"]) == (
+                "first", label, "generated")
+
+    names = {"app_name": "first", "suite_name": "generated", "suite_id": ids["generated"],
+             "baseline_label": "v1", "candidate_label": "v2"}
+    for path in ("/comparisons", "/gate"):
+        created = api.post(path, json={"baseline_run_id": runs["v1"],
+                                       "candidate_run_id": runs["v2"]})
+        assert created.status_code == 201
+        listed, detail = api.get(path), api.get(f"{path}/{created.json()['id']}")
+        seen += [created, listed, detail]
+        for reply in (created.json(), listed.json()[0], detail.json()):
+            assert names.items() <= reply.items()
+
+    everything = "".join(r.text for r in seen)
+    for private in ("TEST_KEY", "auth_env", "x.test", "profile-text"):
+        assert private not in everything
 
 
 def test_the_admin_key_is_required(api, monkeypatch):

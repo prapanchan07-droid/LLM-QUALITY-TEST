@@ -197,6 +197,15 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               passed.
             </p>
           )}
+          {run?.status === "failed" && run.error && (
+            <p
+              className="text-error small-note"
+              role="alert"
+              data-testid="run-error-text"
+            >
+              Run failed: {run.error}
+            </p>
+          )}
         </div>
         <div className="header-actions">
           {run && (

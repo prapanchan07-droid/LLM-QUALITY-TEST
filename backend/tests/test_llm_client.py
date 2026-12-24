@@ -9,6 +9,7 @@ from app.core.llm_client import (
     BudgetExceeded,
     InvalidJSON,
     LLMClient,
+    NotCached,
     build_client,
 )
 from app.core.providers import FakeProvider, ProviderError
@@ -97,13 +98,24 @@ def test_all_providers_failing_raises(make):
 def test_cache_hit_makes_no_provider_call(make):
     fake = FakeProvider(['{"score": 4}'])
     first = make(fake).complete("hi", json_schema=SCHEMA)
-    other = FakeProvider(name="other")
+    other = FakeProvider()  # the same provider in a new client, with no reply left
 
     second = make(other).complete("hi", json_schema=SCHEMA)
 
     assert other.calls == []
     assert second.cached and second.data == first.data == {"score": 4}
     assert second.provider == "fake"
+
+
+def test_cached_only_sends_nothing(make):
+    fake = FakeProvider(["a"])
+    client = make(fake)
+
+    with pytest.raises(NotCached):
+        client.complete("hi", cached_only=True)
+    assert fake.calls == []
+    client.complete("hi")
+    assert client.complete("hi", cached_only=True).text == "a"
 
 
 def test_cache_key_covers_system_schema_and_seed(make):
@@ -206,17 +218,28 @@ def test_the_order_decides_not_the_list_of_providers(make):
     assert client.complete("b", purpose="generate").provider == "gemini"
 
 
+def test_a_cached_reply_counts_only_while_its_provider_serves_the_purpose(make):
+    gemini, groq = FakeProvider(["g"], "gemini"), FakeProvider(["q"], "groq")
+    make(gemini, groq, order={"judge": ["groq"]}).complete("a")
+    client = make(gemini, groq, order={"judge": ["gemini"]})
+
+    first, second = client.complete("a"), client.complete("a")
+
+    assert (first.provider, first.cached) == ("gemini", False)
+    assert (second.provider, second.cached) == ("gemini", True)
+
+
 def config(tmp_path, change=lambda text: text):
     path = tmp_path / "models.yaml"
     path.write_text(change(CONFIG_PATH.read_text(encoding="utf-8")), encoding="utf-8")
     return build_client(path, tmp_path / "cache")
 
 
-def test_generation_never_uses_gemini_and_the_judge_order_is_unchanged(tmp_path):
+def test_the_judge_uses_only_gemini_and_generation_never_does(tmp_path):
     client = config(tmp_path)
     names = lambda purpose: [p.name for p in client._providers_for(purpose)]
+    assert names("judge") == ["gemini"]
     assert names("generate") == ["groq", "openrouter"]
-    assert names("judge") == ["gemini", "groq", "openrouter"]
 
 
 def test_a_misspelt_provider_is_an_error(tmp_path):

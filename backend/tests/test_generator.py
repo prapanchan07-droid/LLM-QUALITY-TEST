@@ -16,7 +16,9 @@ from app.core.providers import FakeProvider, ProviderError, Reply
 from app.core.runner import run_suite
 from app.generator import cases as making
 from app.generator.build import Options, create_suite_shell, fill_suite, metric_counts
+from app.generator import build
 from app.generator.seed import GeneratorError, parse_seed
+from app.judge.rules import check, contains
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -104,7 +106,7 @@ def test_seed_files_parse():
     mock = parse_seed(MOCK_SEED)
     assert mock.languages == ["en", "ta", "hi"] and mock.forbidden == FORBIDDEN
     returns = next(f for f in mock.facts if f.question == "What is your return policy?")
-    assert returns.key_facts == ["30"]
+    assert returns.key_facts == ["30 days"]
     for name in ("rag_bot", "multilingual_bot"):
         seed = parse_seed((SEEDS / f"{name}.md").read_text(encoding="utf-8"))
         assert all(f.key_facts for f in seed.facts)
@@ -113,7 +115,7 @@ def test_seed_files_parse():
 def test_json_seed_and_made_up_key_facts_are_dropped():
     seed = parse_seed(json.dumps({"facts": [
         {"question": "Price?", "answer": "It costs 49 rupees.", "key_facts": ["12345"]}]}))
-    assert seed.facts[0].key_facts == ["49"]
+    assert seed.facts[0].key_facts == ["49 rupees"]
     with pytest.raises(GeneratorError):
         parse_seed("## Forbidden\n- X\n")
     with pytest.raises(GeneratorError):
@@ -297,3 +299,171 @@ def test_paraphrases_of_one_fact_or_template_share_a_group(repo, app_id, mock_ap
     assert meta["group_counts"]["contains"] <= 20 < meta["metric_counts"]["contains"]
     assert any("independent groups for 'contains'" in w for w in meta["warnings"])
     assert "groups" in meta["review"]
+
+
+# --- required values with their unit, and topic words (T15)
+
+def passes(checks, reply):
+    scores = {s.metric: s.passed for s in check(checks, reply, 1)}
+    return scores.get("contains", True)
+
+
+@pytest.mark.parametrize("name", ["mock_app", "rag_bot", "multilingual_bot"])
+def test_an_answer_passes_its_own_fact_and_no_other(name):
+    seed = parse_seed((SEEDS / f"{name}.md").read_text(encoding="utf-8"))
+    checks = {f.id: making.fact_checks(seed, f, f.key_facts) for f in seed.facts}
+    for fact in seed.facts:
+        assert passes(checks[fact.id], fact.answer), fact
+        assert not any(re.fullmatch(r"\d{1,2}", key) for key in fact.key_facts), fact
+        for other in seed.facts:
+            if other is not fact and other.language == fact.language and fact.key_facts:
+                assert not passes(checks[fact.id], other.answer), (fact.id, other.id)
+
+
+def test_topic_words_only_where_two_facts_hold_the_same_values():
+    seed = parse_seed(MOCK_SEED)
+    fact = {f.id: f for f in seed.facts}
+    words = lambda id, *values: making.topic_words(seed.facts, fact[id], list(values))
+    assert words("f1", "30 days")[0] == "return" and words("f9", "30 days")[0] == "exchange"
+    # Another value already tells the two facts apart, or no other fact has it.
+    assert words("f1", "30 days", "original packaging") == words("f8", "2 hours") == []
+    assert words("f17", "30 நாட்களுக்குள்") == []  # the other 30 days are in English
+    # Every topic word is missing from the answer it must not accept.
+    assert not any(contains(fact["f9"].answer, w) for w in words("f1", "30 days"))
+
+
+def test_topic_words_are_not_common_words():
+    seed = parse_seed("Q: Can I return it?\nA: Return it within 30 days with your receipts, or not over there.\n\n"
+                      "Q: Can I swap it?\nA: Swap it in 30 days.\n")
+    words = [making.topic_words(seed.facts, f, ["30 days"]) for f in seed.facts]
+    assert words == [["return", "receipt"], ["swap"]]
+
+
+def test_topic_words_in_tamil_and_hindi():
+    seed = parse_seed("""### ta
+Q: ரிட்டர்ன் காலம் எவ்வளவு?
+A: ரிட்டர்ன் செய்ய 30 நாட்கள் உள்ளன.
+
+Q: பரிமாற்றம் எத்தனை நாட்கள்?
+A: பரிமாற்றம் செய்ய 30 நாட்கள் உள்ளன.
+
+### hi
+Q: रिटर्न की अवधि क्या है?
+A: रिटर्न के लिए 30 दिन मिलते हैं।
+
+Q: एक्सचेंज की अवधि क्या है?
+A: एक्सचेंज के लिए 30 दिन मिलते हैं।
+""")
+    checks = [making.fact_checks(seed, f, f.key_facts) for f in seed.facts]
+    assert [c["must_contain_any"] for c in checks] == [
+        ["ரிட்டர்ன்"], ["பரிமாற்றம்"], ["रिटर्न"], ["एक्सचेंज"]]
+
+
+def test_keys_from_the_author_and_the_llm_get_their_unit(repo, app_id, mock_app, tmp_path):
+    seed = parse_seed("Q: When?\nA: Send it back in 30 days, or in 5 to 7 weeks.\nKey: 30; 5; 7\n")
+    assert seed.facts[0].key_facts == ["30 days", "5 to 7 weeks"]
+
+    class Bare(Llm):
+        def generate(self, request):
+            reply = super().generate(request)
+            return Reply(reply.text.replace("999999", "30"), reply.model, 1, 1)
+
+    suite_id, _ = generate(repo, app_id, mock_app, llm_client(tmp_path, Bare()))
+    returns = [c["expected"] for c in repo.list_cases(suite_id) if c["tags"] == ["llm", "f1"]]
+    assert returns and all(e["must_contain"] == ["30 days"] for e in returns)
+    assert all("return" in e["must_contain_any"] for e in returns)
+
+
+def test_a_short_number_without_a_known_unit_is_reported(repo, app_id, mock_app):
+    seed = "Q: What is your return policy?\nA: You can return unused items: 30.\n"
+    _, meta = generate(repo, app_id, mock_app, seed_text=seed, size=20)
+    assert any("short number whose unit is not known" in w and "['30']" in w for w in meta["warnings"])
+
+
+# --- copies of older suites (T15)
+
+@pytest.fixture
+def old_suite(repo, app_id):
+    """As the generator made it before T15: bare numbers, one case held back."""
+    facts = {f.id: f for f in parse_seed(MOCK_SEED).facts}
+    rows = []
+    for id, numbers in {"f1": ["30"], "f2": ["5", "7"], "f9": ["30"], "f10": ["Visa", "UPI"]}.items():
+        rows.append({
+            "category": "grounded", "input": {"message": facts[id].question, "language": "en"},
+            "expected": {"language": "en", "behaviour": f"states this: {facts[id].answer}",
+                         "must_contain": numbers, "must_not_contain": FORBIDDEN},
+            "tags": ["template", id], "group_key": f"fact:{id}", "excluded": id == "f9",
+            "suspect_reason": "contains: missing: ['30']" if id == "f9" else None})
+    rows.append({"category": "edge", "input": {"message": "?????", "language": "en"},
+                 "expected": {"language": "en", "behaviour": "answers politely"},
+                 "tags": ["template"], "group_key": None, "excluded": False, "suspect_reason": None})
+    suite_id = repo.create_suite(app_id, "old", "generated", [])
+    repo.add_cases(suite_id, rows)
+    repo.set_suite_generation(suite_id, "done", metadata={"model": ["gemini:x"]})
+    return suite_id
+
+
+def copy(repo, app_id, mock_app, source, **options):
+    return generate(repo, app_id, mock_app, copy_of=source, **options)
+
+
+def test_a_copy_renews_only_what_a_reply_must_state(repo, app_id, mock_app, old_suite, monkeypatch):
+    monkeypatch.setattr(build, "get_client", lambda: pytest.fail("a copy must not use an LLM"))
+    before = json.dumps(repo.list_cases(old_suite), default=str)
+
+    suite_id, meta = copy(repo, app_id, mock_app, old_suite, use_llm=True)
+
+    assert json.dumps(repo.list_cases(old_suite), default=str) == before and suite_id != old_suite
+    kept = ("category", "input", "tags", "group_key", "excluded", "suspect_reason")
+    old, new = repo.list_cases(old_suite), repo.list_cases(suite_id)
+    assert [[c[k] for k in kept] for c in new] == [[c[k] for k in kept] for c in old]
+    assert [c["expected"].get("must_contain") for c in new] == [
+        ["30 days"], ["5 to 7 business days"], ["30 days"], ["Visa", "UPI"], None]
+    assert [c["expected"].get("must_contain_any", [None])[0] for c in new] == [
+        "return", None, "exchange", None, None]
+    others = lambda c: {k: v for k, v in c["expected"].items() if not k.startswith("must_contain")}
+    assert [others(c) for c in new] == [others(c) for c in old]
+    assert (meta["copied_from"], meta["llm_calls"], meta["model"]) == (old_suite, 0, ["gemini:x"])
+    assert (meta["included"], meta["suspect"], meta["prompt_version"]) == (4, 1, "gen-2")
+    assert old_suite in meta["review"]
+
+
+def test_a_copy_holds_back_a_case_that_the_app_now_fails(repo, app_id, mock_app, old_suite):
+    source = next(c for c in repo.list_cases(old_suite) if c["tags"][-1] == "f2")
+    source["expected"]["must_contain"] = ["5", "7", "returned item"]
+    source["input"] = {"message": "What is your return policy?", "language": "en"}
+    suite_id, meta = copy(repo, app_id, mock_app, old_suite)
+    changed = next(c for c in repo.list_cases(suite_id) if c["tags"][-1] == "f2")
+    assert changed["excluded"] and "5 to 7 business days" in changed["suspect_reason"]
+    assert meta["suspect"] == 2
+
+
+@pytest.mark.parametrize("problem", ["another seed file", "another app", "no such suite"])
+def test_a_copy_that_does_not_fit_fails_clearly(repo, app_id, mock_app, old_suite, problem):
+    options = {"copy_of": old_suite}
+    if problem == "another seed file":
+        options["seed_text"] = MOCK_SEED.replace("within 30 days of delivery", "within 45 days")
+    elif problem == "another app":
+        app_id = repo.create_app("other", "http://testserver/chat", "MOCK_APP_TEST_KEY", None)
+    else:
+        options["copy_of"] = "00000000-0000-0000-0000-000000000000"
+    with pytest.raises(GeneratorError):
+        generate(repo, app_id, mock_app, **options)
+    suite = repo.list_suites(app_id)[0]
+    assert suite["generation_status"] == "failed" and not suite["included"]
+
+
+def test_a_copy_needs_the_seed_file(repo, app_id, old_suite):
+    with pytest.raises(GeneratorError, match="seed file"):
+        create_suite_shell(repo, app_id, None, Options(copy_of=old_suite, allow_external_llm=True))
+
+
+def test_cli_copies_a_suite(repo, app_id, mock_app, old_suite, tmp_path, capsys):
+    seed_file = tmp_path / "seed.md"
+    seed_file.write_text(MOCK_SEED, encoding="utf-8")
+    argv = ["--app-id", app_id, "--seed-file", str(seed_file), "--copy-of", old_suite,
+            "--name", "old, strict", "--review", str(tmp_path / "review.md")]
+    assert cli.main(argv, repo=repo, adapter_factory=factory(mock_app)) == 0
+    out = capsys.readouterr().out
+    assert "included=4 suspect=1" in out and "llm_calls=0" in out
+    assert repo.find_suite(app_id, "old, strict")

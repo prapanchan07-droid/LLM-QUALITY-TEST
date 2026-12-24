@@ -16,6 +16,7 @@ from app.core.comparator import (
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
 from app.gate.gate import evaluate as evaluate_gate
+from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -144,8 +145,11 @@ def test_baseline_against_itself_and_a_second_run(repo, ids):
     for candidate in (baseline, again):
         report = compare_runs(repo, baseline, candidate)
         assert report["verdict"] == "no_change"
-        # Judge off, so the only warning is about unjudged results.
-        assert [w.split(":")[0] for w in report["warnings"]] == ["some results are unjudged"]
+        # Judge off, so the only warning says how many replies have no verdict.
+        assert report["warnings"] == [
+            "some results are unjudged: 114 in the baseline, 114 in the candidate. "
+            "Judge metrics cover only part of the runs"
+        ]
 
 
 @pytest.mark.parametrize("fault, expected", [
@@ -219,7 +223,8 @@ def judged(repo, run_id, passes, judge):
     rows = [{**s} for s in repo.list_scores(run_id)]
     for i, result in enumerate(repo.list_results(run_id)):
         rows.append({"result_id": result["id"], "metric": "correctness", "value": 1.0,
-                     "passed": i < passes, "judge": judge(i), "rationale": "", "rule_version": 2})
+                     "passed": i < passes, "judge": judge(i), "rationale": "",
+                     "rule_version": RULE_VERSION})
     repo.replace_scores(run_id, rows)
 
 
