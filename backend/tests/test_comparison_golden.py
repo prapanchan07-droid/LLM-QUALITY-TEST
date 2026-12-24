@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.core.comparator import compare_runs
 from app.core.evaluator import summarize
+from app.core.repository import NAMES
 from fake_repo import FakeRepository
 
 GOLDEN = Path(__file__).parent / "data" / "comparison_golden.json"
@@ -84,6 +85,8 @@ def snapshot(groups: int | None = None) -> dict:
 def without_later_fields(got: dict) -> dict:
     del got["report"]["root_causes"]  # T12a, see test_root_cause.py
     assert got["report"].pop("rule_versions") == {"baseline": [2], "candidate": [2]}  # T12b
+    for name in NAMES:  # T14, see test_listing.py
+        del got["report"][name]
     return got
 
 

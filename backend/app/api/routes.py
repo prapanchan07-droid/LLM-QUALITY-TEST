@@ -15,7 +15,7 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
-from app.core.repository import DuplicateError, PostgresRepository, Repository
+from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository
 from app.core.runner import (
     AdapterFactory,
     build_adapter,
@@ -169,7 +169,8 @@ def _require_run(repo: Repository, run_id: UUID) -> dict:
     return run
 
 
-LIST_FIELDS = ("id", "status", "app_version_id", "suite_id", "model", "created_at")
+LIST_FIELDS = ("id", "status", "app_version_id", "suite_id", "model", "created_at",
+               "app_name", "version_label", "suite_name")
 
 
 @router.get("/runs")
@@ -234,7 +235,7 @@ class ComparisonIn(BaseModel):
     confidence: float = Field(DEFAULT_CONFIDENCE, ge=0.5, le=0.999)
 
 
-COMPARISON_FIELDS = ("id", "created_at", "baseline_run_id", "candidate_run_id", "verdict")
+COMPARISON_FIELDS = ("id", "created_at", "baseline_run_id", "candidate_run_id", "verdict", *NAMES)
 
 
 @router.post("/comparisons", status_code=201)
@@ -276,12 +277,14 @@ class GateIn(BaseModel):
 
 
 GATE_FIELDS = (
-    "id", "created_at", "verdict", "comparison_id", "baseline_run_id", "candidate_run_id"
+    "id", "created_at", "verdict", "comparison_id", "baseline_run_id", "candidate_run_id", *NAMES
 )
 
 
-def _with_comparison(repo: Repository, gate: dict) -> dict:
-    return {**gate, "comparison": repo.get_comparison(gate["comparison_id"])}
+def _with_comparison(gate: dict, comparison: dict | None) -> dict:
+    """`comparison` is None if its runs were deleted; then there are no names."""
+    names = {name: (comparison or {}).get(name) for name in NAMES}
+    return {**gate, **names, "comparison": comparison}
 
 
 @router.post("/gate", status_code=201)
@@ -304,7 +307,7 @@ def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
         "policy": policy,
         "warnings": result["warnings"],
     }, result["verdict"], result["reasons"])
-    return {**gate, "comparison": report}
+    return _with_comparison(gate, report)
 
 
 @router.get("/gate")
@@ -319,7 +322,7 @@ def get_gate(gate_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     found = repo.get_gate(str(gate_id))
     if found is None:
         raise HTTPException(404, "gate result not found")
-    return _with_comparison(repo, found)
+    return _with_comparison(found, repo.get_comparison(found["comparison_id"]))
 
 
 class GenerateIn(BaseModel):

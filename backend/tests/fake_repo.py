@@ -1,9 +1,10 @@
 """In-memory Repository for tests."""
 
+import itertools
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from app.core.repository import DuplicateError
+from app.core.repository import _JOB_COLUMNS, NAMES, DuplicateError
 
 
 class FakeRepository:
@@ -13,6 +14,8 @@ class FakeRepository:
         self.scores = {}
         self.reports, self.comparisons = {}, {}
         self.gates = {}
+        self.jobs = {}  # {(kind, target_id): beat_at}
+        self._beats = itertools.count()
         self.status_history: list[str] = []
 
     @staticmethod
@@ -96,18 +99,29 @@ class FakeRepository:
 
     def create_run(self, fields):
         created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.runs))
-        nulls = {"evaluation_status": None, "evaluation_error": None}
-        return self._add(self.runs, {**nulls, **fields, "created_at": created})
+        nulls = {"error": None, "evaluation_status": None, "evaluation_error": None}
+        run_id = self._add(self.runs, {**nulls, **fields, "created_at": created})
+        self._job("run", run_id, fields["status"])
+        return run_id
 
-    def set_run_status(self, run_id, status):
+    def set_run_status(self, run_id, status, error=None):
         self.status_history.append(status)
-        self.runs[run_id]["status"] = status
+        self.runs[run_id].update(status=status, error=error)
+        self._job("run", run_id, status)
+
+    def _named(self, run):
+        version = self.versions.get(run.get("app_version_id")) or {}
+        return {**run, "version_label": version.get("label"),
+                "app_name": (self.apps.get(version.get("app_id")) or {}).get("name"),
+                "suite_name": (self.suites.get(run["suite_id"]) or {}).get("name")}
 
     def get_run(self, run_id):
-        return self.runs.get(run_id)
+        run = self.runs.get(run_id)
+        return run and self._named(run)
 
     def set_evaluation(self, run_id, status, error=None):
         self.runs[run_id].update(evaluation_status=status, evaluation_error=error)
+        self._job("evaluation", run_id, status)
 
     def add_result(self, fields):
         key = {k: fields[k] for k in ("run_id", "test_case_id", "repeat_index")}
@@ -124,7 +138,7 @@ class FakeRepository:
             r for r in reversed(self.runs.values())
             if suite_id is None or r["suite_id"] == suite_id
         ]
-        return runs[:limit]
+        return [self._named(r) for r in runs[:limit]]
 
     def count_results(self, run_ids):
         return {
@@ -157,6 +171,7 @@ class FakeRepository:
     def set_suite_generation(self, suite_id, status, error=None, metadata=None):
         suite = self.suites[suite_id]
         suite.update(generation_status=status, generation_error=error)
+        self._job("generation", suite_id, status)
         if metadata is not None:
             suite["metadata"] = metadata
 
@@ -175,7 +190,12 @@ class FakeRepository:
 
     def create_comparison(self, report, rows):
         created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.reports))
-        report_id = self._add(self.reports, {"created_at": created.isoformat(), **report})
+        base, cand = (self._named(self.runs[report[f"{side}_run_id"]])
+                      for side in ("baseline", "candidate"))
+        names = {"app_name": base["app_name"], "suite_name": base["suite_name"],
+                 "suite_id": base["suite_id"], "baseline_label": base["version_label"],
+                 "candidate_label": cand["version_label"]}
+        report_id = self._add(self.reports, {"created_at": created.isoformat(), **names, **report})
         for row in rows:
             self._add(self.comparisons, {**row, "report_id": report_id})
         return self.get_comparison(report_id)
@@ -198,4 +218,30 @@ class FakeRepository:
         return self.gates.get(gate_id)
 
     def list_gates(self, limit):
-        return list(reversed(self.gates.values()))[:limit]
+        gates = list(reversed(self.gates.values()))[:limit]
+        return [{**{n: self.reports[g["comparison_id"]][n] for n in NAMES}, **g} for g in gates]
+
+    def _job(self, kind, target_id, status):
+        """An unfinished status and its row go together, as in the SQL."""
+        if status in ("pending", "running"):
+            self.jobs[kind, target_id] = next(self._beats)
+        else:
+            self.jobs.pop((kind, target_id), None)
+
+    def renew_job(self, kind, target_id):
+        if (kind, target_id) in self.jobs:
+            self.jobs[kind, target_id] = next(self._beats)
+
+    def list_jobs(self):
+        return [{"kind": k, "target_id": t, "beat_at": beat} for (k, t), beat in self.jobs.items()]
+
+    def fail_job(self, kind, target_id, beat_at, reason):
+        if self.jobs.get((kind, target_id)) != beat_at:
+            return False
+        del self.jobs[kind, target_id]
+        table, status, error = _JOB_COLUMNS[kind]
+        row = {"runs": self.runs, "test_suites": self.suites}[table].get(target_id)
+        if row is None or row[status] not in ("pending", "running"):
+            return False
+        row.update({status: "failed", error: reason})
+        return True

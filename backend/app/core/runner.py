@@ -13,6 +13,7 @@ from psycopg_pool import PoolTimeout
 
 from app.adapters.base import Adapter, AdapterResponse
 from app.adapters.http_chat import HttpChatAdapter
+from app.core.jobs import working_on
 from app.core.repository import PostgresRepository, Repository
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,12 @@ async def execute_run(
     repo: Repository, run_id: str, adapter_factory: AdapterFactory = build_adapter
 ) -> str:
     """Execute a pending run and return its final status."""
-    adapter = None
+    with working_on(repo, "run", run_id):
+        return await _execute_run(repo, run_id, adapter_factory)
+
+
+async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFactory) -> str:
+    adapter = error = None
     try:
         run = await asyncio.to_thread(repo.get_run, run_id)
         version = await asyncio.to_thread(repo.get_version, run["app_version_id"])
@@ -146,16 +152,16 @@ async def execute_run(
         status = "completed"
     except Exception as exc:
         logger.error("run %s failed: %s", run_id, type(exc).__name__)
-        status = "failed"
+        status, error = "failed", f"{type(exc).__name__} during the run"
     finally:
         if adapter is not None:
             await adapter.aclose()
     for wait in STATUS_WAITS_S:
         await asyncio.sleep(wait)
         try:
-            await asyncio.to_thread(repo.set_run_status, run_id, status)
+            await asyncio.to_thread(repo.set_run_status, run_id, status, error)
             break
-        except Exception as exc:  # after the last wait the run stays "running"
+        except Exception as exc:  # after the last wait it is left to app/core/jobs.py
             logger.error("run %s: could not store its status: %s", run_id, type(exc).__name__)
     return status
 

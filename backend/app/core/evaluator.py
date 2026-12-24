@@ -3,6 +3,7 @@
 import logging
 from dataclasses import asdict
 
+from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
 from app.core.runner import is_incomplete
@@ -71,7 +72,8 @@ def evaluate_run(
         raise ValueError("run has not finished")
     try:
         repo.set_evaluation(run_id, "running")
-        count = _score_run(repo, run, client, use_judge, variant)
+        with working_on(repo, "evaluation", run_id):
+            count = _score_run(repo, run, client, use_judge, variant)
         repo.set_evaluation(run_id, "done")
     except Exception as exc:
         logger.error("evaluation of run %s failed: %s", run_id, type(exc).__name__)
