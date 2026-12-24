@@ -1,0 +1,41 @@
+# Template, started by hand only. Copy it and point it at your own deployment.
+# It needs a QE platform API reachable from the runner (not 127.0.0.1) and the
+# repository secret QE_ADMIN_KEY.
+name: Release gate (example)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api-url:
+        description: QE platform API URL (https)
+        required: true
+      baseline-run:
+        description: Baseline run id
+        required: true
+      candidate-version:
+        description: Candidate app version id
+        required: true
+      suite:
+        description: Test suite id
+        required: true
+      repeats:
+        description: Repeats per case
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/qe-gate
+        env:
+          QE_ADMIN_KEY: ${{ secrets.QE_ADMIN_KEY }}
+        with:
+          api-url: ${{ inputs.api-url }}
+          baseline-run: ${{ inputs.baseline-run }}
+          candidate-version: ${{ inputs.candidate-version }}
+          suite: ${{ inputs.suite }}
+          repeats: ${{ inputs.repeats }}
