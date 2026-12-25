@@ -20,7 +20,7 @@ This SRS defines a platform that tests LLM-enabled applications of any kind (cha
 | Gold set | Human-labelled cases used to calibrate the judge |
 | Red-teaming | Adversarial inputs (jailbreaks, prompt injection) that probe safety |
 | Adapter | Connector that lets the platform talk to one kind of app: text chat over HTTP, OpenAI-compatible API, audio upload, or agent trace |
-| Test pack | Plug-in bundle for one app type: generation templates, scoring rubric, metrics and an optional public dataset for calibration |
+| Test pack | The test cases for one app type, loaded from configuration. Templates, rubric and metrics for it are code (user's decision, 25 December 2026) |
 | App profile | Short description of an app (purpose, users, languages, allowed and forbidden topics, tools), written by the owner or discovered by the platform |
 
 ### Project decisions
@@ -90,7 +90,7 @@ The MVP (all Must items) closes one full loop: generate tests, run them, score t
 | FR-13 | Provide a CLI or GitHub Action that returns pass or fail against a configurable threshold | Must |
 | FR-14 | Provide a dashboard and an exportable report of runs, regressions and failures | Should |
 | FR-15 | Let a reviewer correct judge labels and feed them back into the gold set | Could |
-| FR-16 | Load test packs as plug-ins (generation templates, rubric, metrics) from configuration. A new app type needs some code in the core as well (user's decision, 25 December 2026) | Must |
+| FR-16 | Load test packs (test cases) from configuration. Generation templates, rubric, metrics and anything else a new app type needs are code (user's decision, 25 December 2026) | Must |
 | FR-17 | Provide adapters for text chat over HTTP and OpenAI-compatible APIs | Must |
 | FR-18 | Provide adapters for audio upload and for agent traces (tool calls) | Should |
 | FR-19 | Accept a short app profile: purpose, users, languages, allowed and forbidden topics, tools | Must |
@@ -272,7 +272,7 @@ The core (four stages, dashboard, CI action) is the same for every app. Adapters
 
 ### Test packs
 
-A pack is a folder with a configuration file (generation templates, rubric, metrics) and an optional Python class for custom checks. The universal pack always runs; others are switched on per app.
+A pack is a configuration file of test cases. Generation templates, rubric, metrics and custom checks are code (user's decision, 25 December 2026). The universal pack always runs; others are switched on per app.
 
 | Pack | What it adds | Main metrics |
 | --- | --- | --- |
@@ -316,7 +316,7 @@ The project is judged on whether it finds real problems reliably and cheaply. Ta
 
 Final demo: take the demo RAG app, inject a fault, and show the platform catching it, naming the cause, and blocking the release in CI.
 
-**Generality check:** the same core is also run on a second app of a different type (a small tool-calling agent) using a different test pack. A new app type needs some code; the check passes if the same pipeline (run, score, compare, gate, report) serves both apps (user's decision, 25 December 2026).
+**Generality check:** the same core is also run on a second app of a different type (a small tool-calling agent) using a different test pack. A new app type needs some code; the check passes if the same pipeline (run, score, compare, gate, report) serves both apps. This changes the requirement: the original check, that no core code has to change, was not passed (user's decision, 25 December 2026).
 
 ### Cost of testing the demo chatbot
 

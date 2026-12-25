@@ -85,7 +85,7 @@ Also working on `main`:
 
 Per `docs/STATUS.md` and `docs/REQUIREMENTS.md`:
 - **Judge calibration (FR-8, FR-29, NFR-3):** Not yet merged on `main`; the script is on draft PR #24 (`t11-judge-calibration`).
-- **Test packs (FR-16):** Pack files hold cases. A new app type needs some code in the core, by decision.
+- **Test packs (FR-16):** Test cases load from pack files. Templates, rubric, metrics and anything else a new app type needs are code, by decision. The original aim, a new app type without core code changes, was not reached.
 - **Importing recorded Q&A files (FR-21), judge label corrections (FR-15), judge bias checks (NFR-6), and multi-stage scoring (FR-23):** Not built.
 - **Several success metrics unmeasured:** Judge agreement, added coverage vs. a 30-case hand-written suite, and timing for 200 cases × 5 repeats.
 

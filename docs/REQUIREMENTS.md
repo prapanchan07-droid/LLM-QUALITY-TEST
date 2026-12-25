@@ -27,8 +27,8 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 
 1. **Fixed by #51:** at the time of the audit, no screen created a version, so a newly connected chatbot could not be run from the dashboard. The Runs page now has a "New version" form.
 2. **The judge is still uncalibrated** (FR-8, FR-29, NFR-3). T11 has no results on `main`.
-3. **Decided since:** test packs hold cases, and a new app type needs some code (FR-16 as changed). The agent pack of T24 needed changes in the evaluator, gate, report and root causes.
-4. **Decided since:** the generality check of Section 9 allows that code, and the agent bot passes it.
+3. **Requirement changed afterwards:** only test packs (test cases) load from configuration. Templates, rubric, metrics and anything else a new app type needs are code (FR-16, user's decision). At the time of the audit this was a "Must" that was not built.
+4. **The original generality check of Section 9 (no core code change) was NOT passed.** The user changed the requirement afterwards: a new app type may need code.
 5. **Six of the nine success metrics are not measured**, among them judge agreement, added coverage, and time for 200 cases run 5 times.
 6. **Fixed since:** the judge sent the app's replies to Gemini without asking. `POST /runs/{id}/evaluate` now judges only with `judge=true` and `allow_external_llm=true`. The dashboard does not send the second one yet, so its judge option is refused until it does.
 
@@ -51,7 +51,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | FR-13 CLI or Action with threshold | Must | done | `scripts/qe_gate.py`, `.github/actions/qe-gate`, `gate-demo.yml` runs it live, `test_gate.py` | Not used from another repository yet |
 | FR-14 dashboard and exportable report | Should | partly | `frontend/`, report as HTML and CSV (T23, T23b) | Comparisons and gate results cannot be exported; see [the dashboard table](#can-a-user-do-it-from-the-dashboard) |
 | FR-15 correct judge labels into the gold set | Could | not built | | "The question is wrong" marks a test question, not a judge label |
-| FR-16 test packs from configuration; a new app type needs some code | Must | changed | Pack files hold the cases (`scripts/packs/agent_bot.yaml`), `test_agent_pack.py`, T24 live check | Generation templates and rubric are still in the core code |
+| FR-16 test packs (test cases) from configuration; the rest of a new app type is code | Must | changed | Pack files hold the cases (`scripts/packs/agent_bot.yaml`), `test_agent_pack.py`, T24 live check | Nothing of the changed requirement. The original one, templates, rubric and metrics from configuration, is not built |
 | FR-17 adapters for HTTP and OpenAI-compatible | Must | done | One configurable adapter, `app/adapters/settings.py`, `test_adapter.py`, T17 check with OpenAI-style and Anthropic-style stand-ins | Never tried with a real outside API |
 | FR-18 adapters for audio and agent traces | Should | partly | `response.tool_calls`, `test_agent_pack.py`, T24 live check | No audio |
 | FR-19 app profile | Must | done | `app/generator/profile.py`, `test_profile.py`, Profile page | |
@@ -101,7 +101,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 
 **Final demo** (inject a fault, catch it, name the cause, block in CI): partly. `docs/DEMO.md` (rewritten in #47) walks through a blocked fault of `mock_app` in the dashboard, with the cause and the failed part, and `gate-demo.yml` blocks one in CI. The demo app is not the RAG app. `DEMO.md` records API timings only; its clicks are not recorded as tried in a browser.
 
-**Generality check** (second app of another type, another pack; a new app type may need some code): **changed by decision, and met**. The agent bot goes through the same run, scoring, comparison, gate and report, and all its faults block (T24). It needed code in `evaluator.py`, `root_cause.py`, `single_failures.py`, `report.py`, `gate.py`, `settings.py` and a route.
+**Generality check.** The original check (second app of another type, another pack, **no core code change**) was **NOT passed**: the agent bot needed code in `evaluator.py`, `root_cause.py`, `single_failures.py`, `report.py`, `gate.py`, `settings.py` and a route. The requirement was **changed afterwards by the user's decision** of 25 December: a new app type may need code, and the same pipeline must serve both apps. The changed check is met: the agent bot goes through the same run, scoring, comparison, gate and report, and all its faults block (T24).
 
 ## Project decisions of Section 1
 
