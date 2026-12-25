@@ -78,10 +78,15 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         if (
           !sizeTouched &&
           est.left_today !== null &&
-          est.left_today > 0 &&
-          size > est.left_today
+          est.left_today > 0
         ) {
-          setSize(Math.max(20, Math.min(240, est.left_today)));
+          const suggested = Math.max(
+            20,
+            Math.min(240, Math.floor(est.left_today / 4))
+          );
+          if (suggested !== size) {
+            setSize(suggested);
+          }
         }
       })
       .catch(() => {
@@ -342,27 +347,40 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         {estimate && (
           <div
             className={`state-box ${
-              estimate.fits_today ? "state-info" : "state-error"
+              estimate.left_today !== null && size * 4 > estimate.left_today
+                ? "state-error"
+                : estimate.fits_today
+                ? "state-info"
+                : "state-error"
             }`}
             role="status"
             data-testid="gen-estimate"
           >
-            Will send up to <strong>{estimate.messages}</strong> message(s)
             {estimate.left_today !== null ? (
               <>
-                {" "}
-                • <strong>{estimate.left_today}</strong> left today (limit{" "}
+                <strong>{estimate.messages}</strong> for the suite +{" "}
+                <strong>{estimate.messages * 3}</strong> for a run with 3
+                repeats = <strong>{estimate.messages * 4}</strong> of{" "}
+                <strong>{estimate.left_today}</strong> left today (limit{" "}
                 {estimate.daily_limit})
               </>
             ) : (
-              " • no daily limit"
+              <>
+                Will send up to <strong>{estimate.messages}</strong> message(s)
+                {" "}• no daily limit
+              </>
             )}
             {estimate.minutes_at_least !== null && (
               <> • at least {estimate.minutes_at_least} min</>
             )}
             {!estimate.fits_today && (
-              <strong> — Warning: this does not fit in today&apos;s limit and will stop incomplete.</strong>
+              <strong> — Warning: this suite does not fit in today&apos;s limit and will stop incomplete.</strong>
             )}
+            {estimate.fits_today &&
+              estimate.left_today !== null &&
+              estimate.messages * 4 > estimate.left_today && (
+                <strong> — Warning: the suite fits, but a run with 3 repeats afterwards will not fit today.</strong>
+              )}
           </div>
         )}
 

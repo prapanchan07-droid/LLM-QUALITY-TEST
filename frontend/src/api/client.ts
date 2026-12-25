@@ -22,6 +22,7 @@ import {
   ComparisonReport,
   ConnectionTestRequest,
   ConnectionTestResult,
+  ContinueRunResponse,
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateComparisonRequest,
@@ -300,6 +301,14 @@ export function createHttpApiClient(
         body: JSON.stringify(payload),
       });
     },
+    continueRun(runId: string): Promise<ContinueRunResponse> {
+      return requestJson<ContinueRunResponse>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/continue`,
+        getAdminKey,
+        { method: "POST" }
+      );
+    },
     listRuns(): Promise<Run[]> {
       return requestJson<Run[]>(baseUrl, "/runs", getAdminKey);
     },
@@ -552,6 +561,19 @@ export function createMockApiClient(): ApiClient {
         evaluation_error: null,
       };
       return { id, status: "pending" };
+    },
+    async continueRun(runId: string): Promise<ContinueRunResponse> {
+      const found = runs.find((r) => r.id === runId);
+      if (!found) throw new ApiError(`Run not found: ${runId}`, 404);
+      const missing = Math.max(
+        0,
+        (found.expected_results ?? found.counts.results) - found.counts.results
+      );
+      if (missing === 0) {
+        throw new ApiError("no result is missing", 409);
+      }
+      found.status = "pending";
+      return { id: runId, status: "pending", missing };
     },
     async listRuns(): Promise<Run[]> {
       return [...runs];

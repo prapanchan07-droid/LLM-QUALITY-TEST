@@ -99,6 +99,12 @@ def test_case_groups_are_added_and_backfilled_for_generated_suites_only():
     assert "alter table" in sql and "delete " not in sql
 
 
+def test_011_adds_one_column_and_changes_no_run():
+    sql = (ROOT / "backend" / "migrations" / "011_run_settings.sql").read_text(encoding="utf-8").lower()
+    assert "alter table runs add column if not exists connection_settings jsonb;" in sql
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", sql)
+
+
 def test_010_adds_the_daily_limit_and_changes_no_app():
     sql = (ROOT / "backend" / "migrations" / "010_real_apps.sql").read_text(encoding="utf-8").lower()
     assert "add column if not exists daily_limit integer check (daily_limit >= 0)" in sql

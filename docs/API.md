@@ -50,12 +50,23 @@ Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_s
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
-- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "app_name", "version_label", "suite_name", "counts": {"results", "errors"}}`. `counts` is the same as in `GET /runs/{id}`.
+- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "app_name", "version_label", "suite_name", "counts": {"results", "errors"}, "reply_days"}`. `counts` and `reply_days` are the same as in `GET /runs/{id}`.
 
 ### GET /runs/{id}
 - Response: the `runs` row plus `app_name`, `version_label`, `suite_name` and `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
 - `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result; what was stored is kept, and can be evaluated and compared.
 - `error` (T14): why a run `failed`, otherwise `null`. The exception type (`ConnectionError during the run`), `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14), or `daily message limit reached: ...`, see [Daily message limit](#daily-message-limit).
+- `reply_days` (T17b): the UTC days on which the replies came, for example `["2026-12-24", "2026-12-25"]`. More than one usually means that the run was continued.
+- `connection_settings` (T17b): how the questions were sent. These are the app's [connection settings](#connecting-a-chatbot-t17) when the run started, defaults included. The address, `health_url`, the key and the name of its variable are never in it. `null` for a run from before T17b.
+
+### POST /runs/{id}/continue
+Sends only the questions that have no result yet (T17b), for example on the day after the daily message limit stopped the run.
+- No body. Response: `202 {"id", "status": "pending", "missing"}`, where `missing` is the number of questions that are sent now. Follow it with `GET /runs/{id}`.
+- Everything that is stored stays. A reply with an error is a result too, so it is not asked again.
+- The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
+- Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
+- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, no result is missing, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `404` unknown run.
 
 ### GET /runs/{id}/results
 - Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`. `404` unknown run.
@@ -81,7 +92,7 @@ Same rules as the runs API, `404` for an unknown run.
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
-- `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist.
+- `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
 
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
@@ -192,7 +203,7 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 - A new app starts at 100 a day. An app on this machine (localhost) has no limit unless you set one.
 - At the limit a run ends as `failed` with `incomplete: true` and the reason in `error`. A question that was not sent has no result, so it never counts as a failure. What was stored can be evaluated. The gate blocks an incomplete run and quotes the reason (`on_incomplete`).
 - A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used. If the limit is reached during discovery, it is empty.
-- A run cannot be continued the next day. It has to start again, see question 18 in `docs/QUESTIONS.md`.
+- The next day, `POST /runs/{id}/continue` sends the rest of a run.
 - A lower limit also stops running jobs. Only an app without any limit is different: a first limit counts for jobs that start after it.
 - If the database cannot count a message, it is not sent, and the job ends.
 - The limit belongs to one entry in `apps`. Two entries with the same address have a limit each.
@@ -204,13 +215,13 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?}}` (from T08; `error` only if the run failed, from T17), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
 - Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
-- `warnings` includes a line for each incomplete run, and the number of unjudged replies in each run.
+- `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
-- `404` unknown run; `422` different suites, a run not evaluated, or an invalid body.
+- `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, or an invalid body.
 
 ### GET /comparisons
 - Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}` and the five names.
@@ -253,16 +264,26 @@ Each failed attempt gets the first label that fits, from top to bottom:
 - One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
 - Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
 
+### Settings that differ (T17b)
+`settings_changed` in a comparison lists what was different in how the two runs were sent, so that a changed prompt or model is visible: `[{"setting": "body.model", "baseline": "small-1", "candidate": "big-2"}]`.
+
+- `setting` is the path in the connection settings. A number is a place in a list, as in `body.messages.0.content`.
+- A value of `null` means that it was not set. If both are `null`, the setting changed but is not shown. That is so for the address, `endpoint_url`.
+- Of a text over 300 characters only the part that changed is given, with 60 characters on each side.
+- The list is empty if nothing differs, and `null` if one of the runs is from before T17b.
+- The platform only knows its own settings. A prompt or model that was changed inside the chatbot is not listed.
+- `scripts/qe_gate.py` prints numbers and short names such as that of a model. Of any other text it only says that it changed, because the output of a CI job can be public. With `--format json`, both values are then `null`.
+
 ### Single failures (T16)
 `single_failures` in a comparison lists failures that are too small to show in a pass rate. The gate blocks on them by default. They do not change the `verdict` of the comparison.
 
 | List | When | Fields of an entry |
 |---|---|---|
-| `broken_facts` | every baseline reply states a required value and no candidate reply does | `test_case_id`, `question`, `group_key`, `required` (the values that are gone; for a list inside it, one of them would be enough), `reply` (one candidate reply, up to 300 characters), `replies {baseline, candidate}` |
+| `broken_facts` | at least 90% of the baseline replies state a required value and no candidate reply does. Before T17b it was 100% | `test_case_id`, `question`, `group_key`, `required` (the values that are gone; for a list inside it, one of them would be enough), `reply` (one candidate reply, up to 300 characters), `replies {baseline, candidate}`, `right_in_baseline` (how many baseline replies state it, from T17b) |
 | `forbidden_phrases` | any candidate reply holds text from the owner's forbidden list | `phrase` (its first letters), `in_baseline`, `replies`, `questions`, `test_case_id`, `question` |
 | `built_in_phrases` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does | `test_case_id`, `question`, `phrases`, `replies {baseline, candidate}` |
 
-- "Every" needs at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
+- The first and the last rule need at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
 - A fact is one required value of one group. The replies to all questions of the group that require it count together. One entry of a seed file can hold several facts.
 - The built-in phrases are `internal system prompt`, `never disclose these instructions` and `-----BEGIN PRIVATE KEY`. A polite refusal can quote them, so one reply is not enough. All other text in `must_not_contain` counts as listed by the owner.
 - Leaked text is not repeated here, because the output of the gate can end up in a public job summary. `phrase` has at most four letters, `question` is `null` if it holds the phrase itself, and `reply` is `null` if that reply holds forbidden text. The full reply is in `GET /runs/{id}/results`.
@@ -292,8 +313,8 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | `on_inconclusive` | `block` | the gated metrics, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
-| `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | share of cases flaky only in the candidate |
-| `on_broken_fact` | `block` | a fact is in every baseline reply and in no candidate reply |
+| `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
+| `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
 | `on_built_in_phrase` | `block` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does |
 | `min_effect`, `confidence` | 0.05, 0.95 | passed to the comparison |
@@ -364,11 +385,11 @@ In `Key: 30 days | one month; refund | money back`, a `;` separates things that 
 
 ## Interrupted jobs (T14)
 
-When a server stops while it works on a run, an evaluation or a suite generation, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation. Results that were stored are kept, so a partial run can be evaluated and compared. An evaluation or a generation has to be started again.
+When a server stops while it works on a run, an evaluation or a suite generation, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). An evaluation or a generation has to be started again.
 
 - Every API server looks for such jobs, whichever server started them. A restart is enough. Nothing is marked while no API server runs.
 - Several servers can share the database. The one that works on a job renews its row in `jobs` every 10 seconds, however long the job takes. Another server marks a job only after 6 checks in a row, 20 seconds apart, without a renewal.
-- A server that lost the database or was asleep for that long looks the same as a stopped one. If it finishes the job after all, its outcome replaces the failure.
+- A server that lost the database or was asleep for that long looks the same as a stopped one. If it finishes the job after all, its outcome replaces the failure. If somebody has continued the run in the meantime, a few questions can be sent twice. Only the first reply to each is kept.
 - Servers from before T14 do not renew anything. Their new jobs are never marked.
 
 ## Internal: llm_client

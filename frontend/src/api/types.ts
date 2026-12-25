@@ -27,6 +27,13 @@ export interface BrokenFactEntry {
   required: Array<string | string[]>;
   reply: string | null;
   replies: { baseline: number; candidate: number };
+  right_in_baseline?: number;
+}
+
+export interface SettingChangedEntry {
+  setting: string;
+  baseline: unknown;
+  candidate: unknown;
 }
 
 export interface ForbiddenPhraseEntry {
@@ -134,6 +141,14 @@ export interface Run {
   expected_results?: number;
   incomplete?: boolean;
   error?: string | null;
+  reply_days?: string[];
+  connection_settings?: Record<string, unknown> | null;
+}
+
+export interface ContinueRunResponse {
+  id: string;
+  status: RunStatus;
+  missing: number;
 }
 
 export interface ResultResponse {
@@ -284,6 +299,7 @@ export interface ComparisonReport {
   metrics: Record<string, ComparisonMetric>;
   root_causes?: RootCausesReport;
   single_failures?: SingleFailuresReport | null;
+  settings_changed?: SettingChangedEntry[] | null;
   latency_ms: LatencyComparison | null;
 }
 
@@ -560,6 +576,7 @@ export interface ApiClient {
     payload: CreateAppVersionRequest
   ): Promise<IdResponse>;
   createRun(payload: CreateRunRequest): Promise<CreateRunResponse>;
+  continueRun(runId: string): Promise<ContinueRunResponse>;
   listRuns(): Promise<Run[]>;
   getRun(runId: string): Promise<Run>;
   getRunResults(runId: string): Promise<RunResult[]>;

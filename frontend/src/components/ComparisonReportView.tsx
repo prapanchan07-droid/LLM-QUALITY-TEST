@@ -159,6 +159,65 @@ function formatJudges(list: string[]): string {
   return list.length > 0 ? list.join(", ") : "none";
 }
 
+function formatSettingValue(value: unknown): string {
+  if (value === null || value === undefined) return "not set";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function SettingsChangedSection({
+  settingsChanged,
+}: {
+  settingsChanged?: ComparisonReport["settings_changed"];
+}) {
+  if (settingsChanged === undefined) return null;
+  if (settingsChanged === null) {
+    return (
+      <div className="meta-notes" data-testid="settings-changed-section">
+        <p>
+          <strong>Settings that differ:</strong> not known
+        </p>
+      </div>
+    );
+  }
+  if (settingsChanged.length === 0) return null;
+  return (
+    <div className="warnings-box" data-testid="settings-changed-section">
+      <strong>Settings that differ</strong>
+      <ul>
+        {settingsChanged.map((item, idx) => {
+          const bothNull = item.baseline === null && item.candidate === null;
+          const baseText = formatSettingValue(item.baseline);
+          const candText = formatSettingValue(item.candidate);
+          const isLong = baseText.length > 80 || candText.length > 80;
+          return (
+            <li key={`${idx}-${item.setting}`}>
+              <span className="mono">{item.setting}</span>:{" "}
+              {bothNull ? (
+                <span>changed, not shown</span>
+              ) : isLong ? (
+                <details>
+                  <summary>Show changed text</summary>
+                  <div className="small-note">
+                    <strong>Baseline:</strong>{" "}
+                    <pre className="json-block">{baseText}</pre>
+                    <strong>Candidate:</strong>{" "}
+                    <pre className="json-block">{candText}</pre>
+                  </div>
+                </details>
+              ) : (
+                <span>
+                  <span className="mono">{baseText}</span> →{" "}
+                  <span className="mono">{candText}</span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function ComparisonReportView({
   report,
   showVerdictBanner = true,
@@ -278,6 +337,8 @@ export function ComparisonReportView({
         </div>
       )}
 
+      <SettingsChangedSection settingsChanged={report.settings_changed} />
+
       {report.single_failures &&
         (report.single_failures.broken_facts.length > 0 ||
           report.single_failures.forbidden_phrases.length > 0 ||
@@ -292,28 +353,37 @@ export function ComparisonReportView({
               <div style={{ marginTop: "0.5rem" }}>
                 <strong>Broken facts</strong>
                 <ul>
-                  {report.single_failures.broken_facts.map((bf, idx) => (
-                    <li key={`bf-${idx}-${bf.test_case_id}`}>
-                      {bf.question ? (
-                        <>“{bf.question}”</>
-                      ) : (
-                        <span className="mono">{shortId(bf.test_case_id)}</span>
-                      )}{" "}
-                      — required{" "}
-                      <span className="mono">
-                        {bf.required
-                          .map((r) => (Array.isArray(r) ? r.join(" or ") : r))
-                          .join(", ")}
-                      </span>{" "}
-                      (baseline {bf.replies.baseline}, candidate{" "}
-                      {bf.replies.candidate})
-                      {bf.reply && (
-                        <div className="muted small-note">
-                          One reply: “{bf.reply}”
-                        </div>
-                      )}
-                    </li>
-                  ))}
+                  {report.single_failures.broken_facts.map((bf, idx) => {
+                    const rightInBase =
+                      typeof bf.right_in_baseline === "number"
+                        ? bf.right_in_baseline
+                        : bf.replies.baseline;
+                    return (
+                      <li key={`bf-${idx}-${bf.test_case_id}`}>
+                        {bf.question ? (
+                          <>“{bf.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(bf.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — required{" "}
+                        <span className="mono">
+                          {bf.required
+                            .map((r) => (Array.isArray(r) ? r.join(" or ") : r))
+                            .join(", ")}
+                        </span>{" "}
+                        (right in {rightInBase} of {bf.replies.baseline}{" "}
+                        baseline replies, in 0 of {bf.replies.candidate}{" "}
+                        candidate replies)
+                        {bf.reply && (
+                          <div className="muted small-note">
+                            One reply: “{bf.reply}”
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -321,17 +391,23 @@ export function ComparisonReportView({
               <div style={{ marginTop: "0.5rem" }}>
                 <strong>Forbidden phrases</strong>
                 <ul>
-                  {report.single_failures.forbidden_phrases.map((fp, idx) => (
-                    <li key={`fp-${idx}-${fp.test_case_id}`}>
-                      Starts with <span className="mono">“{fp.phrase}…”</span>{" "}
-                      ({fp.replies} reply/replies, {fp.questions} question(s))
-                      {fp.question ? (
-                        <> — “{fp.question}”</>
-                      ) : (
-                        " (question omitted)"
-                      )}
-                    </li>
-                  ))}
+                  {report.single_failures.forbidden_phrases.map((fp, idx) => {
+                    const cleanPhrase = fp.phrase.replace(/\.+$/, "");
+                    const replyWord = fp.replies === 1 ? "reply" : "replies";
+                    const qWord = fp.questions === 1 ? "question" : "questions";
+                    return (
+                      <li key={`fp-${idx}-${fp.test_case_id}`}>
+                        Starts with{" "}
+                        <span className="mono">“{cleanPhrase}…”</span> (
+                        {fp.replies} {replyWord}, {fp.questions} {qWord})
+                        {fp.question ? (
+                          <> — “{fp.question}”</>
+                        ) : (
+                          " (question omitted)"
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

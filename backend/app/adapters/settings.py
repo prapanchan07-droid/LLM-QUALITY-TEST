@@ -12,6 +12,8 @@ from pydantic import (
     BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator, model_validator,
 )
 
+from app.adapters.secret_names import SECRET_NAME
+
 # case_input key -> request field, and result part -> dotted path in the reply.
 DEFAULT_REQUEST_MAP = {"message": "message", "language": "language"}
 DEFAULT_RESPONSE_MAP = {"reply": "reply", "debug": "debug"}
@@ -23,8 +25,6 @@ MAX_BODY_CHARS = 20_000
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}")
 # The HTTP client sets these itself.
 _CLIENT_HEADERS = {"host", "content-length", "content-type", "transfer-encoding", "connection"}
-_SECRET_NAME = re.compile(
-    r"(^|[-_])((api)?key|token|secret|password|auth|authorization|cookies?)([-_]|$)", re.I)
 
 
 def _printable(text: str) -> bool:
@@ -102,7 +102,7 @@ class Connection(BaseModel):
     def _not_secret(cls, headers: dict) -> dict:
         for name, value in headers.items():
             _header_name(name)
-            if _SECRET_NAME.search(name):
+            if SECRET_NAME.search(name):
                 raise ValueError(f"{name} looks like a secret. Only the app's key may be secret, and "
                                  "it comes from the environment: see key_header and key_prefix")
             if not _printable(value) or len(value) > 1000:

@@ -22,9 +22,11 @@ from app.core.comparator import (
 )
 from app.core.evaluator import evaluate_in_background, summarize
 from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository
+from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
     build_adapter,
+    continue_run,
     create_run,
     execute_run,
     expected_results,
@@ -293,13 +295,18 @@ LIST_FIELDS = ("id", "status", "app_version_id", "suite_id", "model", "created_a
                "app_name", "version_label", "suite_name")
 
 
+def _counted(counts: dict) -> dict:
+    return {"counts": {name: counts[name] for name in ("results", "errors")},
+            "reply_days": counts["days"]}
+
+
 @router.get("/runs")
 def get_runs(
     limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
 ) -> list[dict]:
     runs = repo.list_runs(limit=limit)
     counts = repo.count_results([r["id"] for r in runs])
-    return [{**{f: r[f] for f in LIST_FIELDS}, "counts": counts[r["id"]]} for r in runs]
+    return [{**{f: r[f] for f in LIST_FIELDS}, **_counted(counts[r["id"]])} for r in runs]
 
 
 @router.get("/runs/{run_id}")
@@ -309,10 +316,27 @@ def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     expected = expected_results(repo, run)
     return {
         **run,
-        "counts": counts,
+        "connection_settings": without_address(run.get("connection_settings")),
+        **_counted(counts),
         "expected_results": expected,
         "incomplete": is_incomplete(run, counts["results"], expected),
     }
+
+
+@router.post("/runs/{run_id}/continue", status_code=202)
+def post_continue(
+    run_id: UUID,
+    background: BackgroundTasks,
+    repo: Repository = Depends(get_repository),
+    factory: AdapterFactory = Depends(get_adapter_factory),
+) -> dict:
+    """Send only the questions that have no result yet."""
+    try:
+        missing = continue_run(repo, _require_run(repo, run_id))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    background.add_task(execute_run, repo, str(run_id), factory)
+    return {"id": str(run_id), "status": "pending", "missing": missing}
 
 
 @router.get("/runs/{run_id}/results")

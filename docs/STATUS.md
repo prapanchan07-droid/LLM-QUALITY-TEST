@@ -45,4 +45,5 @@ Status values: todo, in progress, review, done.
 | T15 | done | Claude Code | t15-fact-checks (merged, PR #37) | 2026-12-25 |
 | T16 | done | Claude Code | t16-broken-fact (merged, PR #38) | 2026-12-25 |
 | T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
+| T17b | done | Claude Code | t17b-varying-answers (merged) | 2026-12-25 |
 | T20 | review | Antigravity | t20-connect-app | 2026-12-25 |
