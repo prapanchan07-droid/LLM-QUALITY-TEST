@@ -17,8 +17,11 @@ A: The Nimbus Cloud Pro Plan is priced at $29 per month per workspace and includ
 Q: What does the Enterprise Plan offer?
 A: The Nimbus Cloud Enterprise Plan offers custom pricing, unlimited storage tiers, SAML SSO, dedicated account management, audit logs, and a 99.99% uptime SLA backed by service credits.
 
+Q: How are subscriptions billed?
+A: Nimbus Cloud bills subscriptions monthly on the anniversary date of signup, or annually with a 20% discount.
+
 Q: When are invoices generated?
-A: Nimbus Cloud bills subscriptions monthly on the anniversary date of signup, or annually with a 20% discount. PDF invoices are generated automatically and emailed to the billing administrator within 1 hour of payment.
+A: PDF invoices are generated automatically and emailed to the billing administrator within 1 hour of payment.
 
 Q: What happens when a subscription payment fails?
 A: When a subscription payment fails, Nimbus Cloud retries the charge three times over 7 days. Workspaces stay active during the 7-day grace period before entering read-only mode until the balance is settled.
