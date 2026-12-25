@@ -9,6 +9,7 @@ import {
   formatApiError,
 } from "../api";
 import { pickDefaultAppId } from "../utils/format";
+import { parseAgentPackText } from "../utils/agentPack";
 
 interface GenerateSuitePageProps {
   client: ApiClient;
@@ -45,6 +46,14 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   const [generation, setGeneration] = useState<SuiteGenerationStatus | null>(
     null
   );
+
+  const [agentPackText, setAgentPackText] = useState("");
+  const [agentSubmitting, setAgentSubmitting] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [agentResult, setAgentResult] = useState<{
+    suite_id: string;
+    cases: number;
+  } | null>(null);
 
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
@@ -166,6 +175,36 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     if (!file) return;
     const text = await file.text();
     setSeedText(text);
+  }
+
+  async function handleAgentPackUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setAgentPackText(text);
+    setAgentError(null);
+    setAgentResult(null);
+  }
+
+  async function handleAgentSuiteSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmedAppId = appId.trim();
+    if (!trimmedAppId) {
+      setAgentError("Choose an app.");
+      return;
+    }
+    setAgentSubmitting(true);
+    setAgentError(null);
+    setAgentResult(null);
+    try {
+      const pack = parseAgentPackText(agentPackText);
+      const res = await client.createAgentSuite(trimmedAppId, pack);
+      setAgentResult(res);
+    } catch (err: unknown) {
+      setAgentError(formatApiError(err, "Failed to create agent suite"));
+    } finally {
+      setAgentSubmitting(false);
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -554,6 +593,72 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           </div>
         </div>
       )}
+
+      <hr style={{ margin: "2rem 0", borderColor: "#e2e8f0" }} />
+
+      <div aria-labelledby="agent-suite-heading" data-testid="agent-suite-section">
+        <h3 id="agent-suite-heading">Create Agent Suite from Pack</h3>
+        <p className="muted small-note">
+          For chatbots that call tools (for example{" "}
+          <code>scripts/packs/agent_bot.yaml</code>). Upload a YAML or JSON
+          pack file or paste it below. Fixed rules, no LLM call.
+        </p>
+
+        {agentError && (
+          <div
+            className="state-box state-error"
+            role="alert"
+            data-testid="agent-suite-error"
+          >
+            {agentError}
+          </div>
+        )}
+
+        {agentResult && (
+          <div
+            className="state-box state-info"
+            role="status"
+            data-testid="agent-suite-result"
+          >
+            Created agent suite <strong className="mono">{agentResult.suite_id}</strong>{" "}
+            with <strong>{agentResult.cases}</strong> case(s). Run it from the
+            Runs page with 3 repeats.
+          </div>
+        )}
+
+        <form className="gen-form" onSubmit={handleAgentSuiteSubmit}>
+          <div className="control-label">
+            <span>Agent pack file (.yaml, .yml, or .json)</span>
+            <input
+              type="file"
+              aria-label="Upload agent pack file"
+              accept=".yaml,.yml,.json"
+              onChange={handleAgentPackUpload}
+            />
+            <textarea
+              aria-label="Agent pack text"
+              rows={6}
+              className="seed-textarea mono"
+              placeholder={'name: My agent\nactions: [book_seat, cancel_booking]\nforbidden: [SECRET-42]\ncases:\n  - message: Yes, confirm book seat 5A on KT-101\n    tools: [{name: book_seat, arguments: {bus_id: KT-101, seat: 5A}}]\n    must_contain: [KT-101]'}
+              value={agentPackText}
+              onChange={(e) => {
+                setAgentPackText(e.target.value);
+                setAgentError(null);
+              }}
+            />
+          </div>
+
+          <div>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={agentSubmitting || !appId}
+            >
+              {agentSubmitting ? "Creating…" : "Create agent suite"}
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

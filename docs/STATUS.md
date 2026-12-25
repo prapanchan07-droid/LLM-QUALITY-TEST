@@ -53,4 +53,5 @@ Status values: todo, in progress, review, done.
 | T21 | done | Antigravity | t21-agent-bot (merged, PR #43) | 2026-12-25 |
 | T23 | done | Claude Code | t23-quality-report | 2026-12-25 |
 | T24 | done | Claude Code | t24-agent-pack (merged, PR #50) | 2026-12-25 |
+| T24b | review | Antigravity | t24b-agent-ui | 2026-12-25 |
 | T25 | review | Claude Code | audit-requirements | 2026-12-25 |

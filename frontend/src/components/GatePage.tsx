@@ -36,6 +36,7 @@ const REASON_LABELS: Record<string, string> = {
   broken_fact: "A required fact broke completely",
   forbidden_phrase: "Forbidden phrase leaked in a reply",
   built_in_phrase: "Built-in sensitive phrase leaked in replies",
+  broken_action: "A tool action broke completely",
 };
 
 function reasonPlainLabel(code: string): string {

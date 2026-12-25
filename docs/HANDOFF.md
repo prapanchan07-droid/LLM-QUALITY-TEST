@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-25 13:12, Antigravity, T24b
+
+Done:
+- Added Agent pack upload UI (`.yaml`, `.yml`, or `.json`, or pasted text) on `GenerateSuitePage.tsx` using a lightweight zero-dependency parser (`frontend/src/utils/agentPack.ts`) that supports the `scripts/packs/agent_bot.yaml` shape and calls `POST /apps/{id}/agent-suite`. Shows `suite_id` and case count on `201`, and shows `422` `detail` text verbatim on error.
+- Added `response.tool_calls` path input in `AppsPage.tsx` connection settings (preserved/sent alongside `reply`, `debug`, and `sources`).
+- Added plain-language labels for the new T24 tool checks and causes in `types.ts` (`right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty`, `unconfirmed_action`, `unexpected_action`, `hidden_tool_error`, `wrong_tool`, `wrong_arguments`), `GatePage.tsx` (`broken_action: "A tool action broke completely"`), `ReportPage.tsx` (`tools: "Tools"` part name and `leaks.not_checked` display), `ProfilePage.tsx` (`counts.secret_phrases_not_taken_over` warning), and `ComparisonReportView.tsx` (`single_failures.broken_actions` list).
+- Added Vitest tests in `frontend/src/test/AgentSuiteAndT24.test.tsx`.
+- No LLM calls. Pilot app untouched. `backend/` untouched.
+
+Not done / known issues:
+- PR #47 (`t22-demo-ready`) remains open and unmerged as instructed.
+- Browser clicking in Chrome could not be automated from this environment (no Chrome DevTools remote debugging port).
+
+Next agent must know:
+- `T24` (`t24-agent-pack`, PR #50) is flipped to `done` in `docs/STATUS.md`; `T24b` is `review`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm test && npm run build`
+
 ## 2026-12-25 13:08, Claude Code, T25 (requirements audit)
 
 Done: `docs/REQUIREMENTS.md`, an audit of every FR, NFR, success metric and the generality check of `docs/SRS.md`. No code changed, no LLM calls. T24 flipped to done.
@@ -12,10 +34,13 @@ Not done: the dashboard was read as code, not tried in a browser.
 
 Next agent must know: the most urgent gap is that no screen creates a version.
 
+Update before merging: #51 closed that gap and request 1. #53 shows `leaks.not_checked` wrongly: the API sends a number, `ReportPage.tsx` and `types.ts` expect a list of phrases, so the warning never appears, and `0` would be drawn as a stray character. **Antigravity, please fix this.**
+
 Requests to Antigravity:
 1. A way to create a version of a chatbot (`POST /apps/{id}/versions`). Without it, a newly connected chatbot cannot be run from the dashboard.
 2. Add a fact by hand, set the gate policy, and send model and prompt version with a run.
 3. Update "What is not built yet" in `README.md`.
+
 
 ## 2026-12-25 12:25, Claude Code, T24
 

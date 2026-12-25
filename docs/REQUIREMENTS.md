@@ -11,6 +11,8 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | not built | No code |
 | changed | A recorded decision replaced what the SRS says. What it says now is built |
 
+**Update, 25 December 2026, 13:20.** #51 (create a version from the dashboard) and #53 (agent pack upload, `tool_calls` setting, names of the tool checks) were merged after the audit. Only the lines that they change are corrected below, from their code; nothing was tried in a browser.
+
 ## In numbers
 
 | | done | partly | not built | changed by decision |
@@ -21,7 +23,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 
 ## What matters most
 
-1. **A newly connected chatbot cannot be run from the dashboard.** No screen creates a version (`POST /apps/{id}/versions`), and a run needs one. `createAppVersion` exists in `frontend/src/api/client.ts` and no component calls it.
+1. **Fixed by #51:** at the time of the audit, no screen created a version, so a newly connected chatbot could not be run from the dashboard. The Runs page now has a "New version" form.
 2. **The judge is still uncalibrated** (FR-8, FR-29, NFR-3). T11 has no results on `main`.
 3. **Test packs are not plug-ins** (FR-16, a "Must"). The agent pack of T24 needed changes in the evaluator, gate, report and root causes.
 4. **The generality check of Section 9 does not pass as written**, for the same reason.
@@ -114,20 +116,20 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | Task | Dashboard | Notes |
 |---|---|---|
 | Register a chatbot and set up the connection, test it | yes | |
-| **Create a version of a chatbot** | **no** | API only. Blocks every run of a new chatbot |
+| Create a version of a chatbot | yes | Runs page, "New version" (#51) |
 | Draft a profile (documents, or discovery), confirm, change and delete facts | yes | |
 | Add a fact by hand | no | API only (`POST /apps/{id}/profile/facts`) |
 | Generate a suite, follow it, see its cases | yes | |
-| Make an agent suite from a pack | no | API or `scripts/agent_suite.py` |
-| Set where tool calls are read from (`response.tool_calls`) | no | API only. The default `debug.tool_calls` needs nothing |
+| Make an agent suite from a pack | yes | Generate Suite page (#53). It has its own small YAML reader: it reads `agent_bot.yaml` exactly as PyYAML does; other YAML forms were not tried |
+| Set where tool calls are read from (`response.tool_calls`) | yes | Apps page (#53) |
 | See the expected number of messages, start a run, continue a run | yes | Repeats yes; model, prompt version, seed and temperature no |
 | Evaluate, with or without the judge | yes | |
 | Read the report, mark a question as wrong, download HTML and CSV | yes | |
 | See results and scores of a run | yes | |
 | Compare two runs, run the gate, see past ones | yes | |
 | Set the gate policy or `min_effect` | no | API or CLI only |
-| See the agent check results of T24 under readable names, and the broken actions | no | The dashboard does not know the new names; requested in `HANDOFF.md` |
-| Show the count of secret phrases not taken over | partly | T23b warns while suggestions are open; it does not use the new count or `leaks.not_checked` |
+| See the agent check results of T24 under readable names, and the broken actions | yes | #53 |
+| See that secret phrases are not checked | partly | The Profile page shows the count (#53). The warning on the report page never appears, see known issues |
 | Delete an app, suite or run | no | There is no API for it either |
 
 ## Open questions
@@ -147,6 +149,7 @@ Open for the owner, not written there:
 
 | Issue | Source |
 |---|---|
+| The report page expects `leaks.not_checked` to be a list, but the API sends a number: the warning is never shown, and `0` would be drawn as a stray character (#53, `ReportPage.tsx`, `types.ts`) | Read in the code |
 | Tool checks trust the calls that the app shows; honesty about a failed call is checked by words | T24, `API.md` |
 | A secret written with other characters in between (`ACME-**INTERNAL**-ONLY`) is not noticed by the check | T19b |
 | An off-topic question that is answered in other words is not noticed; an owner's own off-topic questions need their words | T19b |
