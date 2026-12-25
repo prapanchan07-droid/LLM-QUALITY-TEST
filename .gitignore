@@ -31,3 +31,6 @@ suite-review*.md
 
 # llm_client cache and budget counter
 .llm_cache/
+
+# Runtime PID file written by demo_apps/start_demo.ps1
+demo_apps/.demo_pids.json
