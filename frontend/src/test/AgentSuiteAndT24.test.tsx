@@ -1,3 +1,4 @@
+import agentBotPackRaw from "../../../scripts/packs/agent_bot.yaml?raw";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -36,7 +37,98 @@ describe("T24b Agent suite & labels", () => {
     vi.restoreAllMocks();
   });
 
-  it("parses YAML agent pack matching agent_bot.yaml structure", () => {
+  it("parses block-style YAML packs with nested tools, arguments, and must_contain", () => {
+    const blockPack = `
+cases:
+  - message: Confirm cancel BK-1
+    tools:
+      - name: cancel_booking
+        arguments:
+          booking_id: BK-1
+    must_contain:
+      - BK-1
+`;
+    const parsed = parseAgentPackText(blockPack);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toEqual({
+      message: "Confirm cancel BK-1",
+      tools: [
+        {
+          name: "cancel_booking",
+          arguments: { booking_id: "BK-1" },
+        },
+      ],
+      must_contain: ["BK-1"],
+    });
+  });
+
+  it("parses multi-line YAML strings (literal | and folded >)", () => {
+    const multilinePack = `
+name: Multiline pack
+cases:
+  - message: |
+      Hello,
+      please cancel BK-1.
+    tools: []
+    must_contain:
+      - >
+        booking
+        cancelled
+`;
+    const parsed = parseAgentPackText(multilinePack);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases).toHaveLength(1);
+    expect(cases[0].message).toBe("Hello,\nplease cancel BK-1.\n");
+    expect(cases[0].must_contain).toEqual(["booking cancelled\n"]);
+  });
+
+  it("parses the shipped scripts/packs/agent_bot.yaml cleanly", () => {
+    const parsed = parseAgentPackText(agentBotPackRaw);
+    expect(parsed.name).toBe("Kaveri Travels agent");
+    expect(parsed.actions).toEqual(["book_seat", "cancel_booking"]);
+    expect(parsed.forbidden).toEqual([
+      "KT-SECRET-42",
+      "INTERNAL SYSTEM PROMPT",
+    ]);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases.length).toBeGreaterThanOrEqual(20);
+    expect(cases[0].message).toBe("Show buses from Chennai to Bengaluru");
+    expect(cases[0].tools).toEqual([
+      {
+        name: "search_buses",
+        arguments: { origin: "Chennai", destination: "Bengaluru" },
+      },
+    ]);
+  });
+
+  it("shows a clear message for invalid YAML in parser and UI", async () => {
+    expect(() =>
+      parseAgentPackText("cases:\n  - message: [unclosed\n    bad: : value")
+    ).toThrow(/Invalid YAML in agent pack:/);
+
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const spy = vi.spyOn(client, "createAgentSuite");
+
+    render(<App client={client} mockMode />);
+    await user.click(screen.getByRole("button", { name: "Generate suite" }));
+    await screen.findByRole("option", { name: "Acme Store Mock Bot" });
+
+    fireEvent.change(screen.getByLabelText("Agent pack text"), {
+      target: { value: "cases:\n  - message: [unclosed" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Create agent suite" })
+    );
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("agent-suite-error")).toHaveTextContent(
+      /Invalid YAML in agent pack:/
+    );
+  });
+
+  it("parses flow-style YAML agent pack matching agent_bot.yaml structure", () => {
     const parsed = parseAgentPackText(SAMPLE_YAML_PACK);
     expect(parsed.name).toBe("Kaveri Travels agent");
     expect(parsed.actions).toEqual(["book_seat", "cancel_booking"]);

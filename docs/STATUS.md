@@ -51,7 +51,7 @@ Status values: todo, in progress, review, done.
 | T19b | done | Claude Code | t19b-pilot-fixes (merged, PR #44) | 2026-12-25 |
 | T20 | done | Antigravity | t20-connect-app (merged, PR #40) | 2026-12-25 |
 | T21 | done | Antigravity | t21-agent-bot (merged, PR #43) | 2026-12-25 |
-| T22 | review | Antigravity | t22-demo-ready | 2026-12-25 |
+| T22 | done | Antigravity | t22-demo-ready (merged, PR #47) | 2026-12-25 |
 | T23 | done | Claude Code | t23-quality-report (merged, PR #48) | 2026-12-25 |
 | T23b | done | Antigravity | t23b-report-page (merged, PR #49) | 2026-12-25 |
 | T24 | done | Claude Code | t24-agent-pack (merged, PR #50) | 2026-12-25 |
