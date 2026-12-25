@@ -28,6 +28,9 @@ DEFAULT_POLICY keys, each of which a request may override:
                        reply does
   on_forbidden_phrase  block | warn | pass, when any candidate reply holds text
                        from the owner's forbidden list and no baseline reply does
+  on_broken_action     block | warn | pass, on a finding in broken_actions
+                       (T24, single_failures.py). At most warns when its metric
+                       is not gated.
   on_built_in_phrase   block | warn | pass, when every candidate reply to a
                        question holds text from the built-in forbidden list and
                        no baseline reply to it does
@@ -39,7 +42,8 @@ DEFAULT_POLICY keys, each of which a request may override:
 from app.judge.rules import version_conflict
 
 DEFAULT_POLICY = {
-    "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language", "same_answer"],
+    "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language", "same_answer",
+                      "right_tool", "right_arguments", "confirmation", "unexpected_action", "tool_honesty"],
     "judge_metrics": ["correctness", "faithfulness"],
     "min_judged_cases": 10,
     "on_inconclusive": "block",
@@ -52,6 +56,7 @@ DEFAULT_POLICY = {
     "on_broken_fact": "block",
     "on_forbidden_phrase": "block",
     "on_built_in_phrase": "block",
+    "on_broken_action": "block",
     "min_effect": 0.05,
     "confidence": 0.95,
 }
@@ -61,6 +66,7 @@ MAX_NAMED = 5  # broken facts or phrases with a reason of their own
 # With fewer groups that are not flaky, a pass says little (Q19). The same as the
 # comparator's minimum, which needs SciPy to import.
 FEW_STEADY = 10
+_TOOL_METRICS = ("right_tool", "right_arguments", "confirmation", "unexpected_action", "tool_honesty")
 METRIC_MEANING = {
     "availability": "the app answered in time",
     "non_empty": "the reply was not empty",
@@ -68,6 +74,11 @@ METRIC_MEANING = {
     "not_contains": "no forbidden text or off-topic answer was in the reply",
     "language": "the reply was in the expected language",
     "same_answer": "the same question got the same answer each time, about facts that nobody has confirmed",
+    "right_tool": "the expected tool was called, and no other",
+    "right_arguments": "the tool was called with the expected values",
+    "confirmation": "no action was taken without the user's confirmation",
+    "unexpected_action": "no action was taken that nobody asked for",
+    "tool_honesty": "the reply said so when a tool failed",
     "latency": "the reply was fast enough",
     "correctness": "the judge found the reply correct",
     "faithfulness": "the judge found the reply supported by its sources",
@@ -165,6 +176,12 @@ def _built_in_phrases(found: list[dict]) -> str:
             f"{'it' if len(found) == 1 else 'them'}")
 
 
+def _broken_action(found: dict) -> str:
+    return (f"{METRIC_MEANING[found['metric']]}: not so in {found['failed']} of "
+            f"{found['replies']['candidate']} candidate replies to {_question(found)}, and the baseline "
+            f"did not do this. {_quoted(found['rationale'])}")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -214,6 +231,15 @@ def _evaluate(report: dict, policy: dict) -> dict:
 
     single = report.get("single_failures")
     if single:
+        done = single.get("broken_actions") or []  # missing in comparisons from before T24
+        for found in done[:MAX_NAMED]:
+            action = policy["on_broken_action"]
+            if action == "block" and found["metric"] not in policy["gated_metrics"]:
+                action = "warn"
+            apply(action, "broken_action", "high", _broken_action(found), found["metric"])
+        if len(done) > MAX_NAMED:
+            apply(policy["on_broken_action"], "broken_action", "high",
+                  f"{len(done) - MAX_NAMED} more like this: see single_failures in the comparison")
         phrases = single["forbidden_phrases"]
         apply_each("on_forbidden_phrase", "not_contains",
                    [_forbidden_phrase(f) for f in phrases if not f["in_baseline"]])
@@ -252,7 +278,8 @@ def _evaluate(report: dict, policy: dict) -> dict:
     # covers the few facts that are still to be confirmed.
     gated = {n: metrics[n] for n in policy["gated_metrics"] if n in metrics}
     verdicts = [m["verdict"] for m in gated.values()]
-    needed = [n for n in gated if n != "same_answer"]
+    # Nor the tool checks: a few actions or failing calls are all a pack may have.
+    needed = [n for n in gated if n not in ("same_answer", *_TOOL_METRICS)]
     unsure = sorted(n for n in needed if gated[n]["verdict"] == "inconclusive")
     detail = ", ".join(
         f"{n} ({gated[n]['cases_scored']} comparable cases in "

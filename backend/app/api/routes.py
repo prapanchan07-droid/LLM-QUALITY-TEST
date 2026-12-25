@@ -40,6 +40,7 @@ from app.generator.discovery import MAX_MESSAGES
 from app.generator.profile import new_profile
 from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
+from app.packs.agent import pack_cases
 
 router = APIRouter()
 
@@ -542,6 +543,17 @@ class GenerateIn(BaseModel):
     use_llm: bool = True
     max_llm_calls: int = Field(10, ge=0, le=50)
     name: str | None = Field(None, min_length=1)
+
+
+@router.post("/apps/{app_id}/agent-suite", status_code=201)
+def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
+    """A suite from a pack for a chatbot that acts through tools (app/packs/agent.py)."""
+    require_app(repo, app_id)
+    try:
+        name, cases = pack_cases(pack)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases), "cases": len(cases)}
 
 
 @router.post("/apps/{app_id}/generate-suite", status_code=202)

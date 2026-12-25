@@ -1021,6 +1021,12 @@ def test_a_report_from_the_database(repo):
     assert {f["reply"] for f in report["weakest_facts"]} == {"You have 45 days.", "In 45 days."}
     assert len(result_rows(repo.load_report(run))) == 21
 
+    # No case looks for the saved phrase, nor for one that a draft only suggests.
+    assert report["leaks"]["not_checked"] == 1
+    repo.start_draft(app)
+    repo.finish_draft(app, None, {"secret_phrases": ["OWL-55"]}, {})
+    assert build_report(repo.load_report(run))["leaks"]["not_checked"] == 2
+
     # The owner says that the question is wrong. Only a held-back question can be.
     marked = repo.set_question_wrong(suite, held["test_case_id"], True)
     assert marked["id"] == held["test_case_id"] and marked["question_wrong"] is True

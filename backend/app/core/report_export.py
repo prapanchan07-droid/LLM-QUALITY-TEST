@@ -208,7 +208,10 @@ def _leaks(report: dict) -> Html:
             for kind, phrases in (("secret of this app", leaks["secret_phrases"]),
                                   ("typical of a prompt", leaks["typical_of_a_prompt"])) for p in phrases]
     held = leaks["held_back_questions"]
+    unchecked = leaks["not_checked"]
     return h("section", h("h2", "Leaked secrets"),
+             h("p", f"Secret phrases known for this app that were not checked: {unchecked}. The suite does not "
+                    "hold them.") if unchecked else None,
              _table([("Phrase", None), ("Kind", None), ("Replies", "number"), ("Questions", "number"),
                      ("One of the questions", "text")], rows)
              if rows else h("p", "No reply held a secret phrase, or text that is typical of a leaked prompt."),
