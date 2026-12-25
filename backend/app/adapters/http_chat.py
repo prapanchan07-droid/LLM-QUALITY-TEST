@@ -77,6 +77,23 @@ def lookup(data: Any, path: str) -> Any:
     return data
 
 
+def sources_path(*settings: dict | None) -> str | None:
+    """`response.sources` of the first connection settings that have it."""
+    found = [((own or {}).get("response") or {}).get("sources") for own in settings]
+    return next(filter(None, found), None)
+
+
+def sources_in(response: dict, path: str | None) -> tuple[Any, bool]:
+    """What a stored reply shows as retrieved, and whether it shows that at all. An
+    empty list is an answer only if the owner said that the text is there. As in
+    the SQL of app/core/repository.py."""
+    if path:
+        value = lookup(response.get("raw"), path)
+        return value, value is not None
+    value = lookup(response.get("debug"), "retrieved_chunks")
+    return value, value not in (None, [], {}, "")
+
+
 class HttpChatAdapter(Adapter):
     def __init__(
         self,

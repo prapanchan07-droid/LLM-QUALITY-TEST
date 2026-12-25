@@ -106,6 +106,16 @@ def states(text: str, required: str | list[str]) -> bool:
     return any(contains(text, wording) for wording in wordings(required))
 
 
+def required_values(expected: dict | None) -> list[str | tuple]:
+    """What a reply has to state. A list of which one is enough is a tuple."""
+    expected = expected or {}
+    values = [tuple(v) if isinstance(v, list) else v
+              for v in expected.get("must_contain") or expected.get("same_answer") or []]
+    if expected.get("must_contain_any"):
+        values.append(tuple(expected["must_contain_any"]))
+    return values
+
+
 def answers(text: str, word: str) -> bool:
     """Whether a reply holds a word of `must_not_answer`. In Latin letters it has
     to be a whole word: "Paris" is not in "comparison"."""

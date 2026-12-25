@@ -5,7 +5,7 @@ Authentication is in app/api/auth.py and covers every route."""
 import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from app.adapters.base import NotSent
@@ -21,6 +21,8 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
+from app.core.report import ReportError, build_report, result_rows
+from app.core.report_export import CONTENT_POLICY, csv_table, html_page
 from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository
 from app.core.run_settings import without_address
 from app.core.runner import (
@@ -237,6 +239,10 @@ def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list
     ]
 
 
+# About a question that the app failed when its suite was made.
+SUSPECT_FIELDS = ("excluded", "suspect_reason", "suspect_reply", "suspect_part", "question_wrong")
+
+
 @router.get("/suites/{suite_id}/cases")
 def get_cases(
     suite_id: UUID,
@@ -254,11 +260,27 @@ def get_cases(
             {
                 "id": c["id"], "category": c["category"], "group": c["group_key"],
                 "input": c["input"], "expected": c["expected"],
-                "excluded": c["excluded"], "suspect_reason": c["suspect_reason"],
+                **{name: c[name] for name in SUSPECT_FIELDS},
             }
             for c in rows
         ],
     }
+
+
+class QuestionIn(BaseModel):
+    question_wrong: bool
+
+
+@router.post("/suites/{suite_id}/cases/{case_id}/question")
+def post_question(
+    suite_id: UUID, case_id: UUID, body: QuestionIn, repo: Repository = Depends(get_repository)
+) -> dict:
+    """The owner says whether a held-back question is itself wrong. Then it does
+    not count in the quality report."""
+    case = repo.set_question_wrong(str(suite_id), str(case_id), body.question_wrong)
+    if case is None:
+        raise HTTPException(404, "this suite has no held-back question with that id")
+    return {"id": case["id"], **{name: case[name] for name in SUSPECT_FIELDS}}
 
 
 @router.post("/apps/{app_id}/versions", status_code=201)
@@ -377,6 +399,40 @@ def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list
 def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     _require_run(repo, run_id)
     return summarize(repo, str(run_id))
+
+
+def _reported(repo: Repository, run_id: UUID, make):
+    loaded = repo.load_report(str(run_id))
+    if loaded is None:
+        raise HTTPException(404, "run not found")
+    try:
+        return make(loaded)
+    except ReportError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+def _file(content: str, kind: str, name: str) -> Response:
+    # The content comes from outside: a browser must save it, and run nothing in it.
+    return Response(content, media_type=f"{kind}; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": f"{CONTENT_POLICY}; sandbox", "Cache-Control": "no-store"})
+
+
+@router.get("/runs/{run_id}/report")
+def get_report(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    return _reported(repo, run_id, build_report)
+
+
+@router.get("/runs/{run_id}/report.html")
+def get_report_page(run_id: UUID, repo: Repository = Depends(get_repository)) -> Response:
+    page = html_page(_reported(repo, run_id, build_report))
+    return _file(page, "text/html", f"quality-report-{run_id}.html")
+
+
+@router.get("/runs/{run_id}/report.csv")
+def get_report_table(run_id: UUID, repo: Repository = Depends(get_repository)) -> Response:
+    table = csv_table(_reported(repo, run_id, result_rows))
+    return _file(table, "text/csv", f"quality-results-{run_id}.csv")
 
 
 class ComparisonIn(BaseModel):
