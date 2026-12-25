@@ -47,6 +47,7 @@ Status values: todo, in progress, review, done.
 | T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
 | T17b | done | Claude Code | t17b-varying-answers (merged, PR #41) | 2026-12-25 |
 | T18 | done | Claude Code | t18-app-profile (merged, PR #45) | 2026-12-25 |
+| T18b | review | Antigravity | t18b-profile-page | 2026-12-25 |
 | T19b | done | Claude Code | t19b-pilot-fixes (merged, PR #44) | 2026-12-25 |
 | T20 | done | Antigravity | t20-connect-app (merged, PR #40) | 2026-12-25 |
-| T21 | review | Antigravity | t21-agent-bot | 2026-12-25 |
+| T21 | done | Antigravity | t21-agent-bot (merged, PR #43) | 2026-12-25 |
