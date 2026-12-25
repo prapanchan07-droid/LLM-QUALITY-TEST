@@ -106,6 +106,7 @@ export function AppsPage({ client }: AppsPageProps) {
   const [bodyText, setBodyText] = useState("");
   const [replyPath, setReplyPath] = useState("reply");
   const [sourcesPath, setSourcesPath] = useState("");
+  const [toolCallsPath, setToolCallsPath] = useState("");
   const [maxParallel, setMaxParallel] = useState(4);
   const [rpm, setRpm] = useState("");
   const [timeoutS, setTimeoutS] = useState(30);
@@ -166,6 +167,7 @@ export function AppsPage({ client }: AppsPageProps) {
     setBodyText(conn.body ? JSON.stringify(conn.body, null, 2) : "");
     setReplyPath(conn.response?.reply || "reply");
     setSourcesPath(conn.response?.sources || "");
+    setToolCallsPath(conn.response?.tool_calls || "");
     setMaxParallel(conn.max_parallel || 4);
     setRpm(conn.requests_per_minute ? String(conn.requests_per_minute) : "");
     setTimeoutS(conn.timeout_s || 30);
@@ -341,17 +343,26 @@ export function AppsPage({ client }: AppsPageProps) {
     }
     const nextReplyPath = replyPath.trim() || "reply";
     const nextSourcesPath = sourcesPath.trim();
+    const nextToolCallsPath = toolCallsPath.trim();
     if (
       nextReplyPath !== (current.response?.reply || "reply") ||
-      nextSourcesPath !== (current.response?.sources || "")
+      nextSourcesPath !== (current.response?.sources || "") ||
+      nextToolCallsPath !== (current.response?.tool_calls || "")
     ) {
-      const nextResponse: { reply?: string; debug?: string; sources?: string } =
-        {
-          reply: nextReplyPath,
-          debug: current.response?.debug ?? "debug",
-        };
+      const nextResponse: {
+        reply?: string;
+        debug?: string;
+        sources?: string;
+        tool_calls?: string;
+      } = {
+        reply: nextReplyPath,
+        debug: current.response?.debug ?? "debug",
+      };
       if (nextSourcesPath) {
         nextResponse.sources = nextSourcesPath;
+      }
+      if (nextToolCallsPath) {
+        nextResponse.tool_calls = nextToolCallsPath;
       }
       payload.response = nextResponse;
     }
@@ -666,6 +677,19 @@ export function AppsPage({ client }: AppsPageProps) {
                       value={sourcesPath}
                       onChange={(e) => {
                         setSourcesPath(e.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                  </label>
+                  <label className="control-label">
+                    <span>Tool calls field path (optional agent tools)</span>
+                    <input
+                      type="text"
+                      aria-label="Tool calls field path"
+                      placeholder="e.g. debug.tool_calls"
+                      value={toolCallsPath}
+                      onChange={(e) => {
+                        setToolCallsPath(e.target.value);
                         setDirty(true);
                       }}
                     />

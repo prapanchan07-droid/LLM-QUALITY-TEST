@@ -434,6 +434,32 @@ export function ComparisonReportView({
                 </ul>
               </div>
             )}
+            {report.single_failures.broken_actions &&
+              report.single_failures.broken_actions.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="broken-actions-section"
+                >
+                  <strong>Broken tool actions</strong>
+                  <ul>
+                    {report.single_failures.broken_actions.map((ba, idx) => (
+                      <li key={`ba-${idx}-${ba.test_case_id ?? idx}`}>
+                        {ba.question ? (
+                          <>“{ba.question}”</>
+                        ) : ba.test_case_id ? (
+                          <span className="mono">
+                            {shortId(ba.test_case_id)}
+                          </span>
+                        ) : (
+                          "Tool action"
+                        )}
+                        {ba.action ? ` — ${ba.action}` : ""}
+                        {ba.message ? `: ${ba.message}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
           </div>
         )}
 
