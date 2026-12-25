@@ -39,7 +39,7 @@ Status values: todo, in progress, review, done.
 | T12b | done | Claude Code | t12b-script-check (merged, PR #30) | 2026-12-24 |
 | T12c | done | Antigravity | t12c-root-causes (merged, PR #29) | 2026-12-24 |
 | T12d | done | Antigravity | t12d-polish (merged, PR #31) | 2026-12-24 |
-| T12e | review | Antigravity | t12e-browser-fixes | 2026-12-24 |
+| T12e | done | Antigravity | t12e-browser-fixes (merged, PR #35) | 2026-12-24 |
 | T13 | done | Claude Code | t13-gate-demo (merged, PR #33) | 2026-12-24 |
 | T14 | done | Claude Code | t14-names (merged, PR #36) | 2026-12-24 |
 | T15 | done | Claude Code | t15-fact-checks (merged, PR #37) | 2026-12-25 |
@@ -47,3 +47,4 @@ Status values: todo, in progress, review, done.
 | T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
 | T17b | done | Claude Code | t17b-varying-answers (merged, PR #41) | 2026-12-25 |
 | T19b | review | Claude Code | t19b-pilot-fixes | 2026-12-25 |
+| T20 | review | Antigravity | t20-connect-app | 2026-12-25 |

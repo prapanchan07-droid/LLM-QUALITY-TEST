@@ -158,6 +158,19 @@ Requests to other agent (Antigravity):
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
 
+## 2026-12-25 02:47, Antigravity, T20
+Done:
+- Built **Apps page** + nav tab, connection settings with presets, **Save and test**, estimates, single failures, and wording updates.
+- Fixed PR #40 laptop-screen review (scroll into view, inline errors/results, single Save and test + unsaved indicator, show `answer`, blank daily limit = default, send only changed fields, block `MODEL` placeholder, refresh `sent_today`, quarter-of-remaining suite size with breakdown, newest run as candidate on Gate, improved broken_fact/forbidden_phrase wording).
+- Built all 4 T17b requests (`POST /runs/{id}/continue` button, `reply_days` + `connection_settings` on Run page, `settings_changed` on Compare/Gate, `right_in_baseline` of `replies.baseline` on broken facts).
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test`
+- `cd frontend && npm run build`
+- New env vars: none.
+
 ## 2026-12-25 02:25, Claude Code, T17
 
 Done: the platform can now test chatbots other than the demo apps. The README has a guide with commands ("Connect your own chatbot"), and `docs/API.md` has the details ("Connecting a chatbot (T17)").

@@ -15,16 +15,22 @@ import {
 } from "../mocks/data";
 import {
   ApiClient,
+  AppConnectionSettings,
   AppListItem,
   AppVersionItem,
   ComparisonListItem,
   ComparisonReport,
+  ConnectionTestRequest,
+  ConnectionTestResult,
+  ContinueRunResponse,
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateComparisonRequest,
   CreateGateRequest,
   CreateRunRequest,
   CreateRunResponse,
+  EstimateQuery,
+  EstimateResponse,
   EvaluateRunResponse,
   GateListItem,
   GateReport,
@@ -39,6 +45,7 @@ import {
   SuiteCasesResponse,
   SuiteGenerationStatus,
   SuiteListItem,
+  UpdateAppConnectionRequest,
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -218,6 +225,62 @@ export function createHttpApiClient(
         body: JSON.stringify(payload),
       });
     },
+    getAppConnection(appId: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection`,
+        getAdminKey
+      );
+    },
+    updateAppConnection(
+      appId: string,
+      payload: UpdateAppConnectionRequest
+    ): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    testAppConnection(
+      appId: string,
+      payload?: ConnectionTestRequest,
+      options?: { timeoutS?: number }
+    ): Promise<ConnectionTestResult> {
+      const timeoutMs = Math.max(
+        DEFAULT_REQUEST_TIMEOUT_MS,
+        ((options?.timeoutS ?? 30) + 15) * 1000
+      );
+      return requestJson<ConnectionTestResult>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection/test`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload ?? {}),
+        },
+        timeoutMs
+      );
+    },
+    getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
+      const params = new URLSearchParams();
+      if ("app_id" in query) {
+        params.set("app_id", query.app_id);
+        params.set("size", String(query.size));
+      } else {
+        params.set("suite_id", query.suite_id);
+        params.set("repeats", String(query.repeats));
+      }
+      return requestJson<EstimateResponse>(
+        baseUrl,
+        `/estimate?${params.toString()}`,
+        getAdminKey
+      );
+    },
     createAppVersion(
       appId: string,
       payload: CreateAppVersionRequest
@@ -237,6 +300,14 @@ export function createHttpApiClient(
         method: "POST",
         body: JSON.stringify(payload),
       });
+    },
+    continueRun(runId: string): Promise<ContinueRunResponse> {
+      return requestJson<ContinueRunResponse>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/continue`,
+        getAdminKey,
+        { method: "POST" }
+      );
     },
     listRuns(): Promise<Run[]> {
       return requestJson<Run[]>(baseUrl, "/runs", getAdminKey);
@@ -491,6 +562,19 @@ export function createMockApiClient(): ApiClient {
       };
       return { id, status: "pending" };
     },
+    async continueRun(runId: string): Promise<ContinueRunResponse> {
+      const found = runs.find((r) => r.id === runId);
+      if (!found) throw new ApiError(`Run not found: ${runId}`, 404);
+      const missing = Math.max(
+        0,
+        (found.expected_results ?? found.counts.results) - found.counts.results
+      );
+      if (missing === 0) {
+        throw new ApiError("no result is missing", 409);
+      }
+      found.status = "pending";
+      return { id: runId, status: "pending", missing };
+    },
     async listRuns(): Promise<Run[]> {
       return [...runs];
     },
@@ -661,6 +745,76 @@ export function createMockApiClient(): ApiClient {
         };
       }
       return found;
+    },
+    async getAppConnection(_appId: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: true,
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
+      };
+    },
+    async updateAppConnection(
+      _appId: string,
+      payload: UpdateAppConnectionRequest
+    ): Promise<AppConnectionSettings> {
+      return {
+        body: payload.body ?? null,
+        request: payload.request ?? { message: "message", language: "language" },
+        response: payload.response ?? { reply: "reply", debug: "debug" },
+        key_header: payload.key_header ?? "Authorization",
+        key_prefix: payload.key_prefix ?? "Bearer",
+        headers: payload.headers ?? {},
+        max_parallel: payload.max_parallel ?? 4,
+        requests_per_minute: payload.requests_per_minute ?? null,
+        timeout_s: payload.timeout_s ?? 30,
+        key_is_set: true,
+        daily_limit: payload.daily_limit === undefined ? 100 : payload.daily_limit,
+        sent_today: 20,
+        left_today:
+          payload.daily_limit === null
+            ? null
+            : Math.max(0, (payload.daily_limit ?? 100) - 20),
+      };
+    },
+    async testAppConnection(
+      _appId: string,
+      _payload?: ConnectionTestRequest
+    ): Promise<ConnectionTestResult> {
+      return {
+        ok: true,
+        problem: null,
+        message: "Connection works! Reply received.",
+        http_status: 200,
+        latency_ms: 142,
+        reply: "Hello from mock chatbot!",
+        fields: [],
+        answer: null,
+      };
+    },
+    async getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
+      const messages =
+        "app_id" in query ? query.size : 10 * query.repeats;
+      const dailyLimit = 100;
+      const sentToday = 20;
+      const leftToday = dailyLimit - sentToday;
+      return {
+        messages,
+        daily_limit: dailyLimit,
+        sent_today: sentToday,
+        left_today: leftToday,
+        fits_today: messages <= leftToday,
+        minutes_at_least: null,
+      };
     },
   };
 }

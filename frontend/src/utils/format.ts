@@ -131,8 +131,14 @@ export function pickComparablePair(runs: Run[]): {
     bySuite.set(r.suite_id, list);
   }
   for (const list of bySuite.values()) {
-    if (list.length >= 2) {
-      return { baselineId: list[0].id, candidateId: list[1].id };
+    // Runs are ordered newest first: pick the newest finished run as candidate
+    // and the run before it on the same suite as baseline.
+    const finished = list.filter(
+      (r) => r.status === "completed" || r.status === "failed"
+    );
+    const pool = finished.length >= 2 ? finished : list;
+    if (pool.length >= 2) {
+      return { baselineId: pool[1].id, candidateId: pool[0].id };
     }
   }
   return { baselineId: runs[0].id, candidateId: runs[0].id };
