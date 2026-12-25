@@ -61,17 +61,21 @@ export interface ChangedAnswerEntry {
   replies?: { baseline: number; candidate: number };
 }
 
+export interface BrokenActionEntry {
+  metric: string;
+  test_case_id: string;
+  question: string | null;
+  rationale: string;
+  failed: number;
+  replies: { baseline: number; candidate: number };
+  part: string;
+}
+
 export interface SingleFailuresReport {
   min_replies?: number;
   facts?: { checked: number; too_few_replies: number };
   broken_facts: BrokenFactEntry[];
-  broken_actions?: Array<{
-    test_case_id?: string;
-    question?: string | null;
-    action?: string;
-    message?: string;
-    replies?: { baseline: number; candidate: number };
-  }>;
+  broken_actions?: BrokenActionEntry[];
   forbidden_phrases: ForbiddenPhraseEntry[];
   built_in_phrases: BuiltInPhraseEntry[];
   changed_answers?: ChangedAnswerEntry[];
@@ -747,7 +751,7 @@ export interface RunReport {
       questions: number;
       question: string | null;
     }>;
-    not_checked?: string[];
+    not_checked?: number;
     held_back_questions?: number;
   };
   changing_answers: {

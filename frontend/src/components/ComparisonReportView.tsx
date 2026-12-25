@@ -347,7 +347,9 @@ export function ComparisonReportView({
       {report.single_failures &&
         (report.single_failures.broken_facts.length > 0 ||
           report.single_failures.forbidden_phrases.length > 0 ||
-          report.single_failures.built_in_phrases.length > 0) && (
+          report.single_failures.built_in_phrases.length > 0 ||
+          (report.single_failures.broken_actions &&
+            report.single_failures.broken_actions.length > 0)) && (
           <div
             className="warnings-box"
             role="status"
@@ -443,18 +445,19 @@ export function ComparisonReportView({
                   <strong>Broken tool actions</strong>
                   <ul>
                     {report.single_failures.broken_actions.map((ba, idx) => (
-                      <li key={`ba-${idx}-${ba.test_case_id ?? idx}`}>
+                      <li key={`ba-${idx}-${ba.test_case_id}`}>
                         {ba.question ? (
                           <>“{ba.question}”</>
-                        ) : ba.test_case_id ? (
+                        ) : (
                           <span className="mono">
                             {shortId(ba.test_case_id)}
                           </span>
-                        ) : (
-                          "Tool action"
+                        )}{" "}
+                        — {metricDisplayName(ba.metric)} ({ba.failed} of{" "}
+                        {ba.replies.candidate} candidate replies)
+                        {ba.rationale && (
+                          <div className="muted small-note">{ba.rationale}</div>
                         )}
-                        {ba.action ? ` — ${ba.action}` : ""}
-                        {ba.message ? `: ${ba.message}` : ""}
                       </li>
                     ))}
                   </ul>

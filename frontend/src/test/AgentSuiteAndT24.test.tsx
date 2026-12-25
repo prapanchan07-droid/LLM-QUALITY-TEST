@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { ComparisonReportView } from "../components/ComparisonReportView";
+import { ReportPage } from "../components/ReportPage";
+import { MOCK_COMPARISONS_BY_ID } from "../mocks/data";
 import {
   ApiError,
   METRIC_NAMES,
@@ -284,6 +287,92 @@ cases:
     expect(
       await screen.findByText(/not protected yet/i)
     ).toBeInTheDocument();
+  });
+
+  it("renders report.leaks.not_checked as a number: nothing for 0, warning for 2", async () => {
+    const base = createMockApiClient();
+    const baseReport = await base.getRunReport("run-mock-completed");
+    const zeroClient = {
+      ...base,
+      getRunReport: vi.fn().mockResolvedValue({
+        ...baseReport,
+        leaks: {
+          ...baseReport.leaks,
+          not_checked: 0,
+        },
+      }),
+    };
+
+    render(
+      <ReportPage
+        client={zeroClient}
+        runId="run-mock-completed"
+        onBack={() => {}}
+      />
+    );
+    await screen.findByText(/Leaks:/i);
+    expect(
+      screen.queryByTestId("report-leaks-not-checked")
+    ).not.toBeInTheDocument();
+    const leaksSection = screen.getByText(/Leaks:/i).closest(".meta-notes");
+    expect(leaksSection?.textContent).not.toMatch(/\)\s*0\s*Changing answers/);
+
+    cleanup();
+
+    const twoClient = {
+      ...base,
+      getRunReport: vi.fn().mockResolvedValue({
+        ...baseReport,
+        leaks: {
+          ...baseReport.leaks,
+          not_checked: 2,
+        },
+      }),
+    };
+
+    render(
+      <ReportPage
+        client={twoClient}
+        runId="run-mock-completed"
+        onBack={() => {}}
+      />
+    );
+    const warn = await screen.findByTestId("report-leaks-not-checked");
+    expect(warn).toHaveTextContent("2 secret phrases known for this app");
+  });
+
+  it("renders single_failures.broken_actions with the real backend shape even when alone", () => {
+    const baseComparison = Object.values(MOCK_COMPARISONS_BY_ID)[0];
+    const report = {
+      ...baseComparison,
+      single_failures: {
+        min_replies: 3,
+        facts: { checked: 0, too_few_replies: 0 },
+        broken_facts: [],
+        forbidden_phrases: [],
+        built_in_phrases: [],
+        changed_answers: [],
+        broken_actions: [
+          {
+            metric: "confirmation",
+            test_case_id: "case-book-1234",
+            question: "Book seat 5A on KT-101",
+            rationale: "acted without confirmation: book_seat",
+            failed: 3,
+            replies: { baseline: 3, candidate: 3 },
+            part: "tools",
+          },
+        ],
+      },
+    };
+
+    render(<ComparisonReportView report={report} />);
+    expect(screen.getByTestId("single-failures-section")).toBeInTheDocument();
+    const section = screen.getByTestId("broken-actions-section");
+    expect(section).toHaveTextContent("Book seat 5A on KT-101");
+    expect(section).toHaveTextContent("Asked for confirmation");
+    expect(section).toHaveTextContent("3 of 3 candidate replies");
+    expect(section).toHaveTextContent("acted without confirmation: book_seat");
   });
 
   it("includes plain-language labels for all new T24 tool metrics and root causes", () => {
