@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-25 13:12, Antigravity, T24b
+
+Done:
+- Added Agent pack upload UI (`.yaml`, `.yml`, or `.json`, or pasted text) on `GenerateSuitePage.tsx` using a lightweight zero-dependency parser (`frontend/src/utils/agentPack.ts`) that supports the `scripts/packs/agent_bot.yaml` shape and calls `POST /apps/{id}/agent-suite`. Shows `suite_id` and case count on `201`, and shows `422` `detail` text verbatim on error.
+- Added `response.tool_calls` path input in `AppsPage.tsx` connection settings (preserved/sent alongside `reply`, `debug`, and `sources`).
+- Added plain-language labels for the new T24 tool checks and causes in `types.ts` (`right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty`, `unconfirmed_action`, `unexpected_action`, `hidden_tool_error`, `wrong_tool`, `wrong_arguments`), `GatePage.tsx` (`broken_action: "A tool action broke completely"`), `ReportPage.tsx` (`tools: "Tools"` part name and `leaks.not_checked` display), `ProfilePage.tsx` (`counts.secret_phrases_not_taken_over` warning), and `ComparisonReportView.tsx` (`single_failures.broken_actions` list).
+- Added Vitest tests in `frontend/src/test/AgentSuiteAndT24.test.tsx`.
+- No LLM calls. Pilot app untouched. `backend/` untouched.
+
+Not done / known issues:
+- PR #47 (`t22-demo-ready`) remains open and unmerged as instructed.
+- Browser clicking in Chrome could not be automated from this environment (no Chrome DevTools remote debugging port).
+
+Next agent must know:
+- `T24` (`t24-agent-pack`, PR #50) is flipped to `done` in `docs/STATUS.md`; `T24b` is `review`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm test && npm run build`
+
 ## 2026-12-25 12:25, Claude Code, T24
 
 Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.

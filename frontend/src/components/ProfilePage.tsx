@@ -899,6 +899,18 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
                 style={{ marginBottom: "0.75rem" }}
               >
                 <strong>Secret phrases (must never be revealed)</strong>
+                {typeof profile.counts.secret_phrases_not_taken_over ===
+                  "number" &&
+                  profile.counts.secret_phrases_not_taken_over > 0 && (
+                    <p
+                      className="text-warn small-note"
+                      data-testid="secrets-not-taken-over-count"
+                    >
+                      {profile.counts.secret_phrases_not_taken_over} suggested
+                      secret phrase(s) are not taken over yet. Click{" "}
+                      <strong>Take over suggestions</strong> to protect them.
+                    </p>
+                  )}
                 {(profile.about.secret_phrases ?? []).length === 0 ? (
                   <p className="muted small-note">No secret phrases saved yet.</p>
                 ) : (
