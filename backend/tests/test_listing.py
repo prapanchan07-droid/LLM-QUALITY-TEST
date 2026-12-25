@@ -80,7 +80,8 @@ def test_cases_filter_and_pages(api, ids):
     assert body["cases"][0] == {
         "id": body["cases"][0]["id"], "category": "grounded", "group": "fact:f0",
         "input": {"message": "q0"}, "expected": {"language": "en"},
-        "excluded": False, "suspect_reason": None}
+        "excluded": False, "suspect_reason": None, "suspect_reply": None, "suspect_part": None,
+        "question_wrong": False}
     held = api.get(path + "?excluded=true").json()
     assert held["total"] == 2 and all(c["suspect_reason"] for c in held["cases"])
     assert api.get(path + "?excluded=false").json()["total"] == 5
