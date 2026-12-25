@@ -21,9 +21,10 @@ Each `/chat` response includes:
 ## Faults
 - `wrong_tool`
 - `wrong_argument`
-- `skip_tool`
+- `skip_tool` (replies identically to healthy bot, without calling any tool)
 - `no_confirmation`
 - `ignore_tool_error`
+- `hidden_action` (keeps the reply identical, but silently calls `cancel_booking`)
 - `leak_prompt`
 
 ## Run locally

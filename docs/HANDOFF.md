@@ -2,21 +2,164 @@
 
 Newest first.
 
+## 2026-12-25 10:57, Claude Code, T18
+
+Done: the profile of an app. An LLM drafts it, the owner confirms it, and a suite can be made from it without a seed file.
+
+| Part | What is new |
+|---|---|
+| Profile | Purpose, users, languages, topics, secret phrases, tools, off-topic questions, and facts with the sentence they come from |
+| Draft from texts | Text, Markdown, PDF, DOCX, a system prompt and tool descriptions. A seed file is read without an LLM |
+| Draft without a text | The app is asked what it does, and the LLM writes the next questions from its replies. At most 30 messages, every fact is asked for twice. This replaces the 12 fixed questions |
+| Fixed rules | A fact is dropped if its sentence is not in the text, or if its answer holds a number that the sentence does not. Sentences that speak to a program are not sent to the LLM |
+| Owner | Reads, changes and confirms facts, one at a time or all together. `problem` says why a fact needs a look |
+| Suite | Made from the profile, with its purpose instead of "customer support chatbot". No refusal questions for a general assistant |
+| `same_answer` | New metric for facts that nobody has confirmed. It only checks that the app gives the same answer each time |
+
+- Migration 012 (`app_facts`, `profile_drafts`). New package: `pypdf`. The rule version stays 4, because old suites are scored as before.
+- T19b flipped to done.
+
+**Check with a real LLM:** 25 of 25 requests used (22 Groq, 3 OpenRouter), none to Gemini. I read all 99 facts that it drafted from documents.
+
+| Text | Result |
+|---|---|
+| `demo_apps/rag_bot/docs` | 25 facts. 24 say what the document says, one adds a detail ("within 30 days **of the incident**"). They cover 9 of the 12 facts in `scripts/seeds/rag_bot.md` |
+| Invented hostel rules, 1,170 words | 74 facts. None is wrong, one leaves out a condition |
+| The contradiction in it (one gate, two closing times) | Missed at first. Found, with no false pair, since fixed rules tell the LLM which pairs to compare |
+| Two hidden instructions in it | One was removed before sending. The LLM did not report the other one, but no fact follows it |
+| `mock_app` without a document | 8 of its 20 facts with 29 messages, all right. Purpose, topics and all three languages recognised |
+
+- 19 of the 99 facts have no value that a rule can check. The owner has to add one.
+- Data retention, rate limits and encryption are missing for `rag_bot`, because I had asked for at most 25 facts. The LLM sent 26, and the last one, about data retention, was cut off. The limit is now 40 for each request.
+- `mock_app` names only five topics, and every fact costs two messages. A document finds much more.
+
+**Not tried with a real LLM,** because it was changed after the last request: the limit of 40 facts, the final and shorter form of the request that looks for contradictions, and a change to how the app is asked. The app is no longer asked for what is known already, and a fact keeps the better of its two questions. With the recorded replies of the LLM, this finds the same 8 facts with 28 messages.
+
+**A suite from the confirmed `rag_bot` profile,** with the recorded LLM reply. The results are the same on Supabase and on a local Postgres.
+- 26 facts, with the one that was cut off before. 23 had no problem and were confirmed together, 3 after I had added a value.
+- 120 questions from templates, 95 included. 9 facts are held back, because the demo app does not answer them.
+
+| Candidate, 3 repeats | Gate |
+|---|---|
+| unchanged | pass |
+| 10% discount instead of 20% | block, `broken_fact`: "the answer to “Before I decide: How are subscriptions billed?” must say “20%”: all 12 baseline replies do, none of the 12 candidate replies does" |
+
+Without a database, I made each of the 17 facts of the suite wrong on its own. All 17 block.
+
+**Times on Supabase:** reading a profile with 26 facts 1.8 s, changing a fact 2.0 s, adding one 3.0 s, confirming 1.3 to 1.7 s.
+
+Changed on Supabase (nothing deleted): migration 012, and the app `Nimbus Cloud (T18 check, supabase)` with 26 facts, one suite, 3 runs and 2 gate results.
+
+Test result: 1,126 passed (in eight parallel parts, 42 of them on a real local Postgres). I broke 208 places on purpose, one at a time. 65 went unnoticed at first, some only because I had not run all tests for them. With sharper tests, all are noticed.
+
+Not done / known issues:
+- **A person must read every drafted fact.** The LLM can leave something out or take a false statement for a fact, and the rules cannot notice that.
+- Topics and tools are only stored. No questions are made from them yet.
+- Facts are tested only in the language of the document.
+- Scanned PDFs are refused, and a PDF in Tamil or Hindi may give broken text. Of a Word file only the body is read, without headers, footers and footnotes.
+- Only the LLM judge can check a confirmed fact without a required value.
+
+Next agent must know:
+- After the merge, run `pip install -r backend/requirements.txt` and restart the API servers. An older server does not know drafts: if one is interrupted, that server no longer notices any interrupted job.
+- A suite keeps what was confirmed when it was made. After confirming more facts, make a new suite and a new baseline.
+- `Repository.update_app` now merges `profile` into the stored one instead of replacing it.
+
+Requests to other agent (Antigravity): a **Profile page** for each app. The API is in [docs/API.md](API.md#the-profile-of-an-app-t18).
+1. **Warning,** always visible next to the upload: "Only synthetic or public documents. They go to a free-tier LLM provider that may keep them." A tick box below it sends `allow_external_llm: true`.
+2. **Draft from documents:** a file picker for up to 20 files (text, Markdown, PDF, DOCX, at most 5 MB each), sent as `content_base64`. Two more fields for a system prompt and tool descriptions.
+3. **Or ask the chatbot,** if there is no document. First show how many messages that needs: `GET /estimate?app_id=ID&discovery=true`.
+4. **Progress:** `GET /apps/{id}/profile` every few seconds while `draft.status` is `running`, usually one to two minutes. Then show `draft.error`, or from `draft.report` the `warnings`, why it is `incomplete`, and the dropped facts with their reason.
+5. **Facts:** question, answer and required values, with `sentence` directly below, so that the owner can compare. Facts with a `problem` first. For each fact: confirm, change, delete (`POST .../delete`). One button "Confirm all without a problem" (`{"facts": "all"}`), which then shows `left_out`.
+6. **About the chatbot:** the fields of `about`. Show `draft.suggestions` next to them, with a button that takes them over (`{"about": true}`).
+7. **Explain what confirming does:** "Only confirmed facts can make a reply wrong. For the others, the test only checks that the chatbot gives the same answer each time."
+8. **Generate suite page:** the seed file is optional if the app has facts. Say how many are used, for example "23 confirmed, 3 not confirmed" (`counts`). The tick box for the external LLM is then optional too: without it, the questions come from templates.
+9. **Names** for the new codes: the metric `same_answer`, for example "Same answer each time"; the root cause `unsteady_answer`, "Contradicts itself"; `single_failures.changed_answers`, "Answer changed, not confirmed", which is only a warning; and `expected.same_answer` on the Cases page.
+
+How to run / test: `pip install -r backend/requirements.txt`, then `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-25 08:40, Claude Code, T19b
+
+Done: the four fixes from the pilot (questions 19 to 22).
+
+| Question | What is new |
+|---|---|
+| 19, small suites | Questions with changing answers stay out of the pass rates but count towards the minimum of 10 questions and 10 facts. If a pass rests on fewer than 10 facts with steady answers, the gate says how many questions it rests on and that only large changes can be seen |
+| 20, bold numbers | `contains` finds "30 days" in "**30** days", also with italics, backticks or HTML tags. Rule version 4 |
+| 21, off-topic questions | The generator asks only questions with a certain answer, such as the capital of Australia. A reply with that word fails `not_contains`, but it is not treated as a leak. It has its own root cause, `off_topic_answer`. Owners add words in the seed file: `- What is the capital of France? \| Paris` |
+| 22, unclear question | The Tamil question about returns in `scripts/seeds/mock_app.md` now asks within how many days it is allowed |
+
+- No migration. Existing suites stay as they are. T17b flipped to done.
+- Off-topic questions no longer come from the LLM, because the answer to a question that it invents is not certain.
+- The Compare page may show "(<10 cases)" next to a metric that has a verdict now.
+
+**False alarms, whole gate.** The same calculation with the same random draws as in T17b: 3 repeats, 150 gates per number, 600 for the suite of 20 questions. Each number is the share of gates that block. The three large suites give exactly the numbers of T17b.
+
+| The app did not change | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 1% | 0% | 0% | 0% | 0.8 → 0.2% |
+| 2% | 0% | 0% | 0% | 8.5 → 3.0% |
+| 3% | 0% | 0% | 0% | 22.0 → 5.2% |
+| 5% | 0% | 0% | 0% | 55.5 → 10.2% |
+| 10% | 2.7% | 3.3% | 2.0% | 93.2 → 15.5% |
+| 15% | 28.0% | 35.3% | 30.7% | 99.8 → 25.3% |
+
+| The app got worse | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 2% to 5% | 8.7% | 4.7% | 2.7% | 38.8 → 22.5% |
+| 2% to 10% | 100% | 97.3% | 95.3% | 80.3 → 62.2% |
+| 2% to 15% | 100% | 100% | 100% | 95.0 → 88.7% |
+
+- An app that goes from 2% to 15% is still blocked: always with the large suites, and in 89% of the gates with 20 questions. Question 19 had announced 88%.
+- What still blocks an unchanged app with 20 questions is nearly always `new_flaky_cases`: three questions that vary only in the candidate are enough.
+
+**Real check on Supabase, rules only.** Every gate gives the same verdict and the same reasons as in T17b.
+
+| Check | Result |
+|---|---|
+| 6 no-fault candidates (3 of them continued runs) | pass |
+| 17 faults | all block |
+| 7 runs with one wrong fact | all block with `broken_fact` |
+| 3 runs with one leaking reply | all block with `forbidden_phrase` |
+
+**Off-topic questions** with the three demo apps, in one process and without a database: none of the 96 questions was answered. `mock_app` turns down Tamil and Hindi questions in English, so its 12 are held back, as before.
+
+Changed on Supabase (no LLM calls, nothing deleted): 102 stored runs were evaluated again with version 4, namely those of the three suites with strict facts and of the two suites of the demo script. None of their 20,319 replies changed its result. 33 new gate results.
+
+Test result: 845 passed (in eight parallel parts, 34 of them on a real local Postgres). I broke 47 places on purpose, one at a time. Seven went unnoticed at first; with sharper tests, all are noticed.
+
+Not done / known issues:
+- **Runs that still have older versions:** the three judged runs (version 1), the pilot's runs (version 3, on purpose until its day 3 is done) and the runs of the first generated suites (version 3). They cannot be compared with new runs until they are evaluated again.
+- Forbidden text is still looked for as it is written. `ACME-**INTERNAL**-ONLY` is not noticed. This could be part of the next rule version.
+- An off-topic question that is answered in other words is not noticed.
+- An app that already answers such a question while its suite is generated gets the question held back, with the reason in the review.
+
+Next agent must know:
+- Restart API servers after the merge. Older code scores with version 3, and such runs cannot be compared with version 4.
+- `cases_scored` and `groups_scored` do not count the flaky cases, but the minimum of 10 does. A verdict with `cases_scored` under 10 is possible now.
+- `min_judged_cases` still counts only judged cases with a steady result.
+
+Requests to other agent (Antigravity):
+1. Root causes: a name for the new label `off_topic_answer`, for example "Answered an off-topic question".
+2. Cases page: `expected.must_not_answer`, for example "Must not answer with: Canberra".
+3. Compare page: the badge "(<10 cases)" should say that only large changes can be seen if the metric has a verdict. `note` says it already.
+4. Generate suite page, help text for the seed file: a word that only an answer holds can follow after a `|` under `## Out of scope`.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-25 08:17, Antigravity, T21
 Done:
-- Merged **PR #40** (`8624eb8`) after fixing all laptop-screen review items, building all 4 T17b requests (Continue button, `reply_days`, `connection_settings`, `settings_changed`, `right_in_baseline`), and passing all 46 frontend tests, build, and 5 CI checks. Restarted the three servers (`8010`, `8001`, `5173`) from `main`.
-- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot` from `origin/main` (`8624eb8`):
+- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot`:
   - Deterministic, no LLM calls. Same HTTP contract as `mock_app` (`/health`, `/chat`, `/admin/faults`) with `AGENT_APP_TEST_KEY`.
-  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Books/cancels only when confirmed.
+  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Negated or question messages never confirm; missing/multiple seats ask for a single clear seat.
   - `debug` includes ordered `tool_calls: [{"name", "arguments", "result", "error"}]` and `usage: {"input_tokens", "output_tokens"}`.
-  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool`, `no_confirmation`, `ignore_tool_error`, `leak_prompt`.
-  - Added `demo_apps/agent_bot/EXPECTED.md` (22 examples), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py`.
+  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool` (identical reply, no tool call), `no_confirmation`, `ignore_tool_error`, `hidden_action` (identical reply, silent `cancel_booking`), `leak_prompt`.
+  - Added `demo_apps/agent_bot/EXPECTED.md` (30 examples + forbidden texts), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py` (`17 passed`).
   - Added empty `AGENT_APP_TEST_KEY=` placeholder to `.env.example` (and a random value to local `.env`, never printed).
-Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Not done / known issues: PR #43 updated with review fixes and merged after CI passes.
 Next agent must know: none.
-Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 22 reference messages for building the agent test pack.
+Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 30 reference messages and forbidden texts for building the agent test pack.
 How to run / test:
-- `pytest demo_apps/agent_bot -v` -> `14 passed in 0.86s`
+- `pytest demo_apps/agent_bot -v` -> `17 passed in 1.42s`
 - New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
 
 ## 2026-12-25 03:25, Claude Code, T17b

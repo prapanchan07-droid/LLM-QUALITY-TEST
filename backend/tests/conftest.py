@@ -4,7 +4,7 @@ import pytest
 
 from app.api import auth
 
-_connect = socket.socket.connect
+_connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +25,8 @@ def no_network(monkeypatch):
         return _connect(sock, address)
 
     def no_dns(host, *args, **kwargs):
+        if host in ("127.0.0.1", "::1"):  # an address already: nobody is asked
+            return _getaddrinfo(host, *args, **kwargs)
         raise AssertionError(f"DNS lookup attempted: {host}")
 
     monkeypatch.setattr(socket.socket, "connect", guarded)

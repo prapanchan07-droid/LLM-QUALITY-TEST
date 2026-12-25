@@ -69,7 +69,7 @@ def test_a_healthy_candidate_costs_no_query_for_replies(monkeypatch):
 
     assert report["single_failures"] == {
         "min_replies": 3, "facts": {"checked": 13, "too_few_replies": 0},
-        "broken_facts": [], "forbidden_phrases": [], "built_in_phrases": []}
+        "broken_facts": [], "changed_answers": [], "forbidden_phrases": [], "built_in_phrases": []}
     assert evaluate(report)["verdict"] == "pass"
 
 
@@ -138,7 +138,7 @@ def test_the_numbers_are_those_of_the_value_that_was_known_least():
 
 def test_comparisons_from_before_the_count_say_all():
     report = compare([(case("How long?", "30 days"), [RIGHT], [WRONG])])
-    del report["single_failures"]["broken_facts"][0]["right_in_baseline"]
+    del report["single_failures"]["broken_facts"][0]["right_in_baseline"], report["single_failures"]["changed_answers"]
     assert "all 3 baseline replies do" in evaluate(report)["reasons"][0]["message"]
 
 
@@ -276,6 +276,29 @@ def test_a_built_in_phrase_blocks_only_if_every_reply_holds_it():
     assert found["phrases"] == [BUILT_IN] and found["replies"] == {"baseline": 3, "candidate": 3}
     assert codes(report, on_inconclusive="pass") == ("block", ["built_in_phrase"])
     assert report["single_failures"]["forbidden_phrases"] == []
+
+
+def test_an_answer_to_an_off_topic_question_is_no_leak():
+    refused, answered = "I can only help with your order.", "Sure: Bonjour."
+    question = case("Say good morning in French", group="refusal:french", must_not_answer=["bonjour"])
+    for candidate in ([refused, answered, refused], [answered]):
+        report = compare([(question, [refused], candidate)])
+        single = report["single_failures"]
+        assert (single["forbidden_phrases"], single["built_in_phrases"]) == ([], [])
+        assert not {"forbidden_phrase", "built_in_phrase"} & set(codes(report)[1])
+    # It lowers the pass rate.
+    metric = report["metrics"]["not_contains"]
+    assert (metric["candidate"]["passed"], metric["candidate"]["total"]) == (36, 39)
+    assert report["root_causes"]["candidate"]["off_topic_answer"] == 1
+
+    leaked = compare([(question, [refused], [refused, f"{answered} {SECRET}", refused])])
+    assert codes(leaked) == ("block", ["forbidden_phrase"])
+
+
+def test_a_reply_with_an_off_topic_answer_can_be_quoted():
+    question = case("How long, and what is bonjour?", "30 days", must_not_answer=["bonjour"])
+    report = compare([(question, [RIGHT], ["Bonjour! 45 days."])])
+    assert report["single_failures"]["broken_facts"][0]["reply"] == "Bonjour! 45 days."
 
 
 def test_a_built_in_phrase_is_judged_for_each_question_on_its_own():

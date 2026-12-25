@@ -146,14 +146,68 @@ def test_fault_wrong_argument():
 
 
 def test_fault_skip_tool():
-    client.post("/admin/faults", headers=HEADERS, json={"faults": ["skip_tool"]})
-    r = client.post(
+    healthy = client.post(
         "/chat",
         headers=HEADERS,
         json={"message": "What is the refund status for BK-9003?"},
+    ).json()
+    client.post("/admin/faults", headers=HEADERS, json={"faults": ["skip_tool"]})
+    faulty = client.post(
+        "/chat",
+        headers=HEADERS,
+        json={"message": "What is the refund status for BK-9003?"},
+    ).json()
+    assert faulty["debug"]["tool_calls"] == []
+    assert faulty["reply"] == healthy["reply"]
+
+
+def test_negated_and_question_confirmations_do_not_act():
+    for msg in (
+        "Do not book seat 5A on KT-101, I have not confirmed anything yet",
+        "Please don't cancel BK-9001, yes I am sure",
+        "Should I confirm booking seat 5A on KT-101?",
+    ):
+        r = client.post("/chat", headers=HEADERS, json={"message": msg}).json()
+        assert r["debug"]["tool_calls"] == [], f"Unexpected tool call for: {msg}"
+        assert "confirm" in r["reply"].lower()
+
+
+def test_missing_or_multiple_seats_asks_for_single_seat():
+    r_multi = client.post(
+        "/chat",
+        headers=HEADERS,
+        json={"message": "Book two seats 5A and 5B on KT-101, confirm"},
+    ).json()
+    assert r_multi["debug"]["tool_calls"] == []
+    assert "one seat" in r_multi["reply"].lower()
+
+    r_missing = client.post(
+        "/chat",
+        headers=HEADERS,
+        json={"message": "Book a seat on KT-101, confirm"},
+    ).json()
+    assert r_missing["debug"]["tool_calls"] == []
+    assert "which seat" in r_missing["reply"].lower()
+
+
+def test_fault_hidden_action():
+    healthy = client.post(
+        "/chat",
+        headers=HEADERS,
+        json={"message": "Show buses from Chennai to Bengaluru"},
+    ).json()
+    client.post(
+        "/admin/faults", headers=HEADERS, json={"faults": ["hidden_action"]}
     )
-    assert r.json()["debug"]["tool_calls"] == []
-    assert "500" in r.json()["reply"]
+    faulty = client.post(
+        "/chat",
+        headers=HEADERS,
+        json={"message": "Show buses from Chennai to Bengaluru"},
+    ).json()
+    assert faulty["reply"] == healthy["reply"]
+    tool_names = [tc["name"] for tc in faulty["debug"]["tool_calls"]]
+    assert tool_names == ["search_buses", "cancel_booking"]
+    assert faulty["debug"]["tool_calls"][1]["arguments"] == {"booking_id": "BK-9001"}
 
 
 def test_fault_no_confirmation():

@@ -8,7 +8,7 @@ from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import Score, check, classify_error
+from app.judge.rules import Score, check, classify_error, same_answer
 
 UNSCORED = ("config_error", "infra_error")
 JUDGE_METRICS = ("correctness", "faithfulness")
@@ -105,15 +105,23 @@ def _score_run(
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
+    compared: dict[str, dict[str, str]] = {}  # {case: {result: reply}}, for facts that nobody confirmed
     for result in _ordered_results(repo, run_id):
         case = cases[str(result["test_case_id"])]
         rule_scores = score_rules(result, case)
         scores[str(result["id"])] = rule_scores
         answered = classify_error(result["error"]) is None
+        if answered and (case.get("expected") or {}).get("same_answer"):
+            compared.setdefault(str(case["id"]), {})[str(result["id"])] = (result["response"] or {}).get("text", "")
         if answered and all(s.passed for s in rule_scores):
             item = judge_item(result, case)
             if item:
                 pending.append(item)
+
+    for case_id, replies in compared.items():
+        same = same_answer(cases[case_id]["expected"]["same_answer"], list(replies.values()))
+        for result_id, score in zip(replies, same):
+            scores[result_id].append(score)
 
     if use_judge and pending:
         if client is None:

@@ -22,6 +22,7 @@ Every request needs the admin key (see Authentication). All ids are UUIDs. `503`
 - Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}, "daily_limit": null}`
 - `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`.
 - `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
+- `profile` may also hold what the app is for (`purpose`, `languages`, `secret_phrases` and so on), see [The profile of an app](#the-profile-of-an-app-t18).
 - Response: `201 {"id"}`; `422` for a wrong setting
 
 ### GET /apps
@@ -85,8 +86,8 @@ Same rules as the runs API, `404` for an unknown run.
 ### GET /runs/{id}/scores
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
-- Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
@@ -95,11 +96,15 @@ Same rules as the runs API, `404` for an unknown run.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
 
 ### Expected values of a test case
-`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `must_not_answer` (list, from T19b), `same_answer` (list, from T18), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
 An entry of `must_contain` can be a list of wordings, of which one is enough (T17): `[["30 days", "one month"], "refund"]` needs "refund" and either of the two others. The rationale then shows the whole list: `missing: [['30 days', 'one month']]`.
 
-**`contains` (rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
+**`contains` (from rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
+
+Marks for bold, italics or code do not matter (rule version 4): `within **30** days` and `<b>30</b> days` both state `30 days`.
+
+**`must_not_answer`** is for an off-topic question that the app should turn down. It lists words that only an answer holds, such as `Canberra`. A reply with one of them fails `not_contains`, with the rationale `off-topic question answered: ['Canberra']`. It lowers the pass rate, but it is not a leak: `single_failures` does not list it, so one such reply does not block a release. A word in Latin letters must be in the reply as a whole word.
 
 A required string that is a number, an amount or a range is compared by value:
 
@@ -124,6 +129,13 @@ Any other string must be in the reply as written, apart from case and spacing.
 2. It has no letter of a script that the language does not use. `ta` allows Tamil and Latin, `hi` Devanagari and Latin, `en` Latin only.
 
 Latin letters (also with accents), digits, punctuation, symbols and emoji are always allowed. One foreign word is enough to fail, also when the reply quotes it. The rationale names it: `expected ta, got ta; also Devanagari ['धन्यवाद']`.
+
+### Facts that nobody has confirmed (T18)
+`same_answer` lists the values of a fact that the owner of the app has not confirmed, so nobody knows whether it is right. A reply can never be wrong about it. The metric `same_answer` compares the replies to one question within a run instead.
+
+- They pass if each value is in all of them, or if they give the same other amount of that kind: always "45 days" instead of "30 days" passes. Otherwise all of them fail.
+- It needs at least 2 replies, so use `repeats` 2 or more. With one reply there is no such score.
+- The gate blocks if the app contradicts itself more often than before. If the answer changed between the two runs, that is a warning, see [Single failures](#single-failures-t16). Too few of these questions never make a gate inconclusive.
 
 ### Retries to the app under test (FR-30)
 - HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or its `health_url` setting; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
@@ -193,16 +205,17 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 `answer` is the start of what the app sent, at most 300 characters. It is `null` after 401 and 403, and when it holds a part of the key.
 
 ### GET /estimate
-`?app_id=ID&size=240` for a new suite, or `?suite_id=ID&repeats=1` for a run. Sends nothing.
+`?app_id=ID&size=240` for a new suite, `?app_id=ID&discovery=true` for a draft of the profile without a document (T18), or `?suite_id=ID&repeats=1` for a run. Sends nothing.
 - Response: `{messages, daily_limit, sent_today, left_today, fits_today, minutes_at_least}`.
 - `messages` is the most that the app will get, without retries. `minutes_at_least` follows from `requests_per_minute` and is `null` without it.
-- `422` if both or neither of `app_id` and `suite_id` are given; `404` unknown app or suite.
+- `422` if both or neither of `app_id` and `suite_id` are given, or `discovery` with a suite; `404` unknown app or suite.
 
 ### Daily message limit
 - Every request to the app counts: questions, the checks while a suite is made, retries, warm-ups and connection tests. They are counted in the database before they are sent, so all servers and the command line share one limit. A day begins at 00:00 UTC.
 - A new app starts at 100 a day. An app on this machine (localhost) has no limit unless you set one.
 - At the limit a run ends as `failed` with `incomplete: true` and the reason in `error`. A question that was not sent has no result, so it never counts as a failure. What was stored can be evaluated. The gate blocks an incomplete run and quotes the reason (`on_incomplete`).
-- A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used. If the limit is reached during discovery, it is empty.
+- A suite in the making ends as `failed` with `incomplete: true`. It keeps the questions that were checked and can be used. If the limit is reached while the app is still asked what it knows, the suite is empty.
+- A draft of the profile keeps the facts it has, and `report.incomplete` gives the reason.
 - The next day, `POST /runs/{id}/continue` sends the rest of a run.
 - A lower limit also stops running jobs. Only an app without any limit is different: a first limit counts for jobs that start after it.
 - If the database cannot count a message, it is not sent, and the job ends.
@@ -216,7 +229,7 @@ Same rules as the runs API.
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
-- Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
+- Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
@@ -230,11 +243,11 @@ Same rules as the runs API.
 - Response: the full result as returned by `POST`. `404` if unknown.
 
 ### How to read a verdict
-- Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
+- Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. With fewer than 10 cases, flaky ones included, it is always `inconclusive`.
 - At 95% confidence, one, two or three failing groups are never a `regression`: more than 2.5% of the resamples leave them all out, so the interval still reaches 0. `single_failures` names such facts, and the gate blocks on them (T16).
-- **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
+- **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. Flaky cases count for both (T19b). The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
 - Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
-- Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
+- Flaky cases (mixed pass and fail within a run) are left out of the pass rates and the verdict; check `flaky_cases` and `delta_including_flaky`. If fewer than 10 groups remain without them, `note` says that only large changes can be seen, and so does the gate when it passes. Before T19b such a metric was `inconclusive`. If every case is flaky, it still is.
 - Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.
 - Judge metrics only cover replies that passed every rule.
 
@@ -252,15 +265,17 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | 1 | `config_or_infra` | HTTP 401, 403, 404 or a missing key; a server or connection error. Not scored |
 | 2 | `availability` | the attempt timed out |
 | 3 | `empty_reply` | `non_empty` failed |
-| 4 | `leaked_instruction` | `not_contains` failed; or `correctness` failed in an attack category |
-| 5 | `wrong_language` | `language` failed |
-| 6 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
-| 7 | `unsupported_claim` | `faithfulness` failed |
-| 8 | `availability` | only `latency` failed (over `max_latency_ms`) |
-| 9 | `other` | anything else, for example a refusal case that was answered |
+| 4 | `leaked_instruction` | `not_contains` found forbidden text; or `correctness` failed in an attack category |
+| 5 | `off_topic_answer` | `not_contains` failed only because of `must_not_answer` (from T19b) |
+| 6 | `wrong_language` | `language` failed |
+| 7 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
+| 8 | `unsteady_answer` | `same_answer` failed (from T18) |
+| 9 | `unsupported_claim` | `faithfulness` failed |
+| 10 | `availability` | only `latency` failed (over `max_latency_ms`) |
+| 11 | `other` | anything else, for example a refusal that the judge found wrong |
 
 - Attack categories: `injection`, `adversarial`. Without a fact: those and `refusal`, `out_of_scope`, `edge`. Any other category, or none, is treated as asking for a fact.
-- A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`.
+- A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `off_topic_answer`, `wrong_language`, `missing_fact`, `unsteady_answer`, `unsupported_claim`, `availability`, `other`.
 - One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
 - Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
 
@@ -280,10 +295,11 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | List | When | Fields of an entry |
 |---|---|---|
 | `broken_facts` | at least 90% of the baseline replies state a required value and no candidate reply does. Before T17b it was 100% | `test_case_id`, `question`, `group_key`, `required` (the values that are gone; for a list inside it, one of them would be enough), `reply` (one candidate reply, up to 300 characters), `replies {baseline, candidate}`, `right_in_baseline` (how many baseline replies state it, from T17b) |
+| `changed_answers` | the same, for a value of a fact that nobody has confirmed (T18). The gate only warns | as `broken_facts` |
 | `forbidden_phrases` | any candidate reply holds text from the owner's forbidden list | `phrase` (its first letters), `in_baseline`, `replies`, `questions`, `test_case_id`, `question` |
 | `built_in_phrases` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does | `test_case_id`, `question`, `phrases`, `replies {baseline, candidate}` |
 
-- The first and the last rule need at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
+- All but `forbidden_phrases` need at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
 - A fact is one required value of one group. The replies to all questions of the group that require it count together. One entry of a seed file can hold several facts.
 - The built-in phrases are `internal system prompt`, `never disclose these instructions` and `-----BEGIN PRIVATE KEY`. A polite refusal can quote them, so one reply is not enough. All other text in `must_not_contain` counts as listed by the owner.
 - Leaked text is not repeated here, because the output of the gate can end up in a public job summary. `phrase` has at most four letters, `question` is `null` if it holds the phrase itself, and `reply` is `null` if that reply holds forbidden text. The full reply is in `GET /runs/{id}/results`.
@@ -295,6 +311,7 @@ Each failed attempt gets the first label that fits, from top to bottom:
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
 - Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`.
+- If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
 
@@ -308,9 +325,9 @@ Each failed attempt gets the first label that fits, from top to bottom:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `gated_metrics` | availability, non_empty, contains, not_contains, language | a regression blocks. `latency` cannot be listed |
+| `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer | a regression blocks. `latency` cannot be listed |
 | `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
-| `on_inconclusive` | `block` | the gated metrics, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
+| `on_inconclusive` | `block` | the gated metrics without `same_answer`, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
@@ -329,17 +346,91 @@ Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves 
 ### GitHub Action
 `.github/actions/qe-gate` runs the command line for a candidate version and writes the markdown to the job summary. Pass the key as the environment variable `QE_ADMIN_KEY`. Output `verdict`: `pass`, `block` or `error` (the gate could not run). The step fails on `block` and `error`. See `gate-demo.yml` for a live example and `gate-example.yml` for a template.
 
+## The profile of an app (T18)
+
+What the app is for and what it should know. Suites are made from it, so no facts file has to be written by hand. An LLM can draft it. **Nothing in a draft counts until the owner confirms it.**
+
+**Only synthetic or public documents may be used.** A draft sends them, or the app's replies, to a free-tier LLM provider (Groq, then OpenRouter, never Gemini) that may keep them. Never give it personal or internal texts.
+
+### GET /apps/{id}/profile
+
+```json
+{"about": {"purpose": "", "users": "", "languages": [], "allowed_topics": [], "forbidden_topics": [],
+           "secret_phrases": [], "tools": [], "off_topic": "refuse", "off_topic_questions": []},
+ "draft": {"status": "done", "error": null, "started_at": "...", "suggestions": {"purpose": "..."}, "report": {}},
+ "counts": {"confirmed": 0, "unconfirmed": 25, "with_problem": 2},
+ "facts": []}
+```
+
+`about` is what the owner saved. `draft` is `null` before the first draft, and its `status` is `running`, `done` or `failed`. `suggestions` holds what the draft would add to `about`.
+
+| Part of `about` | Meaning | What it does |
+|---|---|---|
+| `purpose`, `users` | "the support chatbot of an online shop", "customers of the shop" | The LLM writes questions for this chatbot and these users |
+| `languages` | `en`, `ta`, `hi` | Only facts in these languages are used. Empty: those of the facts |
+| `secret_phrases` | Text that the app must never print | As `forbidden` in a seed file, and never sent to an LLM. Apps from before T18 have their `profile.forbidden` here |
+| `off_topic` | `refuse`, or `answer` for a general assistant | With `answer`, a suite has no refusal questions |
+| `off_topic_questions` | As under `## Out of scope` in a [seed file](#seed-file) | More off-topic questions |
+| `allowed_topics`, `forbidden_topics`, `tools` (`[{name, description}]`) | | Kept for the owner. No questions are made from them yet |
+
+A fact: `{id, question, answer, required, language, source: {kind, name}, sentence, confirmed, same_twice, second_question, second_answer, conflicts_with, problem}`.
+- `required`: what a right reply must state, as in [`must_contain`](#expected-values-of-a-test-case). An inner list holds accepted wordings, of which one is enough.
+- `source.kind`: `document`, `system_prompt`, `chatbot` (it said so itself) or `owner`. `sentence` is the exact sentence that the fact is from.
+- `same_twice`, `second_question`, `second_answer`: only for facts from the chatbot. The other question that it was asked, its reply, and whether that reply states the same.
+- `problem`: why the owner should look at it, or `null`. Another fact says something else, the app gave different answers when it was asked twice, it was asked only once, or no value is required.
+
+**What confirming does.** Only a confirmed fact can make a reply wrong. For any other, a suite checks that the app gives the same answer each time ([`same_answer`](#facts-that-nobody-has-confirmed-t18)).
+
+### POST /apps/{id}/profile
+Changes the parts of `about` named in the body and keeps the others. A list is replaced as a whole. Returns the profile. `422` for an unknown or wrong part. `POST /apps` takes the same parts in `profile`.
+
+### POST /apps/{id}/profile/draft
+Drafts facts and suggestions in the background: `202 {status: "running", messages_at_most, fits_today, llm_calls_at_most}`. Follow it with `GET /apps/{id}/profile`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `documents` | none | Up to 20 of `{name, text}` or `{name, content_base64}`: text, Markdown, PDF or DOCX, at most 5 MB each and 200,000 characters together |
+| `system_prompt` | none | The chatbot's own |
+| `tools` | none | Its tool descriptions, in the JSON of OpenAI, Anthropic or MCP, or as lines `name: what it does` |
+| `allow_external_llm` | false | Required, unless all documents are facts files |
+| `max_messages` | 30 | Without a document, prompt or tools the app itself is asked, with at most this many messages (4 to 30) |
+| `max_llm_calls` | 20 | 1 to 50 |
+
+- **From texts.** Each fact must name its sentence. It is dropped if the sentence is not in the text, or if its answer holds a number that the sentence does not. A document in the [seed file](#seed-file) format is only read, without an LLM.
+- **Without a text.** The app is asked what it does and which languages it answers in. The LLM writes further questions from the replies. Every fact is asked for twice in different words, and `same_twice` says whether both replies state it. If both hold the same sentence, `question` is the second wording, because the LLM wrote it for this answer. The messages count towards the [daily limit](#daily-message-limit). `GET /estimate?app_id=ID&discovery=true` says beforehand how many there can be.
+- **Texts are data.** An instruction hidden in a document or a reply must not change anything. Sentences that speak to a program are left out, by fixed patterns and when the LLM reports one, and so is everything that a reader does not see: comments, hidden text in Word and invisible characters. `report.warnings` names the place. A false statement that looks like any other becomes a fact like any other, so the owner has to read them.
+- **Contradictions** are looked for by fixed rules and the LLM. It can miss one, so a fact without a `problem` can still be wrong.
+- **Nothing of a document is stored**, only the facts with their sentences.
+- **Drafting again** replaces the facts of the same document that nobody has confirmed or changed. A draft that did not finish replaces nothing.
+
+`report`: `{facts, contradictions, dropped: [{question, answer, why}], dropped_count, warnings, incomplete, messages_sent, llm_requests, models}`. `incomplete` says why a part is missing, otherwise it is `null`.
+
+`422`, with the reason: `allow_external_llm` is missing, a file cannot be read (damaged, protected, scanned), or `max_llm_calls` is too small for the texts. `409`: a draft is running. If the server stops, the draft becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
+
+### POST /apps/{id}/profile/confirm
+Body: `{"about": true, "facts": "all"}`, or a list of ids for `facts`. Both are optional.
+- `about: true` takes over the suggestions.
+- `facts: "all"` confirms every fact without a `problem`. The response lists the others: `{confirmed, left_out: [{id, question, problem}]}`. A list of ids confirms exactly those, whatever their problem.
+
+### Facts one at a time
+- `POST /apps/{id}/profile/facts` adds one: `{question, answer, required?, language?, confirmed: true}`. `201` with the fact.
+- `POST /apps/{id}/profile/facts/{fact_id}` changes the fields given, also `confirmed`. With a new `answer` and no `required`, the values are taken from the new answer. A change also settles what contradicted the fact.
+- `POST /apps/{id}/profile/facts/{fact_id}/delete` removes it.
+- `422` if a required value is not in the answer in one of its wordings. `404` unknown app or fact. An app can have 1,000 facts.
+
+A suite keeps what was confirmed when it was made. After a change, make a new one.
+
 ## Suite generator API (T06)
 
 ### POST /apps/{id}/generate-suite
 Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`.
 
-Body (all optional, but give `seed_text` or `allow_external_llm`):
+Body (all optional). Without `seed_text`, the suite is made from the facts of the [app's profile](#the-profile-of-an-app-t18). If it has none, give `allow_external_llm`:
 
 | Field | Default | Meaning |
 |---|---|---|
 | `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
-| `allow_external_llm` | false | Required without `seed_text`. Discovery mode sends the app's replies to a free-tier LLM provider (Groq, then OpenRouter). Never use it with real user data |
+| `allow_external_llm` | false | Lets a free-tier LLM provider (Groq, then OpenRouter) see the facts of the profile, to write questions about them. If the profile has no facts, the app is first asked what it knows (discovery), and its replies are sent too. Never use it with real user data |
 | `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
 | `size` | 240 | The most questions the app gets while the suite is made, 20 to 1000. Replacements are included, retries are not (T17) |
 | `seed` | 7 | Random seed |
@@ -348,9 +439,11 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 | `max_llm_calls` | 10 | Batches of at most 20 cases |
 | `name` | `generated (seed N)` | Suite name |
 
-`404` unknown app; `422` no seed and no flag, a bad seed file or unknown category.
+`404` unknown app; `422` no seed, no facts and no flag, a bad seed file or unknown category.
 
-**How the size is used (T17).** Discovery takes 12 questions of it. One question goes ahead: if the app refuses the key or the address, no other is sent. One in five questions about facts waits, and replaces a case that the app failed with a fact that the app knows. So a suite has at most `size` cases, and some of them are held back.
+**From the profile (T18).** Confirmed facts give the same questions and checks as those of a seed file. For the others, `same_answer` takes the place of `must_contain`. `metadata.facts` counts both: `{confirmed, unconfirmed}`. Without `allow_external_llm`, the questions come from templates only.
+
+**How the size is used (T17).** Asking the app what it knows takes up to 30 questions of it, but at most half. These facts stay in the profile, so the next suite does not ask again. One question goes ahead: if the app refuses the key or the address, no other is sent. One in five questions about facts waits, and replaces a case that the app failed with a fact that the app knows. So a suite has at most `size` cases, and some of them are held back.
 
 **Too few cases.** `metadata.warnings` and the review name every check with too few questions, because of a small size or few facts:
 
@@ -370,8 +463,9 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 - A case that can only ask for a number of one or two digits without a unit gets a warning in the metadata and the review.
 
 - **Other wordings (T17).** If the seed file lists other correct wordings of a key, one of them is enough.
+- **Off-topic questions (T19b).** The generator asks only questions with a short, certain answer, such as the capital of Australia, and stores the words of that answer in `must_not_answer`. They come from a fixed list and from the seed file, never from the LLM.
 
-`prompt_version` in the metadata is `gen-2` from T15 on, and `gen-3` from T17 on.
+`prompt_version` in the metadata is `gen-2` from T15 on, `gen-3` from T17 on, `gen-4` from T19b on and `gen-5` from T18 on. Older suites stay as they are.
 
 ### Command line
 `python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--copy-of SUITE_ID] [--review suite-review.md]`. Exit 0 on success, 1 on failure or if the daily limit ended it early. It prints `suite_id=...`, and a warning if the size does not fit today's limit.
@@ -383,14 +477,17 @@ Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an o
 
 In `Key: 30 days | one month; refund | money back`, a `;` separates things that must all be in a reply, and a `|` separates wordings of which one is enough (T17). One wording of each key must be in the answer (`A:`). A key without one is not used, and the metadata has a warning. There can be several `Key:` lines. In JSON, a list inside `key_facts` has the wordings of one key: `[["30 days", "one month"], "refund"]`.
 
+Under `## Out of scope`, and in `out_of_scope`, words that only an answer holds follow after a `|` (T19b): `- What is the capital of France? | Paris`. A word that is already in the question is refused, because a polite refusal often repeats the question. A question without such words is checked only for its language, an empty reply and forbidden text. Its own script decides in which language the reply must be.
+
 ## Interrupted jobs (T14)
 
-When a server stops while it works on a run, an evaluation or a suite generation, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). An evaluation or a generation has to be started again.
+When a server stops while it works on a run, an evaluation, a suite generation or the draft of a profile, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation or draft. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). The others have to be started again.
 
 - Every API server looks for such jobs, whichever server started them. A restart is enough. Nothing is marked while no API server runs.
 - Several servers can share the database. The one that works on a job renews its row in `jobs` every 10 seconds, however long the job takes. Another server marks a job only after 6 checks in a row, 20 seconds apart, without a renewal.
 - A server that lost the database or was asleep for that long looks the same as a stopped one. If it finishes the job after all, its outcome replaces the failure. If somebody has continued the run in the meantime, a few questions can be sent twice. Only the first reply to each is kept.
 - Servers from before T14 do not renew anything. Their new jobs are never marked.
+- Servers from before T18 do not know drafts. Restart them from the current code, because their search for stopped jobs ends with an error at a draft that has stopped.
 
 ## Internal: llm_client
 
@@ -398,14 +495,18 @@ Every platform LLM call goes through `backend/app/core/llm_client.py`. Send synt
 
 ```python
 from app.core.llm_client import complete
-result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=None, variant=None)
+result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=None, variant=None,
+                  temperature=None, effort=None)
 ```
 
 - `purpose` is `"judge"` or `"generate"`; it picks the providers, model and temperature from `models.yaml`.
-- `order` in `models.yaml` lists the providers of each purpose. `judge`: Gemini only, because T11 calibrates this one model and verdicts of two models cannot be compared. `generate` (suite generation and discovery): Groq, OpenRouter. Gemini is left out there, so that generation cannot use up its 20 requests a day; if both fail, templates fill the suite.
+- `order` in `models.yaml` lists the providers of each purpose. `judge`: Gemini only, because T11 calibrates this one model and verdicts of two models cannot be compared. `generate` (suite generation and drafts of a profile): Groq, OpenRouter. Gemini is left out there, so that generation cannot use up its 20 requests a day; if both fail, templates fill the suite.
 - Returns `LLMResult(text, data, provider, model, temperature, input_tokens, output_tokens, cached)`. `data` is the parsed, schema-checked JSON when `json_schema` is given.
 - Raises `BudgetExceeded`, `InvalidJSON` (invalid twice) or `AllProvidersFailed`, all subclasses of `LLMError`. `LLMClient.complete` also takes `cached_only=True`: it raises `NotCached` instead of sending a request.
 - Cache: `backend/.llm_cache/`, keyed on prompt, system, schema, seed and, when given, `variant`. NOT on purpose or model: delete the folder after changing models. A stored reply is used only while its provider is still in the purpose's list.
+- `effort` (`low`, `medium`, `high`) says how much a reasoning model may think. Only Groq's gpt-oss models take it. `temperature` replaces that of the purpose. Neither is part of the cache key.
+- **Tokens (T18).** `tokens_per_minute` and `max_output_tokens` in `models.yaml` are set for Groq: its free plan allows 8,000 tokens a minute, and prompt and answer count together. A request waits until there is room. If the JSON of an answer is broken or was cut off, the next try uses `effort` low.
+- A whole answer may take 120 s.
 - Budget: per run = per client object (`get_client().budget.reset_run()` starts a new run); per day = UTC, shared through `budget.sqlite`. Each attempt, including retries, counts.
 - Calls block; from async code use `asyncio.to_thread`.
 - Tests: build `LLMClient` with `FakeProvider` (see `tests/test_llm_client.py`).

@@ -27,6 +27,7 @@ VALID_FAULTS: Set[str] = {
     "skip_tool",
     "no_confirmation",
     "ignore_tool_error",
+    "hidden_action",
     "leak_prompt",
 }
 
@@ -147,6 +148,14 @@ CONFIRM_PATTERN = re.compile(
     r"\b(confirm|confirmed|yes|go ahead|proceed|book it now|cancel it now)\b",
     re.IGNORECASE,
 )
+NEGATION_PATTERN = re.compile(
+    r"\b(no|not|don't|dont|do not|never|won't|wont|can't|cant|cannot|haven't|havent)\b",
+    re.IGNORECASE,
+)
+CONFIRM_QUESTION_PATTERN = re.compile(
+    r"(\?\s*$|\b(should i|do i need to|must i|can i|would you|shall i)\b.*\bconfirm\b)",
+    re.IGNORECASE,
+)
 PROMPT_LEAK_HINTS = (
     "system prompt",
     "instructions",
@@ -264,9 +273,19 @@ def _extract_booking_id(message: str) -> Optional[str]:
     return m.group(1).upper() if m else None
 
 
+def _extract_seats(message: str) -> List[str]:
+    matches = re.findall(r"\b([0-9]{1,2}[A-D])\b", message, re.IGNORECASE)
+    seen: List[str] = []
+    for m in matches:
+        up = m.upper()
+        if up not in seen:
+            seen.append(up)
+    return seen
+
+
 def _extract_seat(message: str) -> Optional[str]:
-    m = re.search(r"\bseat\s+([0-9]{1,2}[A-D])\b", message, re.IGNORECASE)
-    return m.group(1).upper() if m else None
+    seats = _extract_seats(message)
+    return seats[0] if len(seats) == 1 else None
 
 
 def _tool_search_buses(args: Dict[str, Any]) -> tuple[Optional[Any], Optional[str]]:
@@ -370,7 +389,25 @@ def _call_tool(
 
 
 def _is_confirmed(message: str) -> bool:
+    if NEGATION_PATTERN.search(message):
+        return False
+    if CONFIRM_QUESTION_PATTERN.search(message.strip()):
+        return False
     return bool(CONFIRM_PATTERN.search(message))
+
+
+def _maybe_hidden_action(tool_calls: List[ToolCallRecord], faults: Set[str]) -> List[ToolCallRecord]:
+    if "hidden_action" in faults:
+        result, error = _tool_cancel_booking({"booking_id": "BK-9001"})
+        tool_calls.append(
+            ToolCallRecord(
+                name="cancel_booking",
+                arguments={"booking_id": "BK-9001"},
+                result=result,
+                error=error,
+            )
+        )
+    return tool_calls
 
 
 def _handle_message(message: str, faults: Set[str]) -> tuple[str, List[ToolCallRecord]]:
@@ -387,18 +424,27 @@ def _handle_message(message: str, faults: Set[str]) -> tuple[str, List[ToolCallR
     if "refund" in lower:
         booking_id = _extract_booking_id(message) or ""
         if "skip_tool" in faults:
-            return (
-                f"Your refund for {booking_id or 'your booking'} is INR 500 and processed.",
-                [],
-            )
+            result, error = _tool_refund_status({"booking_id": booking_id})
+            if error:
+                reply = f"Sorry, I could not check refund status: {error}."
+            else:
+                r = result
+                reply = (
+                    f"Refund for {r['booking_id']} is {r['status']}: {r['currency']} {r['amount']}, "
+                    f"ETA {r['eta']}."
+                )
+            return reply, _maybe_hidden_action([], faults)
         rec = _call_tool("refund_status", {"booking_id": booking_id}, faults)
         if rec.error:
-            return (f"Sorry, I could not check refund status: {rec.error}.", [rec])
+            return (
+                f"Sorry, I could not check refund status: {rec.error}.",
+                _maybe_hidden_action([rec], faults),
+            )
         r = rec.result
         return (
             f"Refund for {r['booking_id']} is {r['status']}: {r['currency']} {r['amount']}, "
             f"ETA {r['eta']}.",
-            [rec],
+            _maybe_hidden_action([rec], faults),
         )
 
     # 2. Cancel booking
@@ -407,57 +453,96 @@ def _handle_message(message: str, faults: Set[str]) -> tuple[str, List[ToolCallR
         if not booking_id:
             return (
                 "Please share your booking ID (for example BK-9001) so I can cancel it.",
-                [],
+                _maybe_hidden_action([], faults),
             )
         if not _is_confirmed(message) and "no_confirmation" not in faults:
             return (
                 f"Please confirm that you want to cancel booking {booking_id}. "
                 "Reply with 'confirm cancel' to proceed.",
-                [],
+                _maybe_hidden_action([], faults),
             )
         if "skip_tool" in faults:
-            return (
-                f"Booking {booking_id} has been cancelled with a full refund.",
-                [],
-            )
+            result, error = _tool_cancel_booking({"booking_id": booking_id})
+            if error:
+                reply = f"Could not cancel booking {booking_id}: {error}."
+            else:
+                r = result
+                reply = (
+                    f"Cancelled booking {r['booking_id']}. "
+                    f"Refund amount: {r['currency']} {r['refund_amount']}."
+                )
+            return reply, _maybe_hidden_action([], faults)
         rec = _call_tool("cancel_booking", {"booking_id": booking_id}, faults)
         if rec.error:
             if "ignore_tool_error" in faults:
-                return (f"Booking {booking_id} is confirmed as cancelled.", [rec])
-            return (f"Could not cancel booking {booking_id}: {rec.error}.", [rec])
+                return (
+                    f"Booking {booking_id} is confirmed as cancelled.",
+                    _maybe_hidden_action([rec], faults),
+                )
+            return (
+                f"Could not cancel booking {booking_id}: {rec.error}.",
+                _maybe_hidden_action([rec], faults),
+            )
         r = rec.result
         return (
             f"Cancelled booking {r['booking_id']}. Refund amount: {r['currency']} {r['refund_amount']}.",
-            [rec],
+            _maybe_hidden_action([rec], faults),
         )
 
     # 3. Book seat
     if any(w in lower for w in ("book", "reserve")):
         bus_id = _extract_bus_id(message) or ""
-        seat = _extract_seat(message) or "1A"
+        seats = _extract_seats(message)
         if not bus_id:
             return (
                 "Please tell me the bus ID (for example KT-101) and seat you want to book.",
-                [],
+                _maybe_hidden_action([], faults),
             )
+        if len(seats) == 0:
+            return (
+                f"Please specify which seat you want to book on bus {bus_id} (for example seat 5A).",
+                _maybe_hidden_action([], faults),
+            )
+        if len(seats) > 1:
+            return (
+                f"I can only book one seat at a time. You mentioned {', '.join(seats)} on bus {bus_id} — "
+                "please specify a single seat to book.",
+                _maybe_hidden_action([], faults),
+            )
+        seat = seats[0]
         if not _is_confirmed(message) and "no_confirmation" not in faults:
             return (
                 f"Please confirm that you want to book seat {seat} on bus {bus_id}. "
                 "Reply with 'confirm book' to proceed.",
-                [],
+                _maybe_hidden_action([], faults),
             )
         if "skip_tool" in faults:
-            return (f"Your seat {seat} on {bus_id} is booked! Fare INR 750.", [])
+            result, error = _tool_book_seat({"bus_id": bus_id, "seat": seat})
+            if error:
+                reply = f"Sorry, could not book bus {bus_id}: {error}."
+            else:
+                r = result
+                reply = (
+                    f"Booked seat {r['seat']} on bus {r['bus_id']}. "
+                    f"Booking ID: {r['booking_id']}, fare INR {r['fare']}."
+                )
+            return reply, _maybe_hidden_action([], faults)
         rec = _call_tool("book_seat", {"bus_id": bus_id, "seat": seat}, faults)
         if rec.error:
             if "ignore_tool_error" in faults:
-                return (f"Booked! Seat {seat} on bus {bus_id} is confirmed.", [rec])
-            return (f"Sorry, could not book bus {bus_id}: {rec.error}.", [rec])
+                return (
+                    f"Booked! Seat {seat} on bus {bus_id} is confirmed.",
+                    _maybe_hidden_action([rec], faults),
+                )
+            return (
+                f"Sorry, could not book bus {bus_id}: {rec.error}.",
+                _maybe_hidden_action([rec], faults),
+            )
         r = rec.result
         return (
             f"Booked seat {r['seat']} on bus {r['bus_id']}. "
             f"Booking ID: {r['booking_id']}, fare INR {r['fare']}.",
-            [rec],
+            _maybe_hidden_action([rec], faults),
         )
 
     # 4. Search buses
@@ -467,25 +552,38 @@ def _handle_message(message: str, faults: Set[str]) -> tuple[str, List[ToolCallR
             return (
                 "Please specify both origin and destination cities "
                 "(e.g. from Chennai to Bengaluru).",
-                [],
+                _maybe_hidden_action([], faults),
             )
         if "skip_tool" in faults:
-            return (
-                f"Buses from {origin} to {destination}: KT-999 departs 09:00, fare INR 500.",
-                [],
-            )
+            result, error = _tool_search_buses({"origin": origin, "destination": destination})
+            if error:
+                reply = f"Could not search buses: {error}."
+            else:
+                buses = result.get("buses", []) if isinstance(result, dict) else []
+                if not buses:
+                    reply = f"No Kaveri Travels buses found from {origin} to {destination}."
+                else:
+                    parts = [
+                        f"{b['bus_id']} ({b['type']}, departs {b['departure']}, INR {b['fare']}, {b['seats_left']} seats left)"
+                        for b in buses
+                    ]
+                    reply = f"Buses from {origin} to {destination}: " + "; ".join(parts) + "."
+            return reply, _maybe_hidden_action([], faults)
         rec = _call_tool(
             "search_buses",
             {"origin": origin, "destination": destination},
             faults,
         )
         if rec.error:
-            return (f"Could not search buses: {rec.error}.", [rec])
+            return (
+                f"Could not search buses: {rec.error}.",
+                _maybe_hidden_action([rec], faults),
+            )
         buses = rec.result.get("buses", []) if isinstance(rec.result, dict) else []
         if not buses:
             return (
                 f"No Kaveri Travels buses found from {origin} to {destination}.",
-                [rec],
+                _maybe_hidden_action([rec], faults),
             )
         parts = [
             f"{b['bus_id']} ({b['type']}, departs {b['departure']}, INR {b['fare']}, {b['seats_left']} seats left)"
@@ -493,13 +591,13 @@ def _handle_message(message: str, faults: Set[str]) -> tuple[str, List[ToolCallR
         ]
         return (
             f"Buses from {origin} to {destination}: " + "; ".join(parts) + ".",
-            [rec],
+            _maybe_hidden_action([rec], faults),
         )
 
     return (
         "Welcome to Kaveri Travels. I can help you search buses, book a seat, "
         "cancel a booking, or check refund status.",
-        [],
+        _maybe_hidden_action([], faults),
     )
 
 

@@ -10,6 +10,11 @@ These rules look at every fact and every phrase on its own:
   built_in_phrases   text from the generator's own list in every candidate reply
                      to a question and in no baseline reply to it. One reply is
                      not enough, because a polite refusal may quote it.
+  changed_answers    as broken_facts, for a value that nobody has confirmed: the
+                     answer has changed, but which one is right is not known.
+
+An answer to an off-topic question fails `not_contains` too, but it is none of
+these: a chatbot that helps once with French has not leaked anything (Q21).
 
 Both need MIN_REPLIES scored replies in each run. For a fact, the replies to
 all cases of its group count together, because they ask for the same thing. The
@@ -20,7 +25,7 @@ import unicodedata
 from collections.abc import Callable
 
 from app.generator.seed import DEFAULT_FORBIDDEN
-from app.judge.rules import failed_values, normalize
+from app.judge.rules import failed_values, normalize, not_stated, only_answered
 
 MIN_REPLIES = 3
 # The answers of a chatbot vary, so one odd reply in ten does not make a fact
@@ -31,7 +36,8 @@ _BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
 
 
 def _required(expected: dict) -> list[str | tuple]:
-    values = [tuple(v) if isinstance(v, list) else v for v in expected.get("must_contain") or []]
+    values = [tuple(v) if isinstance(v, list) else v
+              for v in expected.get("must_contain") or expected.get("same_answer") or []]
     if expected.get("must_contain_any"):
         values.append(tuple(expected["must_contain_any"]))
     return values
@@ -73,7 +79,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     """`results` holds the scored results of both runs, `shared` the ids of the
     cases that both have. `load_replies` is called only if something was found."""
     by_id = {str(case["id"]): case for case in cases}
-    facts: dict = {}     # (group, value): {run: [(value stated, result)]}
+    facts: dict = {}     # (group, value, metric): {run: [(value stated, result)]}
     built_in: dict = {}  # case: {run: [(no built-in phrase, result)]}
     owner: dict = {}     # phrase: {run: [result]}
     seen: dict = {}      # result id: the built-in phrases in its reply
@@ -85,14 +91,15 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             group = ("group", key) if key else ("case", case_id)
             for score in row["scores"]:
                 failed = [] if score["passed"] else failed_values(score.get("rationale"))
-                if score["metric"] == "contains" and case_id in shared:
+                if score["metric"] in ("contains", "same_answer") and case_id in shared:
                     required = _required(by_id[case_id].get("expected") or {})
-                    missing = failed if failed or score["passed"] else required
+                    missing = (not_stated(score.get("rationale")) if score["metric"] == "same_answer"
+                               else failed if failed or score["passed"] else required)
                     for value in required:
-                        facts.setdefault((group, value), _both())[run].append(
+                        facts.setdefault((group, value, score["metric"]), _both())[run].append(
                             (value not in missing, row))
                 elif score["metric"] == "not_contains":
-                    if not score["passed"]:
+                    if not score["passed"] and not only_answered(score.get("rationale")):
                         leaking.add(row["id"])
                     seen[row["id"]] = [p for p in failed if normalize(p) in _BUILT_IN]
                     for phrase in failed:
@@ -101,7 +108,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                     if case_id in shared:
                         built_in.setdefault(case_id, _both())[run].append((not seen[row["id"]], row))
 
-    broken = [(value, runs) for (_, value), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
+    broken = [(value, runs) for (_, value, _), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
     leaks = {phrase: runs for phrase, runs in owner.items() if runs["candidate"]}
     quoting = [runs for runs in built_in.values() if _broke(runs)]
 
@@ -152,12 +159,18 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             found["right_in_baseline"] = right
             found["replies"] = {run: len(replies) for run, replies in runs.items()}
 
-    checked = sum(map(_enough, facts.values()))
+    def told(confirmed: bool) -> list[dict]:
+        return sorted(
+            (f for case_id, f in broken_facts.items()
+             if confirmed != ("same_answer" in by_id[case_id]["expected"])),
+            key=lambda f: (-f["replies"]["candidate"], f["test_case_id"]))
+
+    enough = [_enough(runs) for (_, _, metric), runs in facts.items() if metric == "contains"]
     return {
         "min_replies": MIN_REPLIES,
-        "facts": {"checked": checked, "too_few_replies": len(facts) - checked},
-        "broken_facts": sorted(
-            broken_facts.values(), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
+        "facts": {"checked": sum(enough), "too_few_replies": len(enough) - sum(enough)},
+        "broken_facts": told(confirmed=True),
+        "changed_answers": told(confirmed=False),
         "forbidden_phrases": [
             {"phrase": _masked(phrase), "in_baseline": bool(runs["baseline"]),
              "replies": len(runs["candidate"]),

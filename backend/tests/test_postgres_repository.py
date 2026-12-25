@@ -33,8 +33,9 @@ from app.config import get_settings
 from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
-from app.core.repository import NAMES, DuplicateError, PostgresRepository
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository
 from app.core.runner import continue_run, create_run, execute_run
+from app.generator.draft import fact_row
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 
@@ -818,3 +819,127 @@ def test_two_runs_at_once_share_the_limit(repo):
     ended = [repo.get_run(run) for run in runs]
     assert "failed" in {r["status"] for r in ended}
     assert all("daily message limit reached: 9 of 9" in r["error"] for r in ended if r["status"] == "failed")
+
+
+# --- the profile of an app (T18)
+
+def a_fact(answer="The gate closes at 10 PM.", **fields):
+    return fact_row({"question": "When does the gate close?", "answer": answer, "required": [["10 PM", "ten"], "gate"],
+                     "language": "en", "source_kind": "document", "source_name": "a.md", "sentence": answer, **fields})
+
+
+def texts_of(repo, app):
+    return [f["answer"] for f in repo.list_facts(app)]
+
+
+def test_facts_come_back_as_they_were_drafted_and_in_order(repo):
+    app, other = an_app(repo), an_app(repo)
+    facts = [a_fact(f"{n} மணிக்கு", language="ta", same_twice=[None, True, False][n % 3], second_question="q",
+                    conflicts_with=[str(uuid.uuid4())]) for n in range(30)]
+    repo.replace_facts(app, [], facts)
+    repo.replace_facts(app, [], facts[:3])  # as after a dropped connection
+    repo.replace_facts(other, [("document", "a.md")], [a_fact()])
+    assert [{name: fact[name] for name in FACT_COLUMNS} for fact in repo.list_facts(app)] == facts
+    assert len(repo.list_facts(other)) == 1
+
+
+def test_new_facts_replace_those_of_the_same_source_that_nobody_touched(repo):
+    app = an_app(repo)
+    old = [a_fact("untouched"), a_fact("confirmed", confirmed=True), a_fact("edited", edited=True),
+           a_fact("another document", source_name="b.md"), a_fact("asked", source_kind="chatbot", source_name=None)]
+    repo.replace_facts(app, [], old)
+    repo.replace_facts(app, [("document", "a.md")], [a_fact("new")])
+    assert texts_of(repo, app) == ["confirmed", "edited", "another document", "asked", "new"]
+    repo.replace_facts(app, [("chatbot", None), ("document", "c.md")], [])
+    assert texts_of(repo, app) == ["confirmed", "edited", "another document", "new"]
+
+
+def test_the_owner_decides_about_facts(repo):
+    app, other = an_app(repo), an_app(repo)
+    one, two, three = a_fact("one"), a_fact("two"), a_fact("three")
+    one["conflicts_with"], three["conflicts_with"] = [two["id"], three["id"]], [two["id"]]
+    repo.replace_facts(app, [], [one, two, three])
+
+    assert repo.confirm_facts(other, [one["id"]]) == 0  # not a fact of that app
+    assert repo.confirm_facts(app, [one["id"], two["id"], str(uuid.uuid4())]) == 2
+    assert [f["confirmed"] for f in repo.list_facts(app)] == [True, True, False]
+
+    repo.update_fact(app, two["id"], {"answer": "இரண்டு", "required": ["2 days"], "edited": True, "conflicts_with": []})
+    stored = repo.list_facts(app)
+    assert (stored[1]["answer"], stored[1]["required"], stored[1]["edited"]) == ("இரண்டு", ["2 days"], True)
+    assert [f["conflicts_with"] for f in stored] == [[three["id"]], [], []]  # settled at the others too
+    repo.update_fact(app, one["id"], {"confirmed": False})
+    assert repo.list_facts(app)[0]["conflicts_with"] == [three["id"]]
+
+    repo.delete_fact(other, one["id"])
+    repo.delete_fact(app, one["id"])
+    assert texts_of(repo, app) == ["இரண்டு", "three"]
+
+
+def test_one_draft_at_a_time_and_its_end(repo):
+    app = an_app(repo)
+    mine = lambda: [job for job in repo.list_jobs() if job["target_id"] == app]
+    assert repo.get_draft(app) is None
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(lambda _: repo.start_draft(app), range(8))) == [False] * 7 + [True]
+    assert [job["kind"] for job in mine()] == ["profile"] and repo.get_draft(app)["status"] == "running"
+
+    repo.finish_draft(app, None, {"purpose": "கடை"}, {"facts": 2})
+    draft = repo.get_draft(app)
+    assert (draft["status"], draft["error"], draft["about"], draft["report"]) == ("done", None, {"purpose": "கடை"}, {"facts": 2})
+    assert mine() == []
+
+    # A failed one keeps the suggestions of the last.
+    assert repo.start_draft(app) and repo.get_draft(app)["report"] is None
+    repo.finish_draft(app, "why")
+    draft = repo.get_draft(app)
+    assert (draft["status"], draft["error"], draft["about"], draft["report"]) == ("failed", "why", {"purpose": "கடை"}, None)
+
+    # Its server stopped: then it can be started again.
+    assert repo.start_draft(app)
+    job, = mine()
+    assert repo.fail_job("profile", app, job["beat_at"], "interrupted")
+    assert (repo.get_draft(app)["status"], repo.get_draft(app)["error"]) == ("failed", "interrupted")
+    assert repo.start_draft(app)
+
+
+def test_a_change_of_the_profile_leaves_the_rest(repo):
+    app = an_app(repo)
+    repo.update_app(app, {"profile": {"http": {"timeout_s": 60}, "purpose": "a"}})
+    repo.update_app(app, {"profile": {"purpose": "b", "forbidden": ["X-1"]}})
+    assert repo.get_app(app)["profile"] == {"http": {"timeout_s": 60}, "purpose": "b", "forbidden": ["X-1"]}
+
+
+def test_facts_and_draft_go_with_their_app(repo, admin):
+    app = an_app(repo)
+    repo.replace_facts(app, [], [a_fact()])
+    assert repo.start_draft(app)
+    repo.finish_draft(app)
+    admin.execute("delete from apps where id = %s", (app,))
+    assert repo.list_facts(app) == [] and repo.get_draft(app) is None
+
+
+def test_the_migration_keeps_what_is_there(repo, admin):
+    app = an_app(repo)
+    repo.replace_facts(app, [], [a_fact()])
+    admin.execute((SCRIPTS.parent / "backend/migrations/012_app_profiles.sql").read_text(encoding="utf-8"))
+    assert len(repo.list_facts(app)) == 1
+
+
+def test_changed_answers_about_facts_that_nobody_confirmed(repo):
+    app = an_app(repo)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "grounded", "input": {"message": "How long?"}, "expected": {"same_answer": ["30 days"]}}])
+    case, = repo.list_cases(suite)
+    runs = []
+    for replies in (["30 days"] * 3, ["45 days"] * 3):
+        run = create_run(repo, version, suite, repeats=3)
+        for repeat, text in enumerate(replies):
+            repo.add_result(result_fields(run, case["id"], repeat, response={"text": text}))
+        repo.set_run_status(run, "completed")
+        evaluate_run(repo, run, use_judge=False)
+        runs.append(run)
+    single = compare_runs(repo, *runs)["single_failures"]
+    changed, = single["changed_answers"]
+    assert (changed["required"], changed["reply"], single["broken_facts"]) == (["30 days"], "45 days", [])
