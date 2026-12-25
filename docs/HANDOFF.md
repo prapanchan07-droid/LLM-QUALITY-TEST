@@ -2,6 +2,26 @@
 
 Newest first.
 
+## 2026-12-25 13:23, Antigravity, agentPack YAML parser fix
+
+Done:
+- Replaced the hand-written YAML subset parser in `frontend/src/utils/agentPack.ts` with the maintained `yaml` npm package (`parse as parseYaml`). Handles block-style YAML, flow style, multi-line strings (`|` and `>`), comments, and nested mappings/arrays.
+- Added clear error messages for invalid YAML (`Invalid YAML in agent pack: ...`) and invalid JSON (`Invalid JSON in agent pack: ...`), plus non-object root checks.
+- Added Vitest tests in `frontend/src/test/AgentSuiteAndT24.test.tsx` for block-style YAML (matching the reported `cancel_booking` bug), flow-style YAML, multi-line strings, the shipped `scripts/packs/agent_bot.yaml` (via Vite `?raw` import), and invalid YAML in both parser and UI.
+- Merged PR #47 (`t22-demo-ready`, squash commit `b57611c`) after resolving `docs/STATUS.md` keeping both sides and marking both `T24b` rows `done`.
+
+Not done / known issues:
+- PR for `t24c-yaml-pack-parser` is open for review and not merged.
+
+Next agent must know:
+- `frontend/package.json` now depends on `yaml` (1 package added, no extra devDependencies).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm test && npm run build`
+
 ## 2026-12-25 13:12, Antigravity, T24b
 
 Done:

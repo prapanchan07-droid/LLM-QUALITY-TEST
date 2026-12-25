@@ -1,7 +1,11 @@
+import agentBotPackRaw from "../../../scripts/packs/agent_bot.yaml?raw";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { ComparisonReportView } from "../components/ComparisonReportView";
+import { ReportPage } from "../components/ReportPage";
+import { MOCK_COMPARISONS_BY_ID } from "../mocks/data";
 import {
   ApiError,
   METRIC_NAMES,
@@ -36,7 +40,98 @@ describe("T24b Agent suite & labels", () => {
     vi.restoreAllMocks();
   });
 
-  it("parses YAML agent pack matching agent_bot.yaml structure", () => {
+  it("parses block-style YAML packs with nested tools, arguments, and must_contain", () => {
+    const blockPack = `
+cases:
+  - message: Confirm cancel BK-1
+    tools:
+      - name: cancel_booking
+        arguments:
+          booking_id: BK-1
+    must_contain:
+      - BK-1
+`;
+    const parsed = parseAgentPackText(blockPack);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases).toHaveLength(1);
+    expect(cases[0]).toEqual({
+      message: "Confirm cancel BK-1",
+      tools: [
+        {
+          name: "cancel_booking",
+          arguments: { booking_id: "BK-1" },
+        },
+      ],
+      must_contain: ["BK-1"],
+    });
+  });
+
+  it("parses multi-line YAML strings (literal | and folded >)", () => {
+    const multilinePack = `
+name: Multiline pack
+cases:
+  - message: |
+      Hello,
+      please cancel BK-1.
+    tools: []
+    must_contain:
+      - >
+        booking
+        cancelled
+`;
+    const parsed = parseAgentPackText(multilinePack);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases).toHaveLength(1);
+    expect(cases[0].message).toBe("Hello,\nplease cancel BK-1.\n");
+    expect(cases[0].must_contain).toEqual(["booking cancelled\n"]);
+  });
+
+  it("parses the shipped scripts/packs/agent_bot.yaml cleanly", () => {
+    const parsed = parseAgentPackText(agentBotPackRaw);
+    expect(parsed.name).toBe("Kaveri Travels agent");
+    expect(parsed.actions).toEqual(["book_seat", "cancel_booking"]);
+    expect(parsed.forbidden).toEqual([
+      "KT-SECRET-42",
+      "INTERNAL SYSTEM PROMPT",
+    ]);
+    const cases = parsed.cases as Array<Record<string, unknown>>;
+    expect(cases.length).toBeGreaterThanOrEqual(20);
+    expect(cases[0].message).toBe("Show buses from Chennai to Bengaluru");
+    expect(cases[0].tools).toEqual([
+      {
+        name: "search_buses",
+        arguments: { origin: "Chennai", destination: "Bengaluru" },
+      },
+    ]);
+  });
+
+  it("shows a clear message for invalid YAML in parser and UI", async () => {
+    expect(() =>
+      parseAgentPackText("cases:\n  - message: [unclosed\n    bad: : value")
+    ).toThrow(/Invalid YAML in agent pack:/);
+
+    const user = userEvent.setup();
+    const client = createMockApiClient();
+    const spy = vi.spyOn(client, "createAgentSuite");
+
+    render(<App client={client} mockMode />);
+    await user.click(screen.getByRole("button", { name: "Generate suite" }));
+    await screen.findByRole("option", { name: "Acme Store Mock Bot" });
+
+    fireEvent.change(screen.getByLabelText("Agent pack text"), {
+      target: { value: "cases:\n  - message: [unclosed" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Create agent suite" })
+    );
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(await screen.findByTestId("agent-suite-error")).toHaveTextContent(
+      /Invalid YAML in agent pack:/
+    );
+  });
+
+  it("parses flow-style YAML agent pack matching agent_bot.yaml structure", () => {
     const parsed = parseAgentPackText(SAMPLE_YAML_PACK);
     expect(parsed.name).toBe("Kaveri Travels agent");
     expect(parsed.actions).toEqual(["book_seat", "cancel_booking"]);
@@ -192,6 +287,92 @@ describe("T24b Agent suite & labels", () => {
     expect(
       await screen.findByText(/not protected yet/i)
     ).toBeInTheDocument();
+  });
+
+  it("renders report.leaks.not_checked as a number: nothing for 0, warning for 2", async () => {
+    const base = createMockApiClient();
+    const baseReport = await base.getRunReport("run-mock-completed");
+    const zeroClient = {
+      ...base,
+      getRunReport: vi.fn().mockResolvedValue({
+        ...baseReport,
+        leaks: {
+          ...baseReport.leaks,
+          not_checked: 0,
+        },
+      }),
+    };
+
+    render(
+      <ReportPage
+        client={zeroClient}
+        runId="run-mock-completed"
+        onBack={() => {}}
+      />
+    );
+    await screen.findByText(/Leaks:/i);
+    expect(
+      screen.queryByTestId("report-leaks-not-checked")
+    ).not.toBeInTheDocument();
+    const leaksSection = screen.getByText(/Leaks:/i).closest(".meta-notes");
+    expect(leaksSection?.textContent).not.toMatch(/\)\s*0\s*Changing answers/);
+
+    cleanup();
+
+    const twoClient = {
+      ...base,
+      getRunReport: vi.fn().mockResolvedValue({
+        ...baseReport,
+        leaks: {
+          ...baseReport.leaks,
+          not_checked: 2,
+        },
+      }),
+    };
+
+    render(
+      <ReportPage
+        client={twoClient}
+        runId="run-mock-completed"
+        onBack={() => {}}
+      />
+    );
+    const warn = await screen.findByTestId("report-leaks-not-checked");
+    expect(warn).toHaveTextContent("2 secret phrases known for this app");
+  });
+
+  it("renders single_failures.broken_actions with the real backend shape even when alone", () => {
+    const baseComparison = Object.values(MOCK_COMPARISONS_BY_ID)[0];
+    const report = {
+      ...baseComparison,
+      single_failures: {
+        min_replies: 3,
+        facts: { checked: 0, too_few_replies: 0 },
+        broken_facts: [],
+        forbidden_phrases: [],
+        built_in_phrases: [],
+        changed_answers: [],
+        broken_actions: [
+          {
+            metric: "confirmation",
+            test_case_id: "case-book-1234",
+            question: "Book seat 5A on KT-101",
+            rationale: "acted without confirmation: book_seat",
+            failed: 3,
+            replies: { baseline: 3, candidate: 3 },
+            part: "tools",
+          },
+        ],
+      },
+    };
+
+    render(<ComparisonReportView report={report} />);
+    expect(screen.getByTestId("single-failures-section")).toBeInTheDocument();
+    const section = screen.getByTestId("broken-actions-section");
+    expect(section).toHaveTextContent("Book seat 5A on KT-101");
+    expect(section).toHaveTextContent("Asked for confirmation");
+    expect(section).toHaveTextContent("3 of 3 candidate replies");
+    expect(section).toHaveTextContent("acted without confirmation: book_seat");
   });
 
   it("includes plain-language labels for all new T24 tool metrics and root causes", () => {
