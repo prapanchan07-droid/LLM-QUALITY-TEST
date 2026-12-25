@@ -105,6 +105,7 @@ export function AppsPage({ client }: AppsPageProps) {
   const [headersText, setHeadersText] = useState("{}");
   const [bodyText, setBodyText] = useState("");
   const [replyPath, setReplyPath] = useState("reply");
+  const [sourcesPath, setSourcesPath] = useState("");
   const [maxParallel, setMaxParallel] = useState(4);
   const [rpm, setRpm] = useState("");
   const [timeoutS, setTimeoutS] = useState(30);
@@ -164,6 +165,7 @@ export function AppsPage({ client }: AppsPageProps) {
     setHeadersText(JSON.stringify(conn.headers ?? {}, null, 2));
     setBodyText(conn.body ? JSON.stringify(conn.body, null, 2) : "");
     setReplyPath(conn.response?.reply || "reply");
+    setSourcesPath(conn.response?.sources || "");
     setMaxParallel(conn.max_parallel || 4);
     setRpm(conn.requests_per_minute ? String(conn.requests_per_minute) : "");
     setTimeoutS(conn.timeout_s || 30);
@@ -338,11 +340,19 @@ export function AppsPage({ client }: AppsPageProps) {
       payload.body = parsedBody;
     }
     const nextReplyPath = replyPath.trim() || "reply";
-    if (nextReplyPath !== (current.response?.reply || "reply")) {
-      const nextResponse: { reply?: string; debug?: string } = {
-        ...(current.response ?? {}),
-        reply: nextReplyPath,
-      };
+    const nextSourcesPath = sourcesPath.trim();
+    if (
+      nextReplyPath !== (current.response?.reply || "reply") ||
+      nextSourcesPath !== (current.response?.sources || "")
+    ) {
+      const nextResponse: { reply?: string; debug?: string; sources?: string } =
+        {
+          reply: nextReplyPath,
+          debug: current.response?.debug ?? "debug",
+        };
+      if (nextSourcesPath) {
+        nextResponse.sources = nextSourcesPath;
+      }
       payload.response = nextResponse;
     }
     const nextParallel = Number(maxParallel) || 4;
@@ -648,6 +658,19 @@ export function AppsPage({ client }: AppsPageProps) {
                     />
                   </label>
                   <label className="control-label">
+                    <span>Sources field path (optional retrieved text)</span>
+                    <input
+                      type="text"
+                      aria-label="Sources field path"
+                      placeholder="e.g. debug.retrieved_chunks"
+                      value={sourcesPath}
+                      onChange={(e) => {
+                        setSourcesPath(e.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                  </label>
+                  <label className="control-label">
                     <span>Timeout (seconds)</span>
                     <input
                       type="number"
@@ -842,6 +865,15 @@ export function AppsPage({ client }: AppsPageProps) {
                         Reply preview: {testResult.reply}
                       </p>
                     )}
+                    {testResult.sources !== undefined &&
+                      testResult.sources !== null && (
+                        <p className="small-note" data-testid="test-sources-count">
+                          {Array.isArray(testResult.sources)
+                            ? testResult.sources.length
+                            : testResult.sources}{" "}
+                          retrieved texts found
+                        </p>
+                      )}
                     {testResult.answer && (
                       <div data-testid="connection-test-answer">
                         <strong className="small-note">What the app sent:</strong>

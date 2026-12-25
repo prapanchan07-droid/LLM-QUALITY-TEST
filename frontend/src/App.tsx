@@ -12,6 +12,7 @@ import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
 import { GenerateSuitePage } from "./components/GenerateSuitePage";
 import { ProfilePage } from "./components/ProfilePage";
+import { ReportPage } from "./components/ReportPage";
 import { RunDetailPage } from "./components/RunDetailPage";
 import { RunsPage } from "./components/RunsPage";
 
@@ -23,6 +24,7 @@ interface AppProps {
 type View =
   | { name: "runs" }
   | { name: "detail"; runId: string }
+  | { name: "report"; runId: string }
   | { name: "apps" }
   | { name: "cases" }
   | { name: "compare" }
@@ -74,7 +76,9 @@ export function App({ client, mockMode }: AppProps) {
               <button
                 type="button"
                 className={
-                  view.name === "runs" || view.name === "detail"
+                  view.name === "runs" ||
+                  view.name === "detail" ||
+                  view.name === "report"
                     ? "nav-btn active"
                     : "nav-btn"
                 }
@@ -147,6 +151,17 @@ export function App({ client, mockMode }: AppProps) {
             client={apiClient}
             runId={view.runId}
             onBack={() => setView({ name: "runs" })}
+            onOpenReport={() =>
+              setView({ name: "report", runId: view.runId })
+            }
+          />
+        )}
+        {view.name === "report" && (
+          <ReportPage
+            key={`report-${view.runId}-${refreshTick}`}
+            client={apiClient}
+            runId={view.runId}
+            onBack={() => setView({ name: "detail", runId: view.runId })}
           />
         )}
         {view.name === "compare" && (

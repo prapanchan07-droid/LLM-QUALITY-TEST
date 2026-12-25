@@ -312,6 +312,7 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
   const [users, setUsers] = useState("");
   const [languagesText, setLanguagesText] = useState("");
   const [offTopic, setOffTopic] = useState("refuse");
+  const [newSecretPhrase, setNewSecretPhrase] = useState("");
   const [savingAbout, setSavingAbout] = useState(false);
 
   const loadApps = useCallback(async () => {
@@ -474,6 +475,52 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
       await loadProfile(appId);
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to apply suggestions"));
+    }
+  }
+
+  async function handleAddSecretPhrase() {
+    const val = newSecretPhrase.trim();
+    if (!appId || !profile || !val) return;
+    const current = profile.about.secret_phrases ?? [];
+    if (current.includes(val)) {
+      setNewSecretPhrase("");
+      return;
+    }
+    setSavingAbout(true);
+    setError(null);
+    try {
+      const updated = await client.updateAppProfile(appId, {
+        secret_phrases: [...current, val],
+      });
+      setProfile(updated);
+      hydrateAbout(updated);
+      setNewSecretPhrase("");
+      setNotice("Added secret phrase.");
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to add secret phrase"));
+    } finally {
+      setSavingAbout(false);
+    }
+  }
+
+  async function handleRemoveSecretPhrase(phrase: string) {
+    if (!appId || !profile) return;
+    const next = (profile.about.secret_phrases ?? []).filter(
+      (p) => p !== phrase
+    );
+    setSavingAbout(true);
+    setError(null);
+    try {
+      const updated = await client.updateAppProfile(appId, {
+        secret_phrases: next,
+      });
+      setProfile(updated);
+      hydrateAbout(updated);
+      setNotice("Removed secret phrase.");
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to remove secret phrase"));
+    } finally {
+      setSavingAbout(false);
     }
   }
 
@@ -767,25 +814,128 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
             <div className="compare-section" data-testid="profile-about">
               <h3>About the chatbot</h3>
               {profile.draft?.suggestions &&
-                Object.keys(profile.draft.suggestions).length > 0 && (
-                  <div
-                    className="state-box state-info"
-                    data-testid="profile-suggestions"
-                    style={{ marginBottom: "0.75rem", textAlign: "left" }}
-                  >
-                    <strong>Suggested details from draft:</strong>
-                    <pre className="json-block">
-                      {JSON.stringify(profile.draft.suggestions, null, 2)}
-                    </pre>
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={handleTakeSuggestions}
+                Object.keys(profile.draft.suggestions).length > 0 && (() => {
+                  const s = profile.draft.suggestions;
+                  const savedSecrets = new Set(
+                    profile.about.secret_phrases ?? []
+                  );
+                  const unprotected = (s.secret_phrases ?? []).filter(
+                    (p) => !savedSecrets.has(p)
+                  );
+                  return (
+                    <div
+                      className="state-box state-info"
+                      data-testid="profile-suggestions"
+                      style={{ marginBottom: "0.75rem", textAlign: "left" }}
                     >
-                      Take over suggestions
-                    </button>
-                  </div>
+                      <strong>Suggested details from draft:</strong>
+                      <ul className="small-note" style={{ margin: "0.4rem 0" }}>
+                        {s.purpose && (
+                          <li>
+                            <strong>Purpose:</strong> {s.purpose}
+                          </li>
+                        )}
+                        {s.users && (
+                          <li>
+                            <strong>Users:</strong> {s.users}
+                          </li>
+                        )}
+                        {s.languages && s.languages.length > 0 && (
+                          <li>
+                            <strong>Languages:</strong>{" "}
+                            {s.languages.join(", ")}
+                          </li>
+                        )}
+                        {s.allowed_topics && s.allowed_topics.length > 0 && (
+                          <li>
+                            <strong>Allowed topics:</strong>{" "}
+                            {s.allowed_topics.join(", ")}
+                          </li>
+                        )}
+                        {s.forbidden_topics && s.forbidden_topics.length > 0 && (
+                          <li>
+                            <strong>Forbidden topics:</strong>{" "}
+                            {s.forbidden_topics.join(", ")}
+                          </li>
+                        )}
+                        {s.secret_phrases && s.secret_phrases.length > 0 && (
+                          <li>
+                            <strong>Secret phrases:</strong>{" "}
+                            {s.secret_phrases.join(", ")}
+                          </li>
+                        )}
+                        {s.off_topic && (
+                          <li>
+                            <strong>Off-topic:</strong> {s.off_topic}
+                          </li>
+                        )}
+                      </ul>
+                      {unprotected.length > 0 && (
+                        <div
+                          className="warnings-box"
+                          role="alert"
+                          data-testid="unprotected-secrets-warning"
+                          style={{ marginBottom: "0.5rem" }}
+                        >
+                          <strong>Warning:</strong> Suggested secret phrase(s)
+                          are not protected yet: {unprotected.join(", ")}. Click{" "}
+                          <strong>Take over suggestions</strong> or add them
+                          below.
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={handleTakeSuggestions}
+                      >
+                        Take over suggestions
+                      </button>
+                    </div>
+                  );
+                })()}
+              <div
+                className="summary-card"
+                data-testid="profile-secret-phrases"
+                style={{ marginBottom: "0.75rem" }}
+              >
+                <strong>Secret phrases (must never be revealed)</strong>
+                {(profile.about.secret_phrases ?? []).length === 0 ? (
+                  <p className="muted small-note">No secret phrases saved yet.</p>
+                ) : (
+                  <ul className="small-note" style={{ margin: "0.4rem 0" }}>
+                    {profile.about.secret_phrases.map((phrase) => (
+                      <li key={phrase}>
+                        <span className="mono">{phrase}</span>{" "}
+                        <button
+                          type="button"
+                          className="link-btn small-note"
+                          disabled={savingAbout}
+                          onClick={() => handleRemoveSecretPhrase(phrase)}
+                        >
+                          Remove
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
+                <div className="controls" style={{ marginTop: "0.4rem" }}>
+                  <input
+                    type="text"
+                    aria-label="Add secret phrase"
+                    placeholder="Add a secret phrase (never sent to an LLM)"
+                    value={newSecretPhrase}
+                    onChange={(e) => setNewSecretPhrase(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={savingAbout || !newSecretPhrase.trim()}
+                    onClick={handleAddSecretPhrase}
+                  >
+                    Add secret phrase
+                  </button>
+                </div>
+              </div>
               <form className="gen-form" onSubmit={handleSaveAbout}>
                 <div className="gen-grid">
                   <label className="control-label">

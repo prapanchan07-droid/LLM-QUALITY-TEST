@@ -313,6 +313,7 @@ export interface ComparisonReport {
   warnings: string[];
   metrics: Record<string, ComparisonMetric>;
   root_causes?: RootCausesReport;
+  failed_parts?: Record<string, number>;
   single_failures?: SingleFailuresReport | null;
   settings_changed?: SettingChangedEntry[] | null;
   latency_ms: LatencyComparison | null;
@@ -388,7 +389,7 @@ export interface CreateAppRequest {
 export interface AppConnectionSettings {
   body: Record<string, unknown> | null;
   request: { message?: string; language?: string } | null;
-  response: { reply?: string; debug?: string } | null;
+  response: { reply?: string; debug?: string; sources?: string } | null;
   key_header: string;
   key_prefix: string;
   headers: Record<string, string>;
@@ -404,7 +405,7 @@ export interface AppConnectionSettings {
 export interface UpdateAppConnectionRequest {
   body?: Record<string, unknown> | null;
   request?: { message?: string; language?: string } | null;
-  response?: { reply?: string; debug?: string } | null;
+  response?: { reply?: string; debug?: string; sources?: string } | null;
   key_header?: string | null;
   key_prefix?: string | null;
   headers?: Record<string, string> | null;
@@ -431,6 +432,7 @@ export interface ConnectionTestResult {
   reply: string | null;
   fields: string[];
   answer: string | null;
+  sources?: number | string[] | null;
 }
 
 export type EstimateQuery =
@@ -643,8 +645,129 @@ export interface ProfileConfirmResponse {
   left_out?: Array<{ id: string; question: string; problem: string }>;
 }
 
+export interface ReportNumbers {
+  name?: string;
+  questions: {
+    total: number;
+    always_right: number;
+    sometimes_right: number;
+    never_right: number;
+    held_back: number;
+    not_tested: number;
+  };
+  replies: {
+    right: number;
+    total: number;
+    held_back: number;
+  };
+  groups: number;
+  share: number | null;
+  range: [number, number] | null;
+  note: string | null;
+}
+
+export interface RunReport {
+  sentences: string[];
+  run_id: string;
+  app_name?: string | null;
+  version_label?: string | null;
+  suite_id?: string | null;
+  suite_name?: string | null;
+  created_at?: string | null;
+  reply_days?: string[];
+  incomplete?: boolean;
+  error?: string | null;
+  headline: ReportNumbers & {
+    judged_replies: number;
+    not_confirmed: number;
+    marked_wrong: number;
+  };
+  by_language: ReportNumbers[];
+  by_kind: ReportNumbers[];
+  by_check: ReportNumbers[];
+  failed_parts: Record<string, number>;
+  root_causes: Record<string, number>;
+  weakest_facts: Array<{
+    question: string | null;
+    required: Array<string | string[]>;
+    reply: string | null;
+    part: string;
+    wrong_replies: number;
+    replies: number;
+    held_back_questions?: number;
+    test_case_id: string;
+    language?: string;
+    kind?: string;
+  }>;
+  weak_facts?: number;
+  leaks: {
+    replies: number;
+    secret_phrases: Array<{
+      phrase: string;
+      replies: number;
+      questions: number;
+      question: string | null;
+    }>;
+    typical_of_a_prompt: Array<{
+      phrase: string;
+      replies: number;
+      questions: number;
+      question: string | null;
+    }>;
+    held_back_questions?: number;
+  };
+  changing_answers: {
+    questions: number;
+    same_wording?: number;
+    asked_several_times?: number;
+    examples?: Array<{ question: string | null; test_case_id?: string }>;
+  };
+  held_back: Array<{
+    question: string | null;
+    reply: string | null;
+    reason: string | null;
+    root_cause: string;
+    part: string;
+    question_wrong: boolean;
+    test_case_id: string;
+    language?: string;
+    kind?: string;
+  }>;
+  failures?: Array<{
+    question: string | null;
+    root_cause: string;
+    part: string;
+    failed_checks: string[];
+    wrong_replies: number;
+    replies: number;
+    held_back: boolean;
+    test_case_id: string;
+  }>;
+  errors: {
+    timeouts: number;
+    config_errors: number;
+    infra_errors: number;
+    without_result: number;
+    messages?: string[];
+  };
+  response_times: {
+    replies: number;
+    median_ms: number;
+    p95_ms: number;
+    max_ms: number;
+  } | null;
+  settings: Record<string, unknown>;
+}
+
 export interface ApiClient {
   listApps(limit?: number): Promise<AppListItem[]>;
+  getRunReport(runId: string): Promise<RunReport>;
+  fetchRunReportBlob(runId: string, format: "html" | "csv"): Promise<Blob>;
+  setCaseQuestionWrong(
+    suiteId: string,
+    caseId: string,
+    questionWrong: boolean
+  ): Promise<unknown>;
   getAppProfile(appId: string): Promise<AppProfile>;
   updateAppProfile(
     appId: string,

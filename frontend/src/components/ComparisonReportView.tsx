@@ -593,6 +593,23 @@ export function ComparisonReportView({
               </span>
             )}
           </h3>
+          {report.failed_parts &&
+            Object.entries(report.failed_parts).some(([, c]) => c > 0) && (
+              <div
+                className="controls"
+                data-testid="comparison-failed-parts"
+                style={{ marginBottom: "0.5rem" }}
+              >
+                <span className="small-note muted">Failed part:</span>
+                {Object.entries(report.failed_parts)
+                  .filter(([, c]) => c > 0)
+                  .map(([part, count]) => (
+                    <span key={part} className="badge badge-incomplete">
+                      {part}: {count}
+                    </span>
+                  ))}
+              </div>
+            )}
           {nonZeroCauses.length === 0 ? (
             <p className="muted" data-testid="no-failed-cases">
               No failed cases

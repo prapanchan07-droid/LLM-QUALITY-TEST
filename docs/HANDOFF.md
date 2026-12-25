@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-25 12:15, Antigravity, T23b
+Done:
+- Built **Report page** (`frontend/src/components/ReportPage.tsx`) implementing all 9 T23 requests: opened from Run detail via **Quality report** button (`409` -> `"Evaluate this run first"`), loading message, top `sentences` + share/95% range/always-sometimes-never/secrets/judged, three tables (`by_language`, `by_kind`, `by_check`, showing `note` where `share` is `null`), `failed_parts`, `weakest_facts`, held-back questions with `"The question is wrong"` / undo toggle reloading the report, authenticated blob downloads for HTML and CSV, plain text rendering only.
+- Updated **Profile page** (`frontend/src/components/ProfilePage.tsx`): view/add/remove `about.secret_phrases`, plain-list `draft.suggestions` (instead of JSON), warning while suggested secret phrases are not yet protected.
+- Updated **AppsPage.tsx** (`response.sources` field + connection test retrieved-texts count) and **ComparisonReportView.tsx** (`failed_parts` next to root causes).
+- Added `frontend/src/test/ReportPage.test.tsx`.
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
+
 ## 2026-12-25 11:56, Claude Code, T23
 
 Done: the quality report for one version, without a comparison. `GET /runs/{id}/report`, and the same as `report.html` and `report.csv`.
