@@ -1,7 +1,13 @@
-"""All tests use FakeProvider and a fake clock: no network, no real waiting."""
+"""FakeProvider and a fake clock: no real waiting. Only the last tests use HTTP, on this machine."""
+
+import json
+import threading
+import time
+from dataclasses import replace
 
 import pytest
 
+from app.core import providers
 from app.core.llm_client import (
     CONFIG_PATH,
     AllProvidersFailed,
@@ -10,9 +16,10 @@ from app.core.llm_client import (
     InvalidJSON,
     LLMClient,
     NotCached,
+    TokenLimiter,
     build_client,
 )
-from app.core.providers import FakeProvider, ProviderError
+from app.core.providers import FakeProvider, ProviderError, Request
 
 SCHEMA = {
     "type": "object",
@@ -245,3 +252,143 @@ def test_the_judge_uses_only_gemini_and_generation_never_does(tmp_path):
 def test_a_misspelt_provider_is_an_error(tmp_path):
     with pytest.raises(ValueError, match="grok"):
         config(tmp_path, lambda text: text.replace("[groq, openrouter]", "[grok]"))
+
+
+# --- real HTTP, against a server on this machine
+
+@pytest.fixture
+def groq(monkeypatch):
+    """A Groq provider whose server sends (status, parts of the body) for each request."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    answers = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            status, parts = answers.pop(0)
+            self.send_response(status)
+            self.end_headers()
+            try:
+                for part in parts:
+                    self.wfile.write(part)
+                    self.wfile.flush()
+            except OSError:
+                pass  # the client gave up
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(providers.GroqProvider, "url", f"http://127.0.0.1:{server.server_port}/")
+    provider = providers.GroqProvider({"judge": "m", "generate": "m"}, 1000, api_key="k-secret")
+    provider.answers = answers
+    yield provider
+    server.shutdown()
+    server.server_close()
+
+
+GOOD = json.dumps({"choices": [{"message": {"content": '{"ok": 1}'}}], "model": "m",
+                   "usage": {"prompt_tokens": 3, "completion_tokens": 4}}).encode()
+
+
+def test_an_answer_over_http(groq):
+    groq.answers.append((200, [b"  \n", GOOD[:20], GOOD[20:]]))  # blanks first, as OpenRouter does
+    reply = groq.generate(Request("p", "m", json_schema={"type": "object"}))
+    assert (reply.text, reply.input_tokens, reply.output_tokens) == ('{"ok": 1}', 3, 4)
+
+
+def test_signs_of_life_do_not_keep_a_request_open(groq, monkeypatch):
+    monkeypatch.setattr(providers, "TIMEOUT_S", 0.3)
+
+    def blanks():
+        for _ in range(200):  # long enough
+            time.sleep(0.02)
+            yield b" "
+
+    groq.answers.append((200, blanks()))
+    started = time.monotonic()
+    with pytest.raises(ProviderError, match="no answer within") as failure:
+        groq.generate(Request("p", "m"))
+    assert time.monotonic() - started < 3 and not failure.value.retryable
+
+
+@pytest.mark.parametrize("body, status, retryable", [
+    (b'{"error": {"code": "json_validate_failed", "failed_generation": "k-secret text"}}', 400, True),
+    (b'{"error": {"code": "context_length_exceeded"}}', 400, False),
+    (b'{"error": "text"}', 400, False), (b"[]", 400, False), (b"<html>", 400, False), (b"<html>", 502, True),
+])
+def test_only_broken_json_of_the_model_is_tried_again(groq, body, status, retryable):
+    groq.answers.append((status, [body]))
+    with pytest.raises(ProviderError) as failure:
+        groq.generate(Request("p", "m"))
+    assert failure.value.retryable is retryable
+    assert f"HTTP {status}" in str(failure.value) and "secret" not in str(failure.value)
+
+
+# --- tokens per minute
+
+def test_requests_wait_for_free_tokens(clock):
+    limiter = TokenLimiter(6000, clock, clock.sleep)  # 100 a second
+    limiter.acquire(5000)
+    limiter.spent(4000)
+    limiter.acquire(2000)  # 4000 + 2000 fit
+    assert clock.sleeps == []
+    limiter.spent(2000)
+    limiter.acquire(3000)  # 3000 have to run out first
+    assert clock.sleeps == [30]
+    limiter.spent(3000)
+    limiter.acquire(9000)  # more than a minute allows: wait until nothing counts
+    assert clock.sleeps == [30, 60]
+
+
+def test_an_answer_uses_up_tokens(make, clock):
+    fake = FakeProvider(["one", "two", "three"], tokens_per_minute=6000)
+    generate, used = fake.generate, iter((5900, None, None))
+    fake.generate = lambda request: replace(generate(request), input_tokens=0, output_tokens=next(used))
+    client = make(fake)
+    client.complete("a")
+    assert clock.sleeps == []
+    client.complete("b")
+    booked = fake.calls[1].prompt_tokens + 3000
+    assert clock.sleeps == [pytest.approx((5900 + booked - 6000) / 100)]
+    client.complete("c")  # the second reply did not say what it used, so what was booked counts
+    assert clock.sleeps[1:] == [pytest.approx(booked / 100)]
+
+
+def test_the_temperature_can_be_given(make):
+    fake = FakeProvider(["a", "b", "c"])
+    client = make(fake)
+    for number, temperature in enumerate((None, 0.2, 0.0)):
+        client.complete(str(number), purpose="generate", temperature=temperature)
+    assert [request.temperature for request in fake.calls] == [0.7, 0.2, 0.0]
+
+
+def test_what_groq_is_told():
+    groq = providers.GroqProvider({}, 10, tokens_per_minute=8000, max_output_tokens=6000)
+    assert groq.options(Request("p", "openai/gpt-oss-120b", effort="low")) == {
+        "max_completion_tokens": 6000, "reasoning_effort": "low"}
+    assert groq.options(Request("p", "qwen/qwen3.8-27b", effort="low")) == {"max_completion_tokens": 6000}
+    assert "reasoning_effort" not in groq.options(Request("p", "openai/gpt-oss-120b"))
+    # A long prompt leaves less room for the answer.
+    for size, most in ((9000, 5000), (30_000, 500)):
+        assert groq.options(Request("p" * size, "m"))["max_completion_tokens"] == pytest.approx(most, abs=2)
+
+
+def test_after_broken_json_the_model_thinks_less_and_its_tokens_count(make, clock):
+    """An answer that was cut off has used all of its tokens for nothing."""
+    broken = ProviderError("fake: HTTP 400 (the model wrote broken JSON)", broken=True)
+    fake = FakeProvider([broken, '{"score": 1}'], tokens_per_minute=6000)
+    fake.max_output_tokens = 5000
+    assert make(fake).complete("p", json_schema=SCHEMA, effort="medium").data == {"score": 1}
+    assert [request.effort for request in fake.calls] == ["medium", "low"]
+    booked = fake.calls[0].prompt_tokens + fake.output_tokens(fake.calls[0])
+    # The second request waits until there is room for both.
+    assert sum(clock.sleeps) == pytest.approx((2 * booked - 6000) / 100)
+
+
+def test_another_failure_changes_nothing(make):
+    fake = FakeProvider([limited(1), "ok"], tokens_per_minute=6000)
+    make(fake).complete("p", effort="medium")
+    assert [request.effort for request in fake.calls] == ["medium", "medium"]
