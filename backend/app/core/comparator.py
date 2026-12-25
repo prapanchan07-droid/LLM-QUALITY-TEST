@@ -20,7 +20,7 @@ from scipy.stats import norm
 
 from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
-from app.core.root_cause import label_run, roll_up
+from app.core.root_cause import label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
 from app.core.single_failures import find as find_single_failures
 from app.judge.rules import classify_error, version_conflict
@@ -41,8 +41,10 @@ class ComparisonError(ValueError):
     pass
 
 
-def wilson(passed: int, total: int, confidence: float = DEFAULT_CONFIDENCE) -> list[float]:
-    z = norm.ppf(1 - (1 - confidence) / 2)
+def wilson(passed: float, total: float, confidence: float = DEFAULT_CONFIDENCE,
+           z: float | None = None) -> list[float]:
+    """`z` replaces the normal quantile, for a sample that is not independent."""
+    z = norm.ppf(1 - (1 - confidence) / 2) if z is None else z
     p = passed / total
     centre = p + z * z / (2 * total)
     half = z * np.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
@@ -278,12 +280,12 @@ def compare_runs(
     base, cand = data["baseline"], data["candidate"]
     shared = base["cases"] & cand["cases"]
     groups = {str(c["id"]): c["group_key"] for c in suite_cases if c.get("group_key")}
-    categories = {str(c["id"]): c.get("category") for c in suite_cases}
+    by_id = {str(c["id"]): c for c in suite_cases}
+    results = {name: loaded_runs["results"].get(run_id, []) for name, run_id in wanted.items()}
     only = lambda values: {k: v for k, v in values.items() if k in shared}
-    causes = {
-        name: only(label_run(loaded_runs["results"].get(run_id, []), categories))
-        for name, run_id in wanted.items()
-    }
+    # Of both runs: an app whose search finds nothing any more shows no text either.
+    shown = shows_sources([*results["baseline"], *results["candidate"]])
+    causes = {name: only(label_run(rows, by_id, shown)) for name, rows in results.items()}
     metrics = {
         name: compare_metric(
             only(base["metrics"].get(name, {})), only(cand["metrics"].get(name, {})),
@@ -356,11 +358,11 @@ def compare_runs(
         "rule_versions": versions,
         "warnings": warnings,
         "metrics": metrics,
-        "root_causes": roll_up(causes["baseline"], causes["candidate"], categories),
+        "root_causes": roll_up(causes["baseline"], causes["candidate"], by_id),
+        "failed_parts": roll_up_parts(causes["baseline"], causes["candidate"]),
         # Scores of different rules say nothing about single replies either.
         "single_failures": None if conflict else find_single_failures(
-            {name: loaded_runs["results"].get(run_id, []) for name, run_id in wanted.items()},
-            suite_cases, shared, repo.load_replies),
+            results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
     }
     rows = [

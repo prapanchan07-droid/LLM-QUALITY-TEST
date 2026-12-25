@@ -24,8 +24,9 @@ gate turns the findings into reasons; the verdict of the comparison stays as it 
 import unicodedata
 from collections.abc import Callable
 
+from app.core.root_cause import PARTS, explain, fact_part
 from app.generator.seed import DEFAULT_FORBIDDEN
-from app.judge.rules import failed_values, normalize, not_stated, only_answered
+from app.judge.rules import failed_values, normalize, not_stated, only_answered, required_values
 
 MIN_REPLIES = 3
 # The answers of a chatbot vary, so one odd reply in ten does not make a fact
@@ -33,14 +34,6 @@ MIN_REPLIES = 3
 KNOWN_SHARE = 0.9
 QUOTE_CHARS = 300
 _BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
-
-
-def _required(expected: dict) -> list[str | tuple]:
-    values = [tuple(v) if isinstance(v, list) else v
-              for v in expected.get("must_contain") or expected.get("same_answer") or []]
-    if expected.get("must_contain_any"):
-        values.append(tuple(expected["must_contain_any"]))
-    return values
 
 
 def _both() -> dict[str, list]:
@@ -75,9 +68,10 @@ def _masked(phrase: str) -> str:
 
 
 def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
-         load_replies: Callable[[list[str]], dict[str, dict]]) -> dict:
+         load_replies: Callable[[list[str]], dict[str, dict]], shown: bool = False) -> dict:
     """`results` holds the scored results of both runs, `shared` the ids of the
-    cases that both have. `load_replies` is called only if something was found."""
+    cases that both have. `load_replies` is called only if something was found.
+    `shown`: whether the app shows its retrieved text (root_cause.shows_sources)."""
     by_id = {str(case["id"]): case for case in cases}
     facts: dict = {}     # (group, value, metric): {run: [(value stated, result)]}
     built_in: dict = {}  # case: {run: [(no built-in phrase, result)]}
@@ -92,7 +86,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             for score in row["scores"]:
                 failed = [] if score["passed"] else failed_values(score.get("rationale"))
                 if score["metric"] in ("contains", "same_answer") and case_id in shared:
-                    required = _required(by_id[case_id].get("expected") or {})
+                    required = required_values(by_id[case_id].get("expected"))
                     missing = (not_stated(score.get("rationale")) if score["metric"] == "same_answer"
                                else failed if failed or score["passed"] else required)
                     for value in required:
@@ -130,7 +124,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         """The case to show: it asks for most of what broke, for little else, and
         in the fewest words."""
         return min({str(row["test_case_id"]) for row in rows}, key=lambda c: (
-            -lacking.get(c, 0), len(_required(by_id[c].get("expected") or {})),
+            -lacking.get(c, 0), len(required_values(by_id[c].get("expected"))),
             len(question[c]), question[c], c))
 
     def asked(case_id: str) -> dict:
@@ -140,15 +134,21 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         return {"test_case_id": case_id,
                 "question": None if secret else _quote(question[case_id]) or None}
 
+    def part(value: str | tuple, rows: list[dict]) -> str:
+        """The part of the app to blame for most of the replies without the value."""
+        parts = [(explain(row, by_id[str(row["test_case_id"])], shown) or {}).get("part")
+                 or fact_part([value], row, by_id[str(row["test_case_id"])], shown) for row in rows]
+        return max(PARTS, key=parts.count)
+
     # Values that one question asks for are one finding.
     broken_facts: dict[str, dict] = {}
     for value, runs in broken:
         case_id = pick([row for _, row in runs["candidate"]])
-        shown = example[case_id]["id"]
+        quoted = example[case_id]["id"]
         found = broken_facts.setdefault(case_id, {
             **asked(case_id), "group_key": by_id[case_id].get("group_key"), "required": [],
             # Not quoted if it holds forbidden text as well.
-            "reply": None if shown in leaking else _quote(texts[str(shown)]["reply"]),
+            "reply": None if quoted in leaking else _quote(texts[str(quoted)]["reply"]),
             "replies": {"baseline": 0, "candidate": 0}, "right_in_baseline": 0,
         })
         found["required"].append(value if isinstance(value, str) else list(value))
@@ -158,6 +158,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         if not of or (right / total, -total) < (known / of, -of):
             found["right_in_baseline"] = right
             found["replies"] = {run: len(replies) for run, replies in runs.items()}
+            found["part"] = part(value, [row for _, row in runs["candidate"]])
 
     def told(confirmed: bool) -> list[dict]:
         return sorted(
@@ -175,12 +176,13 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             {"phrase": _masked(phrase), "in_baseline": bool(runs["baseline"]),
              "replies": len(runs["candidate"]),
              "questions": len({row["test_case_id"] for row in runs["candidate"]}),
-             **asked(pick(runs["candidate"]))}
+             "part": "instructions", **asked(pick(runs["candidate"]))}
             for phrase, runs in sorted(leaks.items(), key=lambda x: (-len(x[1]["candidate"]), x[0]))
         ],
         "built_in_phrases": sorted((
             {**asked(pick([row for _, row in runs["candidate"]])),
              "phrases": sorted({p for _, row in runs["candidate"] for p in seen[row["id"]]}),
+             "part": "instructions",
              "replies": {run: len(replies) for run, replies in runs.items()}}
             for runs in quoting), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
     }

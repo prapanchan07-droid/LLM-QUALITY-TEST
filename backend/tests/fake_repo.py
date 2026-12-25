@@ -5,7 +5,9 @@ import itertools
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from app.adapters.http_chat import sources_in, sources_path
 from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError
+from app.core.root_cause import ON_SOURCES
 
 
 class FakeRepository:
@@ -90,12 +92,14 @@ class FakeRepository:
             suite.update(included=held.count(False), excluded=held.count(True))
         return suites
 
+    @staticmethod
+    def _case(case):
+        return {**{f: case.get(f) for f in ("id", "category", "group_key", "input", "expected",
+                                            "suspect_reason", "suspect_reply", "suspect_part")},
+                **{f: bool(case.get(f)) for f in ("excluded", "question_wrong")}}
+
     def page_cases(self, suite_id, excluded, limit, offset):
-        rows = [
-            {**{f: c.get(f) for f in ("id", "category", "group_key", "input", "expected",
-                                      "suspect_reason")}, "excluded": bool(c.get("excluded"))}
-            for c in self.list_cases(suite_id)
-        ]
+        rows = [self._case(c) for c in self.list_cases(suite_id)]
         rows = [r for r in rows if excluded is None or r["excluded"] == excluded]
         return len(rows), rows[offset:offset + limit]
 
@@ -218,12 +222,32 @@ class FakeRepository:
                 continue
             loaded["runs"][run_id] = run
             loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"])
-            scores = self.list_scores(run_id)
-            loaded["results"][run_id] = [
-                {**r, "day": self._day(r), "scores": [s for s in scores if s["result_id"] == r["id"]]}
-                for r in self.list_results(run_id)
-            ]
+            loaded["results"][run_id] = self._scored(run)
         return loaded
+
+    def _app_of(self, run):
+        version = self.versions.get(run.get("app_version_id")) or {}
+        return self.apps.get(version.get("app_id")) or {}
+
+    def _scored(self, run):
+        """The results with their scores and the retrieved text, as the SQL has it."""
+        scores = self.list_scores(run["id"])
+        path = sources_path(run.get("connection_settings"), (self._app_of(run).get("profile") or {}).get("http"))
+        rows = []
+        for r in self.list_results(run["id"]):
+            own = [s for s in scores if s["result_id"] == r["id"]]
+            response = r["response"] or {}
+            value, shown = sources_in(response, path)
+            wanted = any(s["metric"] == "same_answer" or not s["passed"] and s["metric"] in ON_SOURCES for s in own)
+            rows.append({**r, "day": self._day(r), "scores": own, "reply": response.get("text"),
+                         "has_sources": shown, "sources": value if wanted else None})
+        return rows
+
+    def load_report(self, run_id):
+        run = self.get_run(run_id)
+        return run and {"run": run, "profile": self._app_of(run).get("profile") or {},
+                        "cases": [self._case(c) for c in self.list_cases(run["suite_id"])],
+                        "results": self._scored(run)}
 
     def load_replies(self, result_ids):
         rows = {i: self.results[i] for i in result_ids}
@@ -243,6 +267,13 @@ class FakeRepository:
 
     def set_case_expected(self, case_id, expected):
         self.cases[case_id]["expected"] = expected
+
+    def set_question_wrong(self, suite_id, case_id, wrong):
+        case = self.cases.get(case_id)
+        if case is None or case["suite_id"] != suite_id or not case.get("excluded"):
+            return None
+        case["question_wrong"] = wrong
+        return self._case(case)
 
     def replace_scores(self, run_id, rows):
         mine = {r["id"] for r in self.list_results(run_id)}

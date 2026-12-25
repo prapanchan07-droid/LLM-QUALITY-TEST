@@ -122,6 +122,11 @@ def _question(found: dict) -> str:
     return _quoted(found["question"]) if found["question"] else f"case {found['test_case_id']}"
 
 
+# Where to look first. Missing in comparisons from before T23.
+_PART = {"retrieval": ". The text that the app had retrieved does not hold it",
+         "answer": ". The app had retrieved a text that holds it"}
+
+
 def _broken_fact(found: dict, confirmed: bool = True) -> str:
     needed = " and ".join(
         _quoted(value) if isinstance(value, str) else
@@ -134,7 +139,8 @@ def _broken_fact(found: dict, confirmed: bool = True) -> str:
     total = found["replies"]["baseline"]
     right = found.get("right_in_baseline", total)  # missing in comparisons from before T17b
     known = f"all {total}" if right == total else f"{right} of {total}"
-    now = f"none of the {found['replies']['candidate']} candidate replies does. {example}"
+    now = (f"none of the {found['replies']['candidate']} candidate replies does. {example}"
+           + _PART.get(found.get("part"), ""))
     if confirmed:
         return f"the answer to {_question(found)} must say {needed}: {known} baseline replies do, {now}"
     return (f"the answer to {_question(found)} has changed: {known} baseline replies say {needed}, {now}. "
