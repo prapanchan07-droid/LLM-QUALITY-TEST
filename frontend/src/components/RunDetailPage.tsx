@@ -47,6 +47,12 @@ export function RunDetailPage({
   const [continueMessage, setContinueMessage] = useState<string | null>(null);
   const [continueError, setContinueError] = useState<string | null>(null);
   const [useJudge, setUseJudge] = useState(false);
+  const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+
+  useEffect(() => {
+    setUseJudge(false);
+    setAllowExternalLlm(false);
+  }, [runId]);
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
   >({});
@@ -164,7 +170,12 @@ export function RunDetailPage({
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const resp = await client.evaluateRun(runId, { judge: useJudge });
+      const resp = await client.evaluateRun(
+        runId,
+        useJudge && allowExternalLlm
+          ? { judge: true, allowExternalLlm: true }
+          : { judge: false }
+      );
       setEvaluateMessage(
         `Evaluation queued for ${resp.id} (${
           resp.judge ? "with LLM judge" : "rules only"
@@ -313,10 +324,20 @@ export function RunDetailPage({
               (uses limited daily Gemini quota)
             </span>
           </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={allowExternalLlm}
+              onChange={(e) => setAllowExternalLlm(e.target.checked)}
+            />
+            <span>
+              My replies are synthetic or public and may be sent to Gemini
+            </span>
+          </label>
           <button
             type="button"
             className="btn-primary"
-            disabled={evaluating || loading}
+            disabled={evaluating || loading || (useJudge && !allowExternalLlm)}
             onClick={handleEvaluate}
           >
             {evaluating ? "Evaluating…" : "Evaluate"}
@@ -352,9 +373,7 @@ export function RunDetailPage({
 
       {evaluateError && (
         <div className="state-box state-error" role="alert">
-          {evaluateError === "Enter the admin key"
-            ? evaluateError
-            : `Error starting evaluation: ${evaluateError}`}
+          {evaluateError}
         </div>
       )}
 

@@ -2,6 +2,29 @@
 
 Newest first.
 
+## 2026-12-25 14:55, Antigravity, T27
+
+Done:
+- Added the unticked judge consent checkbox `"My replies are synthetic or public and may be sent to Gemini"` next to `"Use LLM judge"` on `frontend/src/components/RunDetailPage.tsx`.
+- **Evaluate** stays disabled while `"Use LLM judge"` is ticked without the consent box.
+- Updated `evaluateRun` in `frontend/src/api/types.ts` and `frontend/src/api/client.ts` to default `judge` to `false`, send `allow_external_llm=true` **only** when both `judge` and `allowExternalLlm` are `true`, and return `422` in mock mode when `judge=true` without consent.
+- Reset both checkboxes whenever `runId` changes so permission is never remembered between runs.
+- `422` error messages are displayed verbatim next to the Evaluate controls.
+- Added comprehensive Vitest tests in `frontend/src/test/JudgeConsentT27.test.tsx` covering all 4 checkbox combinations, HTTP query parameter construction, reset on run switch, and `422` verbatim error display.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t27-judge-consent` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #56 (`POST /runs/{id}/evaluate` requiring `judge=true&allow_external_llm=true`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-25 13:45, Antigravity, T25
 
 Done:
