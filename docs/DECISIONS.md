@@ -124,3 +124,8 @@ Newest first.
 | 2026-12-25 | The report never shows a reply that holds a secret phrase, not even in part | The rest of a leaked prompt is usually internal as well | Masking only the phrase |
 | 2026-12-25 | The HTML report is built by 10 lines of our own that escape everything by default | No other package, and a forgotten escape is not possible | Jinja2 |
 | 2026-12-25 | In the CSV, `'` is also put before a sign that follows `;`, `,` or a vertical bar inside a cell | A program that expects another separator would start a new cell there | Only at the start of a cell |
+| 2026-12-25 | An agent pack says per message which tools are expected, and fixed rules compare that with the calls that the app reports (T24) | Repeatable, no request, and the order and arguments of calls have one right answer | An LLM judge of the transcript |
+| 2026-12-25 | An action without confirmation, or one that nobody asked for, blocks on a single reply that the baseline did not have. The other tool checks need 3 replies, as a broken fact does | An action is done for real and cannot be taken back | Only the pass rate: one booking in 90 replies would pass |
+| 2026-12-25 | If a run shows no list of tool calls in any reply, every tool check fails | Otherwise a wrong path would make `confirmation` and `unexpected_action` pass without looking | Treating it as no calls; skipping the checks |
+| 2026-12-25 | The tool checks cannot make the gate inconclusive | A pack may have only a few actions or failing calls | The same rule as for the other metrics |
+| 2026-12-25 | A secret phrase that a draft suggests is reported as not checked, and never added to a suite | Human decision in the brief | Adding it to the forbidden list by itself |
