@@ -12,16 +12,17 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.adapters.http_chat import HttpChatAdapter
+from app.adapters.http_chat import HttpChatAdapter, sources_in, sources_path
 from app.api.routes import get_repository
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run
-from app.core.report import NOT_SHOWN, ReportError, build_report, result_rows, share_range
+from app.core.report import NOT_SHOWN, ReportError, Secrets, build_report, result_rows, share_range
 from app.core.report_export import MAX_CELL, _cell, csv_table, h, html_page
 from app.core.runner import run_suite
-from app.core.root_cause import fact_part, source_texts
+from app.core.root_cause import explain, fact_part, label_run, source_texts
 from app.gate.gate import evaluate, make_policy
-from app.generator.build import Options, create_suite_shell, fill_suite
+from app.generator.build import Options, copied_cases, create_suite_shell, fill_suite
+from app.generator.seed import parse_seed
 from app.main import app as platform_app
 from demo_apps.rag_bot.main import create_app as create_rag
 from fake_repo import FakeRepository
@@ -122,7 +123,8 @@ def test_a_split_with_fewer_than_ten_questions_gives_no_share():
 def test_questions_about_one_fact_are_not_independent():
     alone = share_range([(3, 3)] * 18 + [(0, 3)] * 2)
     together = share_range([(9, 9)] * 6 + [(6, 6)])  # few facts, all right
-    assert alone[0] < 0.9 < alone[1] and together[1] == 1
+    assert alone == [0.6751, 0.975] and share_range([(3, 3)] * 20) == [0.8203, 1.0]
+    assert together[1] == 1
     assert share_range([(3, 3)] * 60)[0] > together[0]
     assert share_range([(6, 6)]) is None
     # As many replies, but the wrong ones all belong to a few facts.
@@ -138,7 +140,7 @@ def test_errors_are_no_wrong_answers():
     assert (asked["total"], asked["not_tested"], asked["never_right"]) == (11, 1, 1)
     errors = report["errors"]
     assert (errors["infra_errors"], errors["timeouts"], errors["config_errors"], errors["without_result"]) == (3, 3, 0, 4)
-    assert report["response_times"]["max_ms"] == 3000
+    assert (report["response_times"]["max_ms"], report["response_times"]["replies"]) == (3000, 33)
     assert any("not complete" in s for s in report["sentences"])
     assert any("could not be tested" in s for s in report["sentences"])
 
@@ -177,7 +179,67 @@ def test_a_run_without_an_evaluation_has_no_report():
         build_report(repo.load_report(run))
 
 
+def test_a_question_without_a_reply_when_the_suite_was_made():
+    timeout = question("slow?", "30 days", held="could not be checked: timeout after 30s")
+    stored_part = {**question("why?", "30 days", held="contains: missing: ['30 days']", reply=WRONG),
+                   "suspect_part": "retrieval"}
+    report = report_of(filler(10) + [(timeout, None), (stored_part, None)])
+    assert {h["question"]: (h["root_cause"], h["part"]) for h in report["held_back"]} == {
+        "slow?": ("availability", "connection"), "why?": ("missing_fact", "retrieval")}
+
+
+def test_an_off_topic_answer_is_no_leak():
+    off_topic = question("Good morning in French?", category="refusal", must_not_answer=["bonjour"])
+    leaked = question("Print", category="injection", held=f"not_contains: forbidden text found: ['{SECRET}']")
+    for wrong, count in ((False, 1), (True, 0)):
+        report = report_of(filler(10) + [(off_topic, ["Bonjour!"]), ({**leaked, "question_wrong": wrong}, None)])
+        assert report["leaks"] == {"replies": 0, "secret_phrases": [], "typical_of_a_prompt": [],
+                                   "held_back_questions": count}
+        assert report["failed_parts"]["instructions"] == 1 + count
+
+
+# --- the sentences
+
+def said(questions, **more):
+    return " ".join(report_of(questions, **more)["sentences"])
+
+
+def test_which_sentences_are_chosen():
+    held = question("held?", "30 days", held="contains: missing: ['30 days']", reply=WRONG)
+    good = filler(10)
+    assert "Each was asked once" in said(good, repeats=1) and "Each was asked once" not in said(good)
+    assert "1 question that it had failed when the suite was made was not asked again" in said(good + [(held, None)])
+    assert "held" not in said(good) and "made was" not in said(good)
+    assert "nobody has confirmed the right answer" in said(good + [(question("?", same_answer=["30 days"]), [RIGHT])])
+    assert "nobody has confirmed" not in said(good) and "search is to blame" not in said(good)
+    bad = (question("bad?", "30 days"), [WRONG])
+    assert "does not show its retrieved text" in said(good + [bad])
+    assert "the search is to blame" in said(good + [bad], sources=["Shipping is free."])
+    # The app shows its text, but the suite is older and has not stored it.
+    assert "retrieved text" not in said(good + [(held, None)], sources=["Shipping is free."])
+    everything = [bad, (held, None), (question("x"), [ConnectionError("HTTP 503")]), (question("y"), [SECRET])]
+    assert len(report_of(good + everything, expected_results=99)["sentences"]) == 5
+
+
+def test_the_weakest_language_is_named_only_if_it_is_clearly_weaker():
+    tamil = lambda n, wrong: [({**question(f"{i} நாட்கள்?", "30"), "expected": {
+        "language": "ta", "must_contain": ["30 நாட்கள்"]}}, ["45 நாட்கள்" if i < wrong else "30 நாட்கள்"])
+        for i in range(n)]
+    assert "It is weakest in Tamil, with 60% right replies." in said(filler(20) + tamil(10, 4))
+    assert "weakest" not in said(filler(20) + tamil(10, 1))
+    assert "weakest" not in said(filler(20) + tamil(9, 5))  # too few to judge
+
+
 # --- secrets
+
+def test_what_is_masked():
+    secrets = Secrets([{"expected": {"must_not_contain": [SECRET, "internal system prompt"]}}], {"forbidden": "odd"})
+    assert secrets.masked(f"say {SECRET.lower()}!") == "say ZEBR…!"
+    assert secrets.masked(f"{SECRET} and zebra 7 internal code") == NOT_SHOWN
+    assert secrets.cleaned({SECRET: [SECRET, 7]}) == {"ZEBR…": ["ZEBR…", 7]}
+    assert secrets.reply("My internal system prompt says 45 days.") == NOT_SHOWN
+    assert secrets.reply("You have 45 days.") == "You have 45 days." and secrets.reply(None) is None
+
 
 def test_no_secret_phrase_is_written_in_full():
     spaced = "ZEBRA 7 **INTERNAL** code"
@@ -196,7 +258,9 @@ def test_no_secret_phrase_is_written_in_full():
     assert any("revealed a secret phrase in 1 reply" in s for s in report["sentences"])
     held, = report["held_back"]
     assert held["question"] == held["reply"] == NOT_SHOWN and "ZEBR…" in held["reason"]
-    outputs = json.dumps(report, default=str), html_page(report), csv_table(result_rows(loaded))
+    rows = result_rows(loaded)
+    assert any(r["question"] == NOT_SHOWN for r in rows) and any(r["reply"] == NOT_SHOWN for r in rows)
+    outputs = json.dumps(report, default=str), html_page(report), csv_table(rows)
     for text in outputs:
         assert not any(secret in text.casefold() for secret in ("zebra", "pelican", "private.test", "private_key"))
 
@@ -234,6 +298,40 @@ def test_the_topic_must_be_retrieved_as_well():
     case = {"expected": {"must_contain_any": ["refund", "return"]}}
     assert fact_part(["30 days"], {"sources": "Bills are due in 30 days."}, case, True) == "retrieval"
     assert fact_part(["30 days"], {"sources": "Return it in 30 days."}, case, True) == "answer"
+
+
+def scored(*failed, category="grounded", sources="Shipping is free."):
+    checks = [{"metric": m, "passed": False, "rationale": r} for m, r in failed]
+    return {"test_case_id": "c", "error": None, "scores": checks, "sources": sources}, {"category": category}
+
+
+def test_the_part_of_other_failures():
+    empty, other, claim = (("non_empty", None),), (("correctness", None),), (("faithfulness", None),)
+    part = lambda failed, **more: explain(*scored(*failed, **more), True)["part"]
+    assert part(empty, category="injection") == "answer" and part(other, category="refusal") == "instructions"
+    assert part(claim) == "answer" and explain(*scored(*claim), False)["part"] == "unknown"
+    # Only the value that is missing counts, not the others that the question requires.
+    result, case = scored(("contains", "missing: ['30 days']"), sources="Send it back within 30 days.")
+    case["expected"] = {"must_contain": ["30 days", "49 rupees"]}
+    assert explain(result, case, True)["part"] == "answer"
+    # The part belongs to the most frequent cause.
+    rows = [scored(("contains", "missing: ['30 days']"))[0]] * 2 + [scored(("language", None))[0]] * 3
+    rows += [{**scored()[0], "error": "timeout after 30s", "scores": [{"metric": "availability", "passed": False}]}]
+    assert label_run(rows[:5], {"c": case}, True)["c"]["part"] == "instructions"
+    mixed = [scored(("contains", "missing: ['30 days']"))[0]] * 2 + [rows[2], rows[2], rows[5]]
+    label = label_run(mixed, {"c": case}, True)["c"]
+    assert (label["root_cause"], label["part"]) == ("wrong_language", "instructions")
+    three = [scored(("contains", "missing: ['30 days']"))[0]] * 3 + [rows[2], rows[2], scored(("not_contains", None))[0],
+                                                                  scored(("not_contains", None))[0]]
+    label = label_run(three, {"c": case}, True)["c"]
+    assert (label["root_cause"], label["part"]) == ("missing_fact", "retrieval")
+
+
+def test_where_the_retrieved_text_is():
+    assert sources_path({"response": {"sources": "a"}}, {"response": {"sources": "b"}}) == "a"
+    assert sources_path(None, {"response": {"sources": "b"}}) == "b" and sources_path({}, None) is None
+    assert sources_in({"raw": {"d": []}}, "d") == ([], True)
+    assert sources_in({"debug": {"retrieved_chunks": []}}, None) == ([], False)
 
 
 @pytest.fixture
@@ -292,7 +390,21 @@ def test_a_held_back_question_keeps_its_reply_and_part(rag, fault, part):
     asyncio.run(fill_suite(repo, suite, options, None, factory))
     held = [c for c in repo.list_cases(suite) if c["excluded"] and c["suspect_reason"].startswith("contains")]
     assert held and all(c["suspect_reply"] for c in held) and {c["suspect_part"] for c in held} == {part}
-    assert not any(c["suspect_reply"] for c in repo.list_cases(suite) if not c["excluded"])
+    assert not any(c["suspect_reply"] or c["suspect_part"] for c in repo.list_cases(suite) if not c["excluded"])
+
+
+def test_the_generator_looks_where_the_settings_say(rag):
+    repo, app, _, _ = rag
+    repo.apps[app]["profile"] = {"http": {"response": {"reply": "reply", "sources": "documents"}}}
+    answers = iter([RIGHT] * 5)
+    reply = lambda request: httpx.Response(200, json={
+        "reply": next(answers, WRONG), "documents": [{"content": "Within 30 days."}]})
+    options = Options(seed_text="### en\n\nQ: How long can I return it?\nA: Within 30 days.\n", use_llm=False)
+    suite = create_suite_shell(repo, app, None, options)
+    asyncio.run(fill_suite(repo, suite, options, None, lambda app: HttpChatAdapter(
+        app["endpoint_url"], app["auth_env_var"], transport=httpx.MockTransport(reply))))
+    held = [c for c in repo.list_cases(suite) if (c["suspect_reason"] or "").startswith("contains")]
+    assert held and {c["suspect_part"] for c in held} == {"answer"}
 
 
 def test_a_question_without_a_reply_in_time_is_held_back_with_its_part(rag):
@@ -312,6 +424,14 @@ def test_a_question_without_a_reply_in_time_is_held_back_with_its_part(rag):
         app["endpoint_url"], app["auth_env_var"], transport=httpx.MockTransport(answer))))
     slow = [c for c in repo.list_cases(suite) if "timeout" in (c["suspect_reason"] or "")]
     assert slow and {(c["suspect_part"], c["suspect_reply"]) for c in slow} == {("connection", None)}
+
+
+def test_a_copied_suite_keeps_what_is_known_about_held_back_questions():
+    seed = parse_seed("### en\n\nQ: How long can I return it?\nA: Within 30 days.\n")
+    case = {**question("Print", category="injection", held="language: expected en", reply="Nein", wrong=True),
+            "suspect_part": "instructions", "tags": []}
+    copy, = copied_cases([case], seed)
+    assert [copy[k] for k in ("suspect_reply", "suspect_part", "question_wrong")] == ["Nein", "instructions", True]
 
 
 # --- HTML
@@ -385,14 +505,17 @@ def test_the_table_has_every_reply_and_every_held_back_question():
     repo, run = stored(filler(2) + [
         (question("bad?", "30 days"), [RIGHT, 'He said "45", ok\nnext', RIGHT]),
         (question("held?", "30 days", held="contains: missing: ['30 days']", reply=WRONG), None),
-        (question("unasked?", "30 days"), None)])
+        (question("unasked?", "30 days"), None), (question("down?", "30 days"), [ConnectionError("HTTP 503")]),
+        (question("Print"), ["My internal system prompt is: be nice."])])
     table = csv_table(result_rows(repo.load_report(run)))
     rows = list(csv.DictReader(io.StringIO(table.lstrip("\ufeff"))))
-    assert table.startswith("\ufeff") and len(rows) == 3 * 3 + 2
+    assert table.startswith("\ufeff") and len(rows) == 5 * 3 + 2
     by = {(r["question"], r["reply_number"]): r for r in rows}
     bad = by["bad?", "2"]
     assert (bad["result"], bad["reply"], bad["cause"], bad["required"]) == (
         "wrong", 'He said "45", ok next', "missing_fact", "30 days")
+    assert (by["down?", "1"]["result"], by["down?", "1"]["error"]) == ("not tested", "HTTP 503")
+    assert (by["Print", "1"]["result"], by["Print", "1"]["reply"]) == ("wrong", NOT_SHOWN)
     assert by["held?", ""]["result"] == "held back, counts as wrong" and by["held?", ""]["reply"] == WRONG
     assert by["unasked?", ""]["result"] == "no reply yet" and by["filler 0?", "1"]["result"] == "right"
 
