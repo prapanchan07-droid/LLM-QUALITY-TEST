@@ -5,6 +5,11 @@ or template share a `group_key` and are resampled together, because they are not
 independent evidence; a case without one is its own group. Each case's repeats
 are averaged first. The Wilson and two-proportion intervals are over attempts
 and are for reference only.
+
+A case that sometimes passes and sometimes fails in one run is flaky. It stays
+out of the pass rates and the verdict, but it counts towards the minimum of
+cases and groups: with a small suite, a chatbot whose answers vary would
+otherwise never get a verdict (Q19).
 """
 
 import logging
@@ -116,13 +121,14 @@ def compare_metric(
         for c in paired
     ]
     stable = [c for c in cases if not c["flaky_in"]]
-    # A pair, so that a group key can never collide with a case id.
-    group_of = [
-        ("group", groups[c["test_case_id"]]) if groups and groups.get(c["test_case_id"])
-        else ("case", c["test_case_id"])
-        for c in stable
-    ]
-    group_count = len(set(group_of))
+
+    def group(case: dict) -> tuple:
+        # A pair, so that a group key can never collide with a case id.
+        key = (groups or {}).get(case["test_case_id"])
+        return ("group", key) if key else ("case", case["test_case_id"])
+
+    group_of = [group(c) for c in stable]
+    group_count, all_groups = len(set(group_of)), len(set(map(group, cases)))
     result = {
         "verdict": "inconclusive",
         "cases_scored": len(stable),
@@ -138,14 +144,19 @@ def compare_metric(
         "note": None,
         "cases": cases,
     }
-    if len(stable) < MIN_CASES:
+    if len(cases) < MIN_CASES:
+        result["note"] = f"too few cases for a verdict ({len(cases)} compared, {MIN_CASES} needed)"
+    elif all_groups < MIN_GROUPS:
         result["note"] = (
-            f"too few cases for a verdict ({len(stable)} scored, {MIN_CASES} needed)"
+            f"too few independent groups for a verdict ({all_groups} compared, "
+            f"{MIN_GROUPS} needed)"
         )
+    elif not stable:
+        result["note"] = "every case is flaky, so there is nothing to compare"
     elif group_count < MIN_GROUPS:
         result["note"] = (
-            f"too few independent groups for a verdict ({group_count} scored, "
-            f"{MIN_GROUPS} needed)"
+            f"only {len(stable)} of {len(cases)} cases, in {group_count} groups, are not flaky: "
+            "only large changes can be seen"
         )
     difference = lambda c: c["candidate_pass_fraction"] - c["baseline_pass_fraction"]
     if cases:
@@ -170,7 +181,7 @@ def compare_metric(
         delta=delta,
         delta_ci=ci,
         z_interval=two_proportion(counts["baseline"], counts["candidate"], confidence),
-        verdict=decide(delta, ci, len(stable), min_effect, group_count),
+        verdict=decide(delta, ci, len(cases), min_effect, all_groups),
     )
     return result
 
