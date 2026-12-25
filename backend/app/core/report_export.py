@@ -224,9 +224,9 @@ def _held_back(report: dict) -> Html | None:
              h("p", "The chatbot failed these when the suite was made, so this run did not ask them. They count as "
                     "wrong, unless the owner has marked the question itself as wrong.", class_="soft"),
              _table([("Question", "text"), ("Reply", "text"), ("Why it was held back", None), ("Part", "short"),
-                     ("Counts", None)],
+                     ("Counts as wrong", "short")],
                     [[_said(c["question"]), _said(c["reply"], "not stored, because the suite is older"),
-                      c["reason"], _part(c["part"]), "no, the question is wrong" if c["question_wrong"] else "as wrong"]
+                      c["reason"], _part(c["part"]), "no" if c["question_wrong"] else "yes"]
                      for c in held]))
 
 
