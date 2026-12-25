@@ -870,7 +870,7 @@ export interface ApiClient {
   getRunResults(runId: string): Promise<RunResult[]>;
   evaluateRun(
     runId: string,
-    options?: { judge?: boolean }
+    options?: { judge?: boolean; allowExternalLlm?: boolean }
   ): Promise<EvaluateRunResponse>;
   getRunScores(runId: string): Promise<ScoreRow[]>;
   getRunSummary(runId: string): Promise<RunSummary>;

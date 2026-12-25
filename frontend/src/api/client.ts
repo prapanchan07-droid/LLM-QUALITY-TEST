@@ -426,12 +426,17 @@ export function createHttpApiClient(
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean }
+      options?: { judge?: boolean; allowExternalLlm?: boolean }
     ): Promise<EvaluateRunResponse> {
-      const judge = options?.judge ?? true;
+      const judge = options?.judge ?? false;
+      const allowExternalLlm = options?.allowExternalLlm ?? false;
+      const params = new URLSearchParams({ judge: judge ? "true" : "false" });
+      if (judge && allowExternalLlm) {
+        params.set("allow_external_llm", "true");
+      }
       const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
         runId
-      )}/evaluate?judge=${judge ? "true" : "false"}`;
+      )}/evaluate?${params.toString()}`;
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -761,13 +766,20 @@ export function createMockApiClient(): ApiClient {
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean }
+      options?: { judge?: boolean; allowExternalLlm?: boolean }
     ): Promise<EvaluateRunResponse> {
       const found = runs.find((r) => r.id === runId);
       if (!found) {
         throw new ApiError(`Run not found: ${runId}`, 404);
       }
-      return { id: runId, judge: options?.judge ?? true };
+      const judge = options?.judge ?? false;
+      if (judge && !options?.allowExternalLlm) {
+        throw new ApiError(
+          "Judging sends the app's replies to Gemini. Set allow_external_llm=true only for synthetic or public replies.",
+          422
+        );
+      }
+      return { id: runId, judge };
     },
     async getRunScores(runId: string): Promise<ScoreRow[]> {
       const found = scoresByRun[runId];
