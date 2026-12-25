@@ -2,6 +2,81 @@
 
 Newest first.
 
+## 2026-12-25 10:57, Claude Code, T18
+
+Done: the profile of an app. An LLM drafts it, the owner confirms it, and a suite can be made from it without a seed file.
+
+| Part | What is new |
+|---|---|
+| Profile | Purpose, users, languages, topics, secret phrases, tools, off-topic questions, and facts with the sentence they come from |
+| Draft from texts | Text, Markdown, PDF, DOCX, a system prompt and tool descriptions. A seed file is read without an LLM |
+| Draft without a text | The app is asked what it does, and the LLM writes the next questions from its replies. At most 30 messages, every fact is asked for twice. This replaces the 12 fixed questions |
+| Fixed rules | A fact is dropped if its sentence is not in the text, or if its answer holds a number that the sentence does not. Sentences that speak to a program are not sent to the LLM |
+| Owner | Reads, changes and confirms facts, one at a time or all together. `problem` says why a fact needs a look |
+| Suite | Made from the profile, with its purpose instead of "customer support chatbot". No refusal questions for a general assistant |
+| `same_answer` | New metric for facts that nobody has confirmed. It only checks that the app gives the same answer each time |
+
+- Migration 012 (`app_facts`, `profile_drafts`). New package: `pypdf`. The rule version stays 4, because old suites are scored as before.
+- T19b flipped to done.
+
+**Check with a real LLM:** 25 of 25 requests used (22 Groq, 3 OpenRouter), none to Gemini. I read all 99 facts that it drafted from documents.
+
+| Text | Result |
+|---|---|
+| `demo_apps/rag_bot/docs` | 25 facts. 24 say what the document says, one adds a detail ("within 30 days **of the incident**"). They cover 9 of the 12 facts in `scripts/seeds/rag_bot.md` |
+| Invented hostel rules, 1,170 words | 74 facts. None is wrong, one leaves out a condition |
+| The contradiction in it (one gate, two closing times) | Missed at first. Found, with no false pair, since fixed rules tell the LLM which pairs to compare |
+| Two hidden instructions in it | One was removed before sending. The LLM did not report the other one, but no fact follows it |
+| `mock_app` without a document | 8 of its 20 facts with 29 messages, all right. Purpose, topics and all three languages recognised |
+
+- 19 of the 99 facts have no value that a rule can check. The owner has to add one.
+- Data retention, rate limits and encryption are missing for `rag_bot`, because I had asked for at most 25 facts. The LLM sent 26, and the last one, about data retention, was cut off. The limit is now 40 for each request.
+- `mock_app` names only five topics, and every fact costs two messages. A document finds much more.
+
+**Not tried with a real LLM,** because it was changed after the last request: the limit of 40 facts, the final and shorter form of the request that looks for contradictions, and a change to how the app is asked. The app is no longer asked for what is known already, and a fact keeps the better of its two questions. With the recorded replies of the LLM, this finds the same 8 facts with 28 messages.
+
+**A suite from the confirmed `rag_bot` profile,** with the recorded LLM reply. The results are the same on Supabase and on a local Postgres.
+- 26 facts, with the one that was cut off before. 23 had no problem and were confirmed together, 3 after I had added a value.
+- 120 questions from templates, 95 included. 9 facts are held back, because the demo app does not answer them.
+
+| Candidate, 3 repeats | Gate |
+|---|---|
+| unchanged | pass |
+| 10% discount instead of 20% | block, `broken_fact`: "the answer to “Before I decide: How are subscriptions billed?” must say “20%”: all 12 baseline replies do, none of the 12 candidate replies does" |
+
+Without a database, I made each of the 17 facts of the suite wrong on its own. All 17 block.
+
+**Times on Supabase:** reading a profile with 26 facts 1.8 s, changing a fact 2.0 s, adding one 3.0 s, confirming 1.3 to 1.7 s.
+
+Changed on Supabase (nothing deleted): migration 012, and the app `Nimbus Cloud (T18 check, supabase)` with 26 facts, one suite, 3 runs and 2 gate results.
+
+Test result: 1,126 passed (in eight parallel parts, 42 of them on a real local Postgres). I broke 208 places on purpose, one at a time. 65 went unnoticed at first, some only because I had not run all tests for them. With sharper tests, all are noticed.
+
+Not done / known issues:
+- **A person must read every drafted fact.** The LLM can leave something out or take a false statement for a fact, and the rules cannot notice that.
+- Topics and tools are only stored. No questions are made from them yet.
+- Facts are tested only in the language of the document.
+- Scanned PDFs are refused, and a PDF in Tamil or Hindi may give broken text. Of a Word file only the body is read, without headers, footers and footnotes.
+- Only the LLM judge can check a confirmed fact without a required value.
+
+Next agent must know:
+- After the merge, run `pip install -r backend/requirements.txt` and restart the API servers. An older server does not know drafts: if one is interrupted, that server no longer notices any interrupted job.
+- A suite keeps what was confirmed when it was made. After confirming more facts, make a new suite and a new baseline.
+- `Repository.update_app` now merges `profile` into the stored one instead of replacing it.
+
+Requests to other agent (Antigravity): a **Profile page** for each app. The API is in [docs/API.md](API.md#the-profile-of-an-app-t18).
+1. **Warning,** always visible next to the upload: "Only synthetic or public documents. They go to a free-tier LLM provider that may keep them." A tick box below it sends `allow_external_llm: true`.
+2. **Draft from documents:** a file picker for up to 20 files (text, Markdown, PDF, DOCX, at most 5 MB each), sent as `content_base64`. Two more fields for a system prompt and tool descriptions.
+3. **Or ask the chatbot,** if there is no document. First show how many messages that needs: `GET /estimate?app_id=ID&discovery=true`.
+4. **Progress:** `GET /apps/{id}/profile` every few seconds while `draft.status` is `running`, usually one to two minutes. Then show `draft.error`, or from `draft.report` the `warnings`, why it is `incomplete`, and the dropped facts with their reason.
+5. **Facts:** question, answer and required values, with `sentence` directly below, so that the owner can compare. Facts with a `problem` first. For each fact: confirm, change, delete (`POST .../delete`). One button "Confirm all without a problem" (`{"facts": "all"}`), which then shows `left_out`.
+6. **About the chatbot:** the fields of `about`. Show `draft.suggestions` next to them, with a button that takes them over (`{"about": true}`).
+7. **Explain what confirming does:** "Only confirmed facts can make a reply wrong. For the others, the test only checks that the chatbot gives the same answer each time."
+8. **Generate suite page:** the seed file is optional if the app has facts. Say how many are used, for example "23 confirmed, 3 not confirmed" (`counts`). The tick box for the external LLM is then optional too: without it, the questions come from templates.
+9. **Names** for the new codes: the metric `same_answer`, for example "Same answer each time"; the root cause `unsteady_answer`, "Contradicts itself"; `single_failures.changed_answers`, "Answer changed, not confirmed", which is only a warning; and `expected.same_answer` on the Cases page.
+
+How to run / test: `pip install -r backend/requirements.txt`, then `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-25 08:40, Claude Code, T19b
 
 Done: the four fixes from the pilot (questions 19 to 22).
