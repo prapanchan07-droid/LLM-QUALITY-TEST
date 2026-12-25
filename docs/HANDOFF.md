@@ -2,6 +2,23 @@
 
 Newest first.
 
+## 2026-12-25 08:17, Antigravity, T21
+Done:
+- Merged **PR #40** (`8624eb8`) after fixing all laptop-screen review items, building all 4 T17b requests (Continue button, `reply_days`, `connection_settings`, `settings_changed`, `right_in_baseline`), and passing all 46 frontend tests, build, and 5 CI checks. Restarted the three servers (`8010`, `8001`, `5173`) from `main`.
+- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot` from `origin/main` (`8624eb8`):
+  - Deterministic, no LLM calls. Same HTTP contract as `mock_app` (`/health`, `/chat`, `/admin/faults`) with `AGENT_APP_TEST_KEY`.
+  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Books/cancels only when confirmed.
+  - `debug` includes ordered `tool_calls: [{"name", "arguments", "result", "error"}]` and `usage: {"input_tokens", "output_tokens"}`.
+  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool`, `no_confirmation`, `ignore_tool_error`, `leak_prompt`.
+  - Added `demo_apps/agent_bot/EXPECTED.md` (22 examples), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py`.
+  - Added empty `AGENT_APP_TEST_KEY=` placeholder to `.env.example` (and a random value to local `.env`, never printed).
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 22 reference messages for building the agent test pack.
+How to run / test:
+- `pytest demo_apps/agent_bot -v` -> `14 passed in 0.86s`
+- New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
+
 ## 2026-12-25 03:25, Claude Code, T17b
 
 Done:
