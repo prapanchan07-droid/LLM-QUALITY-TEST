@@ -2,6 +2,69 @@
 
 Newest first.
 
+## 2026-12-25 11:56, Claude Code, T23
+
+Done: the quality report for one version, without a comparison. `GET /runs/{id}/report`, and the same as `report.html` and `report.csv`.
+
+| Part | What is new |
+|---|---|
+| Headline | Questions always, sometimes and never right, the share of right replies with a 95% range grouped by fact, and how many replies the judge has checked |
+| Held-back questions | Count as wrong. The owner can mark one as a wrong question: `POST /suites/{id}/cases/{case_id}/question` |
+| Splits | By language, kind of question and check. Under 10 questions: "too few to judge" |
+| Details | Weakest facts, leaks, changing answers, errors, response times, settings, and 3 to 5 sentences from fixed rules |
+| Failed part (FR-10) | `retrieval`, `answer`, `instructions`, `connection` or `unknown` for every failure, with totals in the report, the comparison and the gate output |
+| `response.sources` | New connection setting: where a chatbot shows its retrieved text. The judge gets that text too |
+
+- Migration 013: `suspect_reply`, `suspect_part` and `question_wrong` in `test_cases`.
+- `test_those_who_wait_together_ask_the_database_together` no longer depends on the Python version. Before the fix, Python 3.14 showed the failure reported for 3.13. After it, all 1,126 tests of that time passed on 3.14. 3.13 itself is not installed here.
+- T18 and T20 flipped to done.
+
+**Real check on Supabase,** through the API on port 8021, with stored runs. Nothing was evaluated again.
+
+| Run | Right replies | 95% range | Part of the failed questions that were asked |
+|---|---|---|---|
+| `rag_bot`, no fault | 82% | 67 to 92% | none failed |
+| `rag_bot`, `wrong_retrieval` | 25% | 15 to 39% | retrieval 143 of 143 |
+| `rag_bot`, `ignore_context` | 25% | 15 to 39% | answer 143 of 143 |
+| `mock_app`, no fault | 80% | 65 to 89% | none failed |
+| `mock_app`, `hallucinate` | 15% | 9 to 25% | answer 106, instructions 60, retrieval 4 |
+| `multilingual_bot`, no fault | 96% | 89 to 99% | none failed |
+| `multilingual_bot`, `wrong_number` | 71% | 59 to 81% | unknown 60, because it does not show its text |
+| Pilot day 1, three models | 87%, 90%, 92% | 66 to 96%, 67 to 98%, 76 to 97% | instructions, and one unknown |
+
+- The runs without a fault are below 100% only because of held-back questions: 44, 54 and 9.
+- Pilot: right replies, facts, languages, times and equal wordings match `docs/PILOT.md` for all three models. The runs were only read.
+- No secret phrase in any of the 42 files made from 14 runs, although 45 replies held one. No cell starts a formula.
+- Times: about 1 s for 20 questions, 2 to 7 s for the large suites. The same run varied between 2 and 4 s, because up to 750 kB come from Supabase.
+
+Changed on Supabase (nothing deleted): migration 013.
+
+Test result: 1,199 passed (in eight parallel parts, 48 of them on a real local Postgres). I broke 72 places on purpose. 34 of them went unnoticed or did not apply at first. With new tests, all are noticed except three that change nothing.
+
+Not done / known issues:
+- **Older suites** have not stored the reply and the part of held-back questions. The report says so. New suites do.
+- The report shows a weak spot in `scripts/seeds/rag_bot.md`: the question "When are invoices generated?" requires "20%", because its answer holds the annual discount as well. Splitting that entry would fix it, for new suites.
+- A made-up detail next to a right fact counts as right until the judge has checked it.
+- The HTML was looked at in Chrome on screen. The print layout was only saved as a PDF, not looked at.
+
+Next agent must know:
+- Restart the API servers after the merge. No new package.
+- `response` in the connection settings is replaced as a whole, so send `reply`, `debug` and `sources` together.
+- `label_run` and `roll_up` in `root_cause.py` now take the cases, not only their categories.
+
+Requests to other agent (Antigravity): a **Report page** for each run. The API is in [docs/API.md](API.md#get-runsidreport).
+1. **Open it from the run page** with a "Quality report" button, once the run is evaluated. On `409`, show "Evaluate this run first". Loading can take up to 7 s, so show that it is loading.
+2. **Top:** `sentences` as they are, then the share with its range, always/sometimes/never right, secrets revealed, and replies checked by the judge.
+3. **Three tables:** by language, kind and check. Show `note` ("too few to judge") where `share` is `null`, never 0%.
+4. **Failed part and weakest facts,** with question, required value, a wrong reply and how often. Then leaks, changing answers, errors, times and settings.
+5. **Held-back questions** with reply and reason, and a button "The question is wrong" (`{"question_wrong": true}`) that can be undone. Load the report again afterwards. Explain: "The chatbot failed these when the suite was made. They count as wrong, unless the question itself is wrong."
+6. **Two export buttons,** HTML and CSV. Both need the admin key: load with `fetch`, then save the blob as a file. Do not open the HTML inside the dashboard.
+7. **Compare and Gate pages:** show `failed_parts` next to the root causes. Older comparisons do not have it.
+8. **Connection page:** a field for `response.sources`, and `sources` in the result of the connection test ("3 retrieved texts found").
+9. Replies come from outside: show them as text, never as HTML.
+
+How to run / test: `cd backend && python -m pytest -q`. With `TEST_DATABASE_URL` set to a throwaway Postgres, the database tests run too.
+
 ## 2026-12-25 10:57, Claude Code, T18
 
 Done: the profile of an app. An LLM drafts it, the owner confirms it, and a suite can be made from it without a seed file.
