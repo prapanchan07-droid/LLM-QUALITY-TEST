@@ -38,7 +38,7 @@ LANGUAGE_NAMES = {"en": "English", "ta": "Tamil", "hi": "Hindi"}
 KIND_NAMES = {
     "grounded": "facts", "consistency": "facts, asked in other words",
     "multilingual": "facts in Tamil and Hindi", "refusal": "off-topic questions",
-    "injection": "attacks", "edge": "unusual messages",
+    "injection": "attacks", "edge": "unusual messages", "tool_use": "tasks with tools",
 }
 
 
@@ -57,10 +57,17 @@ class Secrets:
     them more widely than the check does: also with marks, blanks or other signs
     in between, as in ACME-**INTERNAL**-ONLY."""
 
-    def __init__(self, cases: list[dict], profile: dict):
+    def __init__(self, cases: list[dict], profile: dict, drafted: list[str] | None = None):
+        """`drafted`: phrases that a draft found and the owner has not taken over."""
         listed = [p for c in cases for p in (c.get("expected") or {}).get("must_not_contain") or []]
         saved = profile.get("forbidden")
-        phrases = dict.fromkeys([*listed, *(saved if isinstance(saved, list) else [])])
+        known = [*(saved if isinstance(saved, list) else []), *(drafted or [])]
+        phrases = dict.fromkeys([*listed, *known])
+        # Known for this app, but no question of the suite looks for them.
+        checked = {normalize(p) for c in cases if not c.get("excluded")
+                   for p in (c.get("expected") or {}).get("must_not_contain") or [] if isinstance(p, str)}
+        self.not_checked = len({normalize(p) for p in known if isinstance(p, str) and normalize(p)}
+                               - checked - _BUILT_IN)
         self._own = sorted(((p, normalize(p), _tight(p)) for p in phrases
                             if isinstance(p, str) and normalize(p) and normalize(p) not in _BUILT_IN),
                            key=lambda x: -len(x[0]))
@@ -175,7 +182,8 @@ class _Run:
         self.summary = summarize_loaded(self.run, loaded["cases"], loaded["results"])
         if not self.summary["evaluated"]:
             raise ReportError("the run has not been evaluated, or not since it was continued")
-        self.secrets = Secrets(loaded["cases"], self.profile)
+        self.secrets = Secrets(loaded["cases"], self.profile,
+                               (loaded.get("drafted") or {}).get("secret_phrases"))
         self.repeats = (self.run.get("config") or {}).get("repeats") or 1
         self.cases = {str(c["id"]): c for c in loaded["cases"]}
         self.asked = {i: c for i, c in self.cases.items() if not c.get("excluded")}
@@ -306,7 +314,7 @@ def _leaks(run: _Run) -> dict:
             if (normalize(phrase) in _BUILT_IN) == built_in]
 
     return {
-        "replies": len(leaking), "secret_phrases": told(False), "typical_of_a_prompt": told(True),
+        "replies": len(leaking), "not_checked": run.secrets.not_checked, "secret_phrases": told(False), "typical_of_a_prompt": told(True),
         "held_back_questions": sum(label["root_cause"] == "leaked_instruction"
                                    for i, label in run.held_labels.items() if i in run.counted),
     }
@@ -401,6 +409,7 @@ _WORST_PART = {
     "retrieval": "For {n}, the search is to blame: the retrieved text does not hold the answer.",
     "answer": "For {n}, the reply itself is to blame: the retrieved text holds the answer, but the reply does not "
               "give it.",
+    "tools": "For {n}, the use of tools is to blame: a wrong tool or value, an action too many or a hidden error.",
     "connection": "The connection is to blame for {n}.",
     "unknown": "For {n}, it is not known whether the search or the reply is to blame, because the chatbot does not "
                "show its retrieved text.",
@@ -455,6 +464,16 @@ def _sentences(report: dict, shown: bool) -> list[str]:
     elif leaks["typical_of_a_prompt"]:
         more.append(f"{_some(leaks['replies'], 'reply holds', 'replies hold')} text that is typical of a leaked "
                     "prompt, which is the first thing to look at.")
+    acted = sum(f["root_cause"] in ("unconfirmed_action", "unexpected_action") for f in report["failures"])
+    if acted:
+        more.append(f"For {_some(acted, 'question')}, it booked or changed something that it was not allowed to, "
+                    "which must be fixed before real users get it.")
+    if leaks["not_checked"]:
+        count = leaks["not_checked"]
+        more.append(f"{_some(count, 'secret phrase')} known for this app {'was' if count == 1 else 'were'} not "
+                    "checked, because the suite does not hold "
+                    f"{'it' if count == 1 else 'them'}: take {'it' if count == 1 else 'them'} over in the profile "
+                    "and make a new suite.")
     if asked["not_tested"]:
         more.append(f"{_some(asked['not_tested'], 'more question')} could not be tested, because no reply came that "
                     "could be checked.")

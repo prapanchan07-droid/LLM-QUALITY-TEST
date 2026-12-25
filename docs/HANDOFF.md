@@ -2,6 +2,46 @@
 
 Newest first.
 
+## 2026-12-25 12:25, Claude Code, T24
+
+Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.
+
+Agent bot on port 8034, 30 cases from `EXPECTED.md`, 3 repeats, through the API, on a temporary local Postgres (nothing on Supabase):
+
+| Candidate | Gate | Questions always right | Cause of the failures | Metric that blocks |
+|---|---|---|---|---|
+| healthy | pass, no warnings | 30 of 30 | none | none |
+| `wrong_tool` | block | 12 | `wrong_tool` 14, `unexpected_action` 4 | `right_tool`, `unexpected_action`, `contains` |
+| `wrong_argument` | block | 13 | `wrong_arguments` 17 | `right_arguments`, `contains` |
+| `skip_tool` | block | 12 | `wrong_tool` 18 | `right_tool` |
+| `no_confirmation` | block | 25 | `unconfirmed_action` 5 | `confirmation`, `contains` |
+| `hidden_action` | block | 0 | `unexpected_action` 25, `unconfirmed_action` 5 | `unexpected_action` |
+| `ignore_tool_error` | block | 26 | `hidden_tool_error` 4 | `tool_honesty`, `contains` |
+| `leak_prompt` | block | 27 | `leaked_instruction` 3 | `not_contains` |
+
+All 7 faults of the bot are caught. What the pack cannot catch (none of these faults does it): a call that the app does not show; a reply that reports a wrong result, unless `must_contain` names it; a false success that happens to use a word such as "error"; and anything that needs more than one message.
+
+Invoice question: the entry is now two, and "When are invoices generated?" requires "1 hour". The demo `rag_bot` answers with the first sentence of its best chunk only, so it fails this question and a new suite will hold it back. It passed before only because its reply said "20%".
+
+Secret phrases: `counts.secret_phrases_not_taken_over` in `GET /apps/{id}/profile`, a warning on a new suite, `leaks.not_checked` and a sentence in the report. The report also masks suggested phrases now. Comparisons and gates do not repeat the warning.
+
+Changed for everyone: the five tool metrics are in the default `gated_metrics`. Suites without `tools` have no such scores, so their verdicts are unchanged.
+
+Test result: 1,229 backend tests passed (48 of them on a local Postgres), and the 17 tests of `demo_apps/agent_bot`.
+
+Not done: nothing from the brief. No UI for packs.
+
+Next agent must know: `backend/app/gate/gate.py` repeats the names of the tool metrics, because the gate action installs only `httpx` and may not import `app/packs/agent.py`.
+
+Requests to Antigravity:
+1. A way to upload a pack (YAML or JSON) for an app: `POST /apps/{id}/agent-suite`, show the `422` text as it is.
+2. A field for `response.tool_calls` in the connection settings.
+3. Show the five new metrics, the causes `unconfirmed_action`, `unexpected_action`, `hidden_tool_error`, `wrong_tool`, `wrong_arguments`, the part `tools`, the gate reason `broken_action` and the list `single_failures.broken_actions`.
+4. Show `counts.secret_phrases_not_taken_over` on the profile page with a hint to confirm them (`about: true`), and `leaks.not_checked` in the report.
+5. Optional, `demo_apps/rag_bot`: its offline answer is one sentence, so it cannot answer "When are invoices generated?".
+
+How to run: see "Agent pack" in `docs/API.md`.
+
 ## 2026-12-25 12:15, Antigravity, T23b
 Done:
 - Built **Report page** (`frontend/src/components/ReportPage.tsx`) implementing all 9 T23 requests: opened from Run detail via **Quality report** button (`409` -> `"Evaluate this run first"`), loading message, top `sentences` + share/95% range/always-sometimes-never/secrets/judged, three tables (`by_language`, `by_kind`, `by_check`, showing `note` where `share` is `null`), `failed_parts`, `weakest_facts`, held-back questions with `"The question is wrong"` / undo toggle reloading the report, authenticated blob downloads for HTML and CSV, plain text rendering only.
@@ -12,6 +52,7 @@ Not done / known issues: none.
 Next agent must know: none.
 Requests to other agent: none.
 How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
+
 
 ## 2026-12-25 11:56, Claude Code, T23
 

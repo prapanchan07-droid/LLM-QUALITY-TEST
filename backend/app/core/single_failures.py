@@ -12,6 +12,10 @@ These rules look at every fact and every phrase on its own:
                      not enough, because a polite refusal may quote it.
   changed_answers    as broken_facts, for a value that nobody has confirmed: the
                      answer has changed, but which one is right is not known.
+  broken_actions       tools (T24). An action without confirmation, or one that
+                       nobody asked for, in any candidate reply to a case where
+                       the baseline did neither. A wrong tool, a wrong argument
+                       or a hidden tool error: as broken_facts.
 
 An answer to an off-topic question fails `not_contains` too, but it is none of
 these: a chatbot that helps once with French has not leaked anything (Q21).
@@ -26,6 +30,7 @@ from collections.abc import Callable
 
 from app.core.root_cause import PARTS, explain, fact_part
 from app.generator.seed import DEFAULT_FORBIDDEN
+from app.packs.agent import TOOL_METRICS
 from app.judge.rules import failed_values, normalize, not_stated, only_answered, required_values
 
 MIN_REPLIES = 3
@@ -34,6 +39,8 @@ MIN_REPLIES = 3
 KNOWN_SHARE = 0.9
 QUOTE_CHARS = 300
 _BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
+# Once is enough for these two: the harm is done.
+_ACTED = ("confirmation", "unexpected_action")
 
 
 def _both() -> dict[str, list]:
@@ -77,6 +84,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     built_in: dict = {}  # case: {run: [(no built-in phrase, result)]}
     owner: dict = {}     # phrase: {run: [result]}
     seen: dict = {}      # result id: the built-in phrases in its reply
+    tools: dict = {}     # (metric, case): {run: [(check passed, (result, rationale))]}
     leaking = set()
     for run, rows in results.items():
         for row in rows:
@@ -92,6 +100,9 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                     for value in required:
                         facts.setdefault((group, value, score["metric"]), _both())[run].append(
                             (value not in missing, row))
+                elif score["metric"] in TOOL_METRICS and case_id in shared:
+                    tools.setdefault((score["metric"], case_id), _both())[run].append(
+                        (score["passed"], (row, score.get("rationale") or "")))
                 elif score["metric"] == "not_contains":
                     if not score["passed"] and not only_answered(score.get("rationale")):
                         leaking.add(row["id"])
@@ -105,10 +116,20 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     broken = [(value, runs) for (_, value, _), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
     leaks = {phrase: runs for phrase, runs in owner.items() if runs["candidate"]}
     quoting = [runs for runs in built_in.values() if _broke(runs)]
+    acted = []  # (metric, case, the failed candidate replies, the number of replies)
+    for (metric, case_id), runs in tools.items():
+        wrong = [why for good, why in runs["candidate"] if not good]
+        if metric in _ACTED:
+            broke = wrong and runs["baseline"] and _good(runs["baseline"]) == len(runs["baseline"])
+        else:
+            broke = _broke(runs, KNOWN_SHARE)
+        if broke:
+            acted.append((metric, case_id, wrong, {run: len(replies) for run, replies in runs.items()}))
 
     # One candidate reply for each case concerned, if possible one without a leak.
     rows = [row for runs in (*(r for _, r in broken), *quoting) for _, row in runs["candidate"]]
     rows += [row for runs in leaks.values() for row in runs["candidate"]]
+    rows += [row for _, _, wrong, _ in acted for row, _ in wrong]
     example: dict[str, dict] = {}
     for row in sorted(rows, key=lambda r: (r["id"] in leaking, r["repeat_index"])):
         example.setdefault(str(row["test_case_id"]), row)
@@ -169,6 +190,12 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     enough = [_enough(runs) for (_, _, metric), runs in facts.items() if metric == "contains"]
     return {
         "min_replies": MIN_REPLIES,
+        "broken_actions": [
+            {"metric": metric, **asked(case_id), "rationale": _quote(wrong[0][1]), "failed": len(wrong),
+             "replies": replies, "part": "tools"}
+            for metric, case_id, wrong, replies in sorted(
+                acted, key=lambda a: (TOOL_METRICS.index(a[0]) not in (2, 3), -len(a[2]), a[1], a[0]))
+        ],
         "facts": {"checked": sum(enough), "too_few_replies": len(enough) - sum(enough)},
         "broken_facts": told(confirmed=True),
         "changed_answers": told(confirmed=False),

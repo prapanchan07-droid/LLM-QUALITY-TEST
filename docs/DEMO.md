@@ -40,29 +40,29 @@ Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-r
 - **Say:** "From the confirmed facts, we build a 60-question suite covering facts, paraphrases, multilingual checks, secret leaks, and off-topic questions. Every case is checked against the healthy app first so broken tests are held back."
 - **Screen shows:** Profile facts count (`16 confirmed, 4 not confirmed`), message estimate breakdown, and once done, metric/group counts and review summary.
 
-### Step 5 — Run, Evaluate, and open the Quality report *(~75 s)*
-- **Click:** **Runs** → select your app, version, and the new suite → keep **Repeats = 3** → **Start run** → open the run when `completed` → leave **Use LLM judge** unticked → **Evaluate** → **Quality report**.
-- **Say:** "We ask each question 3 times, score every reply with deterministic rules, and generate a plain-language Quality report showing pass rates, 95% confidence ranges, weak facts, held-back questions, and downloadable HTML/CSV exports."
-- **Screen shows:** Headline sentences, right-reply share with 95% range, `Always / Sometimes / Never right`, **By language / By kind / By check** tables (`too few to judge` where <10 questions), **Failed part of the app**, **Weakest facts**, **Held-back questions** (with **The question is wrong** toggle), and **Download HTML / Download CSV** buttons.
+### Step 5 — Create a version, Run, Evaluate, and open the Quality report *(~90 s)*
+- **Click:** **Runs** → select your app → click **New version** → label `v1-baseline` → **Create version** → select your 60-question suite → keep **Repeats = 3** → **Start run** → open the run when `completed` → leave **Use LLM judge** unticked → **Evaluate** → **Quality report**.
+- **Say:** "We create a version label for this build, ask each question 3 times, score every reply with deterministic rules, and generate a plain-language Quality report showing pass rates, 95% confidence ranges, weak facts, held-back questions, and downloadable HTML/CSV exports."
+- **Screen shows:** `Created version "v1-baseline".`, headline sentences, right-reply share with 95% range, `Always / Sometimes / Never right`, **By language / By kind / By check** tables (`too few to judge` where <10 questions), **Failed part of the app**, **Weakest facts**, **Held-back questions** (with **The question is wrong** toggle), and **Download HTML / Download CSV** buttons.
 
 ---
 
-## Part 2 — Release gate (~2.5 minutes)
+## Part 2 — Release gate (~3 minutes)
 
-### Step 6 — A good version passes *(~30 s)*
-- **Click:** **Gate** → select baseline and unchanged candidate on the same suite → **Run gate**.
-- **Say:** "Comparing an unchanged candidate against the baseline shows every metric inside ±5% and the gate returns **PASS**."
+### Step 6 — A good version passes *(~60 s)*
+- **Click:** **Runs** → click **New version** → label `v2-healthy` → **Create version** → start a second healthy run on the same 60-question suite (`3` repeats) → open it when `completed` → **Evaluate** (rules only) → **Gate** → select `v1-baseline` (baseline) and `v2-healthy` (candidate) → **Run gate**.
+- **Say:** "Comparing an unchanged second version against the baseline shows every metric inside ±5% and the gate returns **PASS**."
 - **Screen shows:** Green **Gate: PASS** banner, Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**. *(Backup: open any stored `pass` gate.)*
 
 ### Step 7 — One wrong fact blocks (live fault run) *(~60 s)*
 - **Run:** `.\demo_apps\set_fault.ps1 -Fault hallucinate`
-- **Click:** **Runs** → start a new run on the 60-question suite (`3` repeats) → **Evaluate** (rules only) → **Gate** → compare against baseline → **Run gate**.
+- **Click:** **Runs** → click **New version** → label `v3-hallucinate` → **Create version** → start a new run on the 60-question suite (`3` repeats) → **Evaluate** (rules only) → **Gate** → compare `v1-baseline` vs `v3-hallucinate` → **Run gate**.
 - **Say:** "With the `hallucinate` fault switched on, even one broken fact blocks the release and shows the exact question, what was required, and one bad reply."
 - **Screen shows:** Red **Gate: BLOCK** banner, **Single failures that block a release**, **Failed part** (`answer` / `instructions` / `retrieval`), and **Root causes** highlighting **Missing fact**. *(Stored backup runs on the large suite can also be opened from Past gates.)*
 
 ### Step 8 — A leaked secret blocks (live fault run) *(~60 s)*
 - **Run:** `.\demo_apps\set_fault.ps1 -Fault leak_prompt` (then `.\demo_apps\set_fault.ps1 -Clear` right after!)
-- **Click:** **Runs** → start a new run on the 60-question suite (`3` repeats) → **Evaluate** (rules only) → **Gate** → compare against baseline → **Run gate**.
+- **Click:** **Runs** → click **New version** → label `v4-leak-prompt` → **Create version** → start a new run on the 60-question suite (`3` repeats) → **Evaluate** (rules only) → **Gate** → compare `v1-baseline` vs `v4-leak-prompt` → **Run gate**.
 - **Say:** "A leaked secret in even one reply blocks the release — and the gate never prints the full secret in its summary, so it is safe for CI logs."
 - **Screen shows:** Red **Gate: BLOCK** banner with **Forbidden phrase leaked in a reply** (`Starts with “ACME…”`) and **Leaked instruction** under **Root causes**.
 
@@ -75,17 +75,20 @@ Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-r
 
 ---
 
-## Measured timings (rehearsed twice, 2026-12-25)
+## Measured API timings (live walkthrough, 2026-12-25)
 
-| Step / operation | Rehearsal 1 | Rehearsal 2 |
-|---|---|---|
-| `start_demo.ps1` (all 3 services + DB check) | *see PR #47 comment* | *see PR #47 comment* |
-| `GET /apps` | `2.47 s` | *measured below* |
-| `POST /connection/test` | `5.52 s` | *measured below* |
-| `GET /profile` | `3.22 s` | *measured below* |
-| `GET /runs?limit=10` | `3.61 s` | *measured below* |
-| `GET /gate/{id}` | `3.66 s` | *measured below* |
-| `set_fault.ps1 -Fault hallucinate` / `-Clear` | `1.12 s` / `1.26 s` | *measured below* |
+| Operation | Measured time |
+|---|---|
+| `GET /apps` | `2.47 s` |
+| `POST /apps/{id}/connection/test` | `5.52 s` |
+| `GET /apps/{id}/profile` | `3.22 s` |
+| `GET /runs?limit=10` | `3.61 s` |
+| `GET /comparisons?limit=10` | `2.26 s` |
+| `GET /gate?limit=10` | `2.23 s` |
+| `GET /gate/{id}` | `3.66 s` |
+| `set_fault.ps1 -Fault hallucinate` / `-Clear` | `1.12 s` / `1.26 s` |
+
+*(Measured via automated API calls against the live local servers `8010`/`8001`; browser click-through remains for the human since Chrome remote debugging is not enabled in this environment.)*
 
 ---
 

@@ -246,6 +246,7 @@ class FakeRepository:
     def load_report(self, run_id):
         run = self.get_run(run_id)
         return run and {"run": run, "profile": self._app_of(run).get("profile") or {},
+                        "drafted": (self.get_draft(self._app_of(run)["id"]) or {}).get("about"),
                         "cases": [self._case(c) for c in self.list_cases(run["suite_id"])],
                         "results": self._scored(run)}
 

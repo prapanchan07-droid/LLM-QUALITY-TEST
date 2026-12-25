@@ -77,10 +77,15 @@ def lookup(data: Any, path: str) -> Any:
     return data
 
 
+def response_path(part: str, *settings: dict | None) -> str | None:
+    """`response.<part>` of the first connection settings that have it."""
+    found = [((own or {}).get("response") or {}).get(part) for own in settings]
+    return next(filter(None, found), None)
+
+
 def sources_path(*settings: dict | None) -> str | None:
     """`response.sources` of the first connection settings that have it."""
-    found = [((own or {}).get("response") or {}).get("sources") for own in settings]
-    return next(filter(None, found), None)
+    return response_path("sources", *settings)
 
 
 def sources_in(response: dict, path: str | None) -> tuple[Any, bool]:

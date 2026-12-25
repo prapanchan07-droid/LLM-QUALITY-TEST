@@ -974,3 +974,20 @@ def test_a_suite_waits_for_a_draft_that_is_running(repo, app_id, counting, tmp_p
     with pytest.raises(GeneratorError, match="is being drafted: try again when that is done"):
         make(repo, app_id, counting, llm_client(tmp_path, knows_the_mock_app()), seed_text=None, allow_external_llm=True)
     assert counting.messages == [] and repo.get_draft(app_id)["status"] == "running"
+
+
+def test_a_suite_warns_about_secrets_that_were_not_taken_over(repo, app_id, mock_app):
+    repo.start_draft(app_id)
+    repo.finish_draft(app_id, about={"secret_phrases": ["OWL-55-HIDDEN"]})
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    platform_app.dependency_overrides[get_adapter_factory] = lambda: factory(mock_app)
+    try:
+        client = TestClient(platform_app)
+        started = client.post(f"/apps/{app_id}/generate-suite", json={"seed_text": MOCK_SEED, "use_llm": False})
+        suite = started.json()["suite_id"]
+        warnings = client.get(f"/suites/{suite}/generation").json()["metadata"]["warnings"]
+    finally:
+        platform_app.dependency_overrides.clear()
+    assert any("that are not checked: 1." in w for w in warnings)
+    assert "OWL-55" not in str(warnings)
+    assert not any("OWL-55-HIDDEN" in c["expected"]["must_not_contain"] for c in repo.list_cases(suite))

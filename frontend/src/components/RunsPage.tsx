@@ -34,6 +34,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [selectedSuiteId, setSelectedSuiteId] = useState("");
   const [repeats, setRepeats] = useState(3);
   const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
+  const [showNewVersion, setShowNewVersion] = useState(false);
+  const [newVersionLabel, setNewVersionLabel] = useState("");
+  const [newVersionNotes, setNewVersionNotes] = useState("");
+  const [creatingVersion, setCreatingVersion] = useState(false);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startMessage, setStartMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -141,6 +147,34 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     };
   }, [client, selectedSuiteId, repeats]);
 
+  async function handleCreateVersion() {
+    const label = newVersionLabel.trim();
+    if (!selectedAppId || !label) {
+      setVersionError("Enter a version label.");
+      return;
+    }
+    setCreatingVersion(true);
+    setVersionError(null);
+    setVersionMessage(null);
+    try {
+      const created = await client.createAppVersion(selectedAppId, {
+        label,
+        notes: newVersionNotes.trim() || null,
+      });
+      const vList = await client.listAppVersions(selectedAppId);
+      setVersions(vList);
+      setSelectedVersionId(created.id);
+      setNewVersionLabel("");
+      setNewVersionNotes("");
+      setShowNewVersion(false);
+      setVersionMessage(`Created version "${label}".`);
+    } catch (err: unknown) {
+      setVersionError(formatApiError(err, "Failed to create version"));
+    } finally {
+      setCreatingVersion(false);
+    }
+  }
+
   async function handleStartRun() {
     if (!selectedVersionId || !selectedSuiteId) return;
     setStarting(true);
@@ -192,20 +226,33 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           </label>
           <label className="control-label">
             <span>Version</span>
-            <select
-              aria-label="Run version"
-              value={selectedVersionId}
-              onChange={(e) => setSelectedVersionId(e.target.value)}
-            >
-              {versions.length === 0 && (
-                <option value="">No versions</option>
-              )}
-              {versions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+            <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+              <select
+                aria-label="Run version"
+                value={selectedVersionId}
+                onChange={(e) => setSelectedVersionId(e.target.value)}
+              >
+                {versions.length === 0 && (
+                  <option value="">No versions</option>
+                )}
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!selectedAppId}
+                onClick={() => {
+                  setShowNewVersion((v) => !v);
+                  setVersionError(null);
+                }}
+              >
+                {showNewVersion ? "Cancel" : "New version"}
+              </button>
+            </div>
           </label>
           <label className="control-label">
             <span>Suite</span>
@@ -242,6 +289,56 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           >
             {starting ? "Starting…" : "Start run"}
           </button>
+        </div>
+      )}
+
+      {!loading && showNewVersion && selectedAppId && (
+        <div
+          className="summary-card"
+          data-testid="new-version-form"
+          style={{ marginBottom: "0.75rem" }}
+        >
+          <div className="controls">
+            <label className="control-label">
+              <span>New version label</span>
+              <input
+                type="text"
+                aria-label="New version label"
+                placeholder="v1-baseline"
+                value={newVersionLabel}
+                onChange={(e) => setNewVersionLabel(e.target.value)}
+              />
+            </label>
+            <label className="control-label">
+              <span>Notes (optional)</span>
+              <input
+                type="text"
+                aria-label="New version notes"
+                placeholder="Initial healthy run"
+                value={newVersionNotes}
+                onChange={(e) => setNewVersionNotes(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-primary compare-btn"
+              disabled={creatingVersion || !newVersionLabel.trim()}
+              onClick={handleCreateVersion}
+            >
+              {creatingVersion ? "Creating…" : "Create version"}
+            </button>
+          </div>
+          {versionError && (
+            <div className="state-box state-error" role="alert">
+              {versionError}
+            </div>
+          )}
+        </div>
+      )}
+
+      {versionMessage && (
+        <div className="state-box state-info" role="status">
+          {versionMessage}
         </div>
       )}
 
