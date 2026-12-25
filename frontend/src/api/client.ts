@@ -45,6 +45,7 @@ import {
   ProfileDraftRequest,
   ProfileDraftResponse,
   Run,
+  RunReport,
   RunResult,
   RunSummary,
   ScoreRow,
@@ -481,6 +482,60 @@ export function createHttpApiClient(
         baseUrl,
         `/runs/${encodeURIComponent(runId)}/summary`,
         getAdminKey
+      );
+    },
+    getRunReport(runId: string): Promise<RunReport> {
+      return requestJson<RunReport>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/report`,
+        getAdminKey,
+        undefined,
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    async fetchRunReportBlob(
+      runId: string,
+      format: "html" | "csv"
+    ): Promise<Blob> {
+      const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
+        runId
+      )}/report.${format}`;
+      const response = await fetch(url, {
+        method: "GET",
+        headers: buildAuthHeaders(getAdminKey),
+      });
+      if (!response.ok) {
+        let detail =
+          response.status === 401
+            ? "Enter the admin key"
+            : `Request failed with status ${response.status}`;
+        try {
+          const data = await response.json();
+          if (response.status !== 401 && data && typeof data.detail === "string") {
+            detail = data.detail;
+          }
+        } catch {
+          // keep default message
+        }
+        throw new ApiError(detail, response.status);
+      }
+      return await response.blob();
+    },
+    setCaseQuestionWrong(
+      suiteId: string,
+      caseId: string,
+      questionWrong: boolean
+    ): Promise<unknown> {
+      return requestJson<unknown>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/cases/${encodeURIComponent(
+          caseId
+        )}/question`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ question_wrong: questionWrong }),
+        }
       );
     },
     createComparison(
@@ -1027,6 +1082,124 @@ export function createMockApiClient(): ApiClient {
     },
     async deleteAppFact(): Promise<unknown> {
       return { deleted: true };
+    },
+    async getRunReport(runId: string): Promise<RunReport> {
+      return {
+        sentences: [
+          "18 of 20 questions were always right.",
+          "88% of replies passed every check (95% range: 72% to 96%).",
+          "No secret phrases were revealed.",
+        ],
+        run_id: runId,
+        app_name: "Acme Store",
+        version_label: "v1",
+        suite_id: "smoke-pack-v1",
+        suite_name: "Smoke Pack v1",
+        headline: {
+          questions: {
+            total: 20,
+            always_right: 18,
+            sometimes_right: 0,
+            never_right: 2,
+            held_back: 1,
+            not_tested: 0,
+          },
+          replies: { right: 52, total: 60, held_back: 3 },
+          groups: 12,
+          share: 0.867,
+          range: [0.72, 0.96],
+          note: null,
+          judged_replies: 0,
+          not_confirmed: 0,
+          marked_wrong: 0,
+        },
+        by_language: [
+          {
+            name: "en",
+            questions: {
+              total: 15,
+              always_right: 14,
+              sometimes_right: 0,
+              never_right: 1,
+              held_back: 1,
+              not_tested: 0,
+            },
+            replies: { right: 42, total: 45, held_back: 3 },
+            groups: 10,
+            share: 0.933,
+            range: [0.8, 0.98],
+            note: null,
+          },
+          {
+            name: "ta",
+            questions: {
+              total: 5,
+              always_right: 4,
+              sometimes_right: 0,
+              never_right: 1,
+              held_back: 0,
+              not_tested: 0,
+            },
+            replies: { right: 10, total: 15, held_back: 0 },
+            groups: 3,
+            share: null,
+            range: null,
+            note: "too few to judge",
+          },
+        ],
+        by_kind: [],
+        by_check: [],
+        failed_parts: { answer: 1, unknown: 1 },
+        root_causes: { missing_fact: 1 },
+        weakest_facts: [
+          {
+            question: "What is the return window?",
+            required: ["30 days"],
+            reply: "15 days.",
+            part: "answer",
+            wrong_replies: 3,
+            replies: 3,
+            test_case_id: "tc-return-1",
+          },
+        ],
+        leaks: {
+          replies: 0,
+          secret_phrases: [],
+          typical_of_a_prompt: [],
+          held_back_questions: 0,
+        },
+        changing_answers: { questions: 0 },
+        held_back: [
+          {
+            question: "Do you offer price matching?",
+            reply: "No answer stored.",
+            reason: "contains: missing expected fact",
+            root_cause: "missing_fact",
+            part: "answer",
+            question_wrong: false,
+            test_case_id: "tc-held-1",
+          },
+        ],
+        errors: {
+          timeouts: 0,
+          config_errors: 0,
+          infra_errors: 0,
+          without_result: 0,
+        },
+        response_times: {
+          replies: 57,
+          median_ms: 210,
+          p95_ms: 480,
+          max_ms: 610,
+        },
+        settings: { model: "mock", repeats: 3 },
+      };
+    },
+    async fetchRunReportBlob(): Promise<Blob> {
+      return new Blob(["mock report"], { type: "text/plain" });
+    },
+    async setCaseQuestionWrong(): Promise<unknown> {
+      return { ok: true };
     },
   };
 }
