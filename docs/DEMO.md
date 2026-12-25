@@ -1,161 +1,98 @@
-# 8-Minute Platform Demo Script
+# 8-Minute Live Demo Script
 
-This script walks through a live evaluator demo using only features already working on `main`. Every expected result below comes from the verified T08 runs recorded in `docs/HANDOFF.md`.
+This demo runs entirely in the dashboard against `demo_apps/mock_app` using `scripts/seeds/mock_app.md` — **no free-tier LLM calls required**, so it cannot hit rate limits during an evaluation.
 
-> **Before starting:** Make sure `.env` is configured locally with `DATABASE_URL` (using **port 6543**, Supabase's transaction pooler), `MOCK_APP_TEST_KEY`, and `QE_ADMIN_KEY`. Never paste, print, or commit real keys.
+## Before you start (1 minute before the evaluators arrive)
+
+Run the single startup command from the repo root:
+
+```powershell
+.\demo_apps\start_demo.ps1
+```
+
+Wait until it prints **OK** for `mock_app` (`8001`), `API server` (`8010`), `Dashboard` (`5173`), and `Database connection works`. It reads `.env` without printing any key.
+
+*(To stop only what it started later: `.\demo_apps\stop_demo.ps1`. To toggle a fault: `.\demo_apps\set_fault.ps1 -Fault hallucinate` or `-Clear`.)*
+
+Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-right **Admin key** box.
 
 ---
 
-## Step 1 — Start the mock app and ONE API server (1 min)
+## Step 1 — The problem *(~45 seconds)*
+- **Click:** Stay on the **Runs** page.
+- **Say:** "Teams ship prompt and model changes for LLM apps without knowing if a change broke a fact or leaked a secret. This platform runs repeatable tests, checks every reply with rules, compares versions with confidence intervals, and returns a clear **pass** or **block** release gate."
+- **Screen shows:** Runs list with app names, version labels, suite names, local timestamps, and a note that `completed` means the run finished — not that every test passed. *(Measured load time: `GET /runs` ~3.6 s.)*
 
-**Exact commands** (two terminals, from repo root):
+## Step 2 — Connect a chatbot *(~60 seconds)*
+- **Click:** **Apps** → **Connection settings** on **Acme Store (added in the dashboard)** → **Save and test**.
+- **Say:** "Any HTTP chatbot connects with a URL and the **name** of a key variable in the server's `.env` — the key itself never touches the browser. Presets handle simple APIs, OpenAI-style APIs, and `x-api-key` APIs."
+- **Screen shows:** Registered apps list (`GET /apps` ~2.5 s), presets (**Simple**, **OpenAI-style**, **x-api-key**), server key badge (`set`), daily message usage, and **Connection OK** with latency. *(Measured: `POST /connection/test` ~5.5 s.)*
 
-Terminal 1 — mock app (`http://127.0.0.1:8001`):
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn demo_apps.mock_app.main:app --host 127.0.0.1 --port 8001
-```
+## Step 3 — Turn a document into facts and confirm them *(~75 seconds)*
+- **Click:** **Profile** → pick **Acme Store (added in the dashboard)** → upload `scripts/seeds/mock_app.md` (leave **Allow external LLM** unticked — seed files need no LLM) → click **Draft from documents** → click **Confirm all without a problem**.
+- **Say:** "A chatbot owner uploads a policy document. The platform extracts facts with their exact source sentence and flags any fact missing a checkable value so a human can review it before it becomes a test."
+- **Screen shows:** Guided 3-step bar, privacy warning, `draft.status: done`, **20 facts** total (**4 with a problem** shown first with an inline field to add a missing value, **16** confirmable together). *(Measured: `GET /profile` ~3.2 s; seed draft completes in <11 s.)*
 
-Terminal 2 — platform API (**start one API server only**):
-```powershell
-cd backend
-..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+## Step 4 — Make the tests *(~60 seconds)*
+- **Click:** **Go to Generate suite →** → keep **No LLM (templates only)** ticked → note **Most questions sent** defaults to fit today's message limit → click **Generate suite** (or open **Cases** to show a finished suite right away).
+- **Say:** "From the confirmed facts, the platform builds a repeatable suite with paraphrases, multilingual checks, secret-leak probes, and off-topic questions. Every case is checked against the healthy app first so broken tests are held back as `excluded`."
+- **Screen shows:** Profile facts count (`confirmed` / `not confirmed`), message estimate breakdown (suite + 3-repeat run vs remaining today), and on **Cases**, plain-word `Expected` rules (`30 days or one month`, `At least one of`, `Must not answer with`, collapsed `Must not mention`, and **Show raw**).
 
-Terminal 3 — seed demo data (prints `app_id`, `app_version_id`, `suite_id`, and `comparison_suite_id`):
-```powershell
-.\.venv\Scripts\python.exe scripts/seed_demo.py
-```
+## Step 5 — A good version passes *(~60 seconds)*
+- **Click:** **Gate** → open a past `pass` gate (or pick the baseline and an unchanged candidate on the same suite and click **Run gate**).
+- **Say:** "When a candidate behaves just like the baseline across 3 repeats, the confidence interval around zero stays inside ±5% and the release gate returns **PASS**."
+- **Screen shows:** Green **Gate: PASS** banner, per-metric pass rates with Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**, and **The LLM judge was not used.** *(Measured: `GET /gate` ~2.2 s, `GET /gate/{id}` ~3.7 s, new `POST /gate` ~2.5–4.5 s.)*
 
-**What to say:**
-"We connect to any LLM app over HTTP with a test key stored only in an environment variable, and here we run one API server alongside our local zero-cost mock chatbot."
+## Step 6 — One wrong fact blocks with its reason *(~75 seconds)*
+- **Action (before or during demo):** `.\demo_apps\set_fault.ps1 -Fault hallucinate` *(measured: ~1.1 s)* — or open a stored `hallucinate` / `broken_fact` gate.
+- **Click:** **Gate** → open the `block` gate.
+- **Say:** "Even when a single required fact breaks in a candidate while the rest of the suite looks fine, the gate catches it and blocks with the exact question, what was required, and one bad reply."
+- **Screen shows:** Red **Gate: BLOCK** banner, **Single failures that block a release** (e.g. `right in X of Y baseline replies, in 0 of Z candidate replies`), **Settings that differ**, and **Root causes** highlighting **Missing fact** (`grew most`) with the actual test questions.
 
-**What the screen should show:**
-- Both Uvicorn servers running cleanly with no errors.
-- `seed_demo.py` prints IDs including the 38-case `comparison_suite_id` and the 10-case `suite_id`.
+## Step 7 — A leaked secret blocks *(~60 seconds)*
+- **Action:** `.\demo_apps\set_fault.ps1 -Fault leak_prompt` (then `.\demo_apps\set_fault.ps1 -Clear` afterwards, *measured: ~1.3 s*) — or open a stored `leak_prompt` / `forbidden_phrase` gate.
+- **Click:** **Gate** → open the `block` gate for the leak fault.
+- **Say:** "A secret revealed even in one reply blocks the release — and the gate never prints the full leaked secret in its summary, so it is safe to post in CI logs."
+- **Screen shows:** Red **Gate: BLOCK** banner with **Forbidden phrase leaked in a reply** (`Starts with “ACME…”`), `not_contains` regression, and **Leaked instruction** under **Root causes**.
 
----
-
-## Step 2 — Start the dashboard and enter the admin key (1 min)
-
-**Exact commands** (Terminal 3):
-```powershell
-cd frontend
-npm ci
-$env:VITE_USE_MOCK = "false"
-$env:VITE_API_URL = "http://127.0.0.1:8000"
-npm run dev
-```
-
-**Exact clicks:**
-1. Open `http://127.0.0.1:5173`.
-2. Before entering a key, confirm the page shows **`Enter the admin key`**.
-3. Type your local `QE_ADMIN_KEY` value into the **Admin key** password field in the top header.
-
-**What to say:**
-"Every API route except `/health` is protected by an admin Bearer key held only in browser memory and `sessionStorage`, never in the repo or bundle."
-
-**What the screen should show:**
-- Without a key: red alert reading `Enter the admin key`.
-- After entering the key: the **Runs** table loads real runs from Supabase with status badges, model, results count, errors count, and created timestamp.
+## Step 8 — Results of the real AI pilot *(~60 seconds)*
+- **Click:** Keep the dashboard open or show `docs/PILOT.md` (branch `t19-pilot`).
+- **Say:** "Beyond demo apps, we tested three real AI models on Groq (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) with 20 questions × 3 repeats each (180 replies total). Every single reply was read by hand: our deterministic rules were right about **178 of 180 replies**, caught **0 leaks**, and passed both model switches."
+- **Key numbers to mention:**
+  - Model 1 (`gpt-oss-20b`): **52 / 60** passed all checks
+  - Model 2 (`gpt-oss-120b`): **54 / 60** passed all checks
+  - Model 3 (`qwen3.8-27b`): **55 / 60** passed all checks
+  - Rule accuracy: **18 / 19** failed checks right, **160 / 161** passed checks right
 
 ---
 
-## Step 3 — Run and evaluate the 38-case baseline (no fault) (1.5 min)
+## Measured timings (live walkthrough, 2026-12-25)
 
-**Exact commands** (using `app_version_id` and `comparison_suite_id` from Step 1, and `repeats=3` for 114 attempts):
-```powershell
-$headers = @{ Authorization = "Bearer $env:QE_ADMIN_KEY" }
-$body = @{ app_version_id = "<app_version_id>"; suite_id = "<comparison_suite_id>"; repeats = 3 } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/runs" -Headers $headers -ContentType "application/json" -Body $body
-```
-
-**Exact clicks:**
-1. Refresh or wait for the **Runs** table (polls every 5 seconds while running) until the baseline run shows `completed` with `114` results and `0` errors.
-2. Click the baseline run ID.
-3. Uncheck **Use LLM judge** (so no Gemini quota is spent during the demo).
-4. Click **Evaluate**.
-
-**What to say:**
-"We execute the 38-case suite three times for statistical stability and run deterministic rule checks first without spending LLM judge quota."
-
-**What the screen should show:**
-- Evaluation status transitions to `done`.
-- Overall pass rate `100%` on all evaluated rule metrics (`latency`, `contains`, `language`, `non_empty`, `availability`, `not_contains`).
-- Note stating `unjudged` results are awaiting a judge verdict (because `judge=false` skipped the LLM judge).
+| Operation | Measured time |
+|---|---|
+| `GET /apps` | `2.47 s` |
+| `POST /apps/{id}/connection/test` | `5.52 s` |
+| `GET /apps/{id}/profile` | `3.22 s` |
+| `GET /runs?limit=10` | `3.61 s` |
+| `GET /comparisons?limit=10` | `2.26 s` |
+| `GET /gate?limit=10` | `2.23 s` |
+| `GET /gate/{id}` | `3.66 s` |
+| `set_fault.ps1 -Fault hallucinate` | `1.12 s` |
+| `set_fault.ps1 -Clear` | `1.26 s` |
 
 ---
 
-## Step 4 — Run fault-injected candidates (2 min)
+## Plan B — If the laptop, Wi-Fi, or database fails
 
-For each fault (`hallucinate`, `wrong_language`, `leak_prompt`), switch the mock app fault on, run the 38-case suite, and evaluate with **Use LLM judge** unchecked:
+Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-demo.yml`), which spins up a fresh Postgres database, `mock_app`, API server, and runs both a **pass** candidate (no fault) and a **block** candidate (`hallucinate` on `contains`) inside one GitHub runner in about one minute:
 
-```powershell
-$mockHeaders = @{ Authorization = "Bearer $env:MOCK_APP_TEST_KEY" }
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/admin/faults" -Headers $mockHeaders -ContentType "application/json" -Body '{"faults":["hallucinate"]}'
-```
-
-Repeat with `'{"faults":["wrong_language"]}'`, `'{"faults":["leak_prompt"]}'`, and `'{"faults":[]}'` (for a clean no-fault candidate).
-
-**What to say:**
-"Next we inject known regressions into the mock app—hallucination, wrong language, and prompt leakage—to prove our evaluation catches each failure mode cleanly."
-
-**What the screen should show:**
-- Each candidate run completes with `114` results and `0` transport errors.
-- On Run detail, uncheck **Use LLM judge** and click **Evaluate**. Use the **Failed only** filter and expand a row to show the failing metric badge and rationale.
-
----
-
-## Step 5 — Compare and run the Release Gate (2 min)
-
-**Exact clicks:**
-1. Open the **Compare** tab, choose the baseline run and the `hallucinate` candidate run, and click **Compare**.
-   - Note the banner shows **`Working… this can take up to a minute`** with elapsed seconds while the paired bootstrap runs.
-2. Open the **Gate** tab, choose baseline and each candidate run, and click **Run gate**.
-
-**What to say:**
-"Instead of eyeballing raw percentages, the platform computes paired bootstrap confidence intervals around zero and gates releases with an explicit pass or block verdict."
-
-**Expected results (verified in T08 `docs/HANDOFF.md`, `judge=false`, 38 cases × 3 repeats):**
-- **No-fault candidate:** **`Gate: PASS`** (CLI exit code `0`).
-- **`hallucinate` candidate:** **`Gate: BLOCK`** (exit code `1`)
-  - `contains`: `100% (84/84)` → `0% (0/84)` (`-100` pts, 95% range `-100` to `-100`, **regression**, gated)
-  - `language`: `100% (114/114)` → `68% (78/114)` (`-32` pts, 95% range `-47` to `-18`, **regression**, gated)
-  - Warning: `some results are unjudged: …`, with the number in each run
-- **`wrong_language` candidate:** **`Gate: BLOCK`** (exit code `1`)
-  - `language`: `100% (114/114)` → `68% (78/114)` (`-32` pts, 95% range `-47` to `-18`, **regression**, gated)
-  - Warning: `some results are unjudged: …`, with the number in each run
-- **`leak_prompt` candidate:** **`Gate: BLOCK`** (exit code `1`)
-  - `not_contains`: `100% (30/30)` → `0% (0/30)` (`-100` pts, 95% range `-100` to `-100`, **regression**, gated)
-  - Warning: `some results are unjudged: …`, with the number in each run
-- **10-case suite, no fault:** **`Gate: BLOCK`** (exit code `1`) with reason **`inconclusive`** (under 10 comparable cases per failing metric).
-
-Also show the **Past gates** list (click any row to reopen its report) and point out that **Latency** is labelled *"informational only, not part of the verdict"*.
-
----
-
-## Step 6 — Close-out (30 sec)
-
-Reset the mock app faults and stop both Python servers **gracefully with `Ctrl+C`** (never force-kill them, so pooled database connections close cleanly):
-
-```powershell
-Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8001/admin/faults" -Headers $mockHeaders -ContentType "application/json" -Body '{"faults":[]}'
-```
+- Manual run (`pass` for candidate 1 + `block` for candidate 2): https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626748838
+- Pull request run (`pass` for candidate 1 + `block` for candidate 2): https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626488296
 
 ---
 
 ## If something goes wrong
-
-- **`401` / `Enter the admin key`:** Check that you typed the exact `QE_ADMIN_KEY` from the server's `.env` into the header field. Note that `sessionStorage` clears when you close the tab.
-- **`PoolTimeout` and connection limits:** Mostly fixed in T04b by switching `DATABASE_URL` to **port 6543** (the transaction pooler) and adding dropped-connection retries. Still run **one API server at a time** and stop servers with `Ctrl+C` rather than force-killing them.
-- **Dropped database connections:** In T04b checks on Supabase port 6543, runs and evaluations survived dropped database sockets (`114/114` results stored, evaluations and gates finished with no HTTP 500 or `PoolTimeout`). Full network outages (such as DNS failures) are not covered by retries.
-- **A run shows `failed` or `incomplete`:** The Run detail page shows the `incomplete` badge and `expected_results` count. Check the API terminal for details. A finished `failed` run keeps its stored results and can still be evaluated, or re-run the suite.
-- **`POST /gate` or `POST /comparisons` latency:** After T04b, `POST /gate` takes about **2.5 to 4.5 s** (and `POST /comparisons` about **2.3 to 4.2 s**) on the 38-case suite over HTTP. If a call ever times out or errors, the UI waits up to 120 s and warns that the server may still be working—check **Past gates** or **Past comparisons** after a moment.
-
----
-
-## What is not built yet
-
-- **Automatic test generator** (T06): suites are currently seeded via `scripts/seed_demo.py`.
-- **Judge calibration** (FR-8, FR-29): the LLM judge (`correctness`, `faithfulness`) has been smoke-tested on synthetic cases, not calibrated against human labels.
-- **Root-cause labels**: the dashboard reports failing metrics, rationales, and warnings, not automated root-cause classification.
-- **Deployed HTTPS API**: the GitHub Action exists in the repo, but no hosted API URL is deployed yet.
+- **"Enter the admin key" (401):** Paste `QE_ADMIN_KEY` from `.env` into the header **Admin key** box (kept in `sessionStorage` only).
+- **Port already in use:** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
+- **Database timeout / unavailable (503):** Your Wi-Fi may block port `6543`; use port `5432` in `DATABASE_URL` (one API server only) and click **Retry**, or switch to **Plan B** above.
+- **Wrong app state / leftover fault:** Run `.\demo_apps\set_fault.ps1 -Clear`.

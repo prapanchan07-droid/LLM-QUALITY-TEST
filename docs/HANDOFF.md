@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-25 11:25, Antigravity, T22
+Done:
+- Merged **PR #43** (`e8bb489`, T21 `agent_bot`) and **PR #46** (`823f695`, T18b Profile page) after CI passed.
+- Created `demo_apps/start_demo.ps1`, `demo_apps/stop_demo.ps1`, and `demo_apps/set_fault.ps1` (never print any key; track only PIDs started by `start_demo.ps1`).
+- Rewrote `docs/DEMO.md` as an 8-minute dashboard demo using `scripts/seeds/mock_app.md` (no LLM calls), real pilot results from `docs/PILOT.md` (`t19-pilot`: 178/180 replies right), Plan B links to `gate-demo.yml` runs, and real measured step timings (`GET /apps` 2.47s, `POST /connection/test` 5.52s, `GET /profile` 3.22s, `GET /runs` 3.61s, `GET /comparisons` 2.26s, `GET /gate` 2.23s, `GET /gate/{id}` 3.66s, `set_fault` 1.12s, `clear_fault` 1.26s).
+- Verified `set_fault.ps1 -Clear` against `mock_app` (`8001`). Did not touch `"Acme Store support (pilot)"`.
+- Updated `docs/STATUS.md` (`T18b` -> `done`, `T22` -> `review`) and `docs/tasks/T22.md`.
+Not done / known issues: PR opened via `gh pr create --fill --base main`; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `.\demo_apps\start_demo.ps1`, `.\demo_apps\set_fault.ps1 -Fault hallucinate`, `.\demo_apps\set_fault.ps1 -Clear`, `.\demo_apps\stop_demo.ps1`. New env vars: none.
+
 ## 2026-12-25 11:21, Antigravity, T18b
 Done:
 - Built **Profile page** (`frontend/src/components/ProfilePage.tsx`) + **Profile** nav tab implementing all 9 T18 requests: 3-step stepper, always-visible privacy warning, `content_base64` file picker (up to 20 files, 5 MB each) + `system_prompt` + `tools`, `discovery=true` estimate, 5 s polling while drafting + report warnings/incomplete/dropped facts, problem-first facts with inline missing-value input + confirm/change/delete + `Confirm all without a problem` (`left_out`), `about` fields + `suggestions` take-over button, confirm explanation.
