@@ -33,6 +33,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [selectedSuiteId, setSelectedSuiteId] = useState("");
   const [repeats, setRepeats] = useState(3);
+  const [runModel, setRunModel] = useState("");
+  const [runPromptVersion, setRunPromptVersion] = useState("");
   const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
   const [showNewVersion, setShowNewVersion] = useState(false);
   const [newVersionLabel, setNewVersionLabel] = useState("");
@@ -181,10 +183,16 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     setStartMessage(null);
     setError(null);
     try {
+      const config: Record<string, unknown> = {};
+      if (runModel.trim()) config.model = runModel.trim();
+      if (runPromptVersion.trim()) {
+        config.prompt_version = runPromptVersion.trim();
+      }
       const created = await client.createRun({
         app_version_id: selectedVersionId,
         suite_id: selectedSuiteId,
         repeats,
+        ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       setStartMessage(`Started run ${created.id} (${created.status}).`);
       const refreshed = await client.listRuns();
@@ -270,15 +278,56 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
             </select>
           </label>
           <label className="control-label">
-            <span>Repeats (3 recommended for gates)</span>
+            <span>Repeats</span>
+            <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+              <input
+                type="number"
+                aria-label="Repeats"
+                min={1}
+                max={20}
+                value={repeats}
+                onChange={(e) =>
+                  setRepeats(Math.max(1, Number(e.target.value) || 1))
+                }
+                style={{ width: "4.5rem" }}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRepeats(3)}
+              >
+                3
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRepeats(5)}
+              >
+                5
+              </button>
+            </div>
+            <span className="muted small-note">
+              3 recommended (default). 5 sends more messages.
+            </span>
+          </label>
+          <label className="control-label">
+            <span>Model (optional)</span>
             <input
-              type="number"
-              aria-label="Repeats"
-              min={1}
-              max={20}
-              value={repeats}
-              onChange={(e) => setRepeats(Math.max(1, Number(e.target.value) || 1))}
-              style={{ width: "5.5rem" }}
+              type="text"
+              aria-label="Run model"
+              placeholder="e.g. gpt-4o-mini"
+              value={runModel}
+              onChange={(e) => setRunModel(e.target.value)}
+            />
+          </label>
+          <label className="control-label">
+            <span>Prompt version (optional)</span>
+            <input
+              type="text"
+              aria-label="Run prompt version"
+              placeholder="e.g. v2-concise"
+              value={runPromptVersion}
+              onChange={(e) => setRunPromptVersion(e.target.value)}
             />
           </label>
           <button

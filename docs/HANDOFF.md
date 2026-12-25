@@ -2,6 +2,28 @@
 
 Newest first.
 
+## 2026-12-25 13:45, Antigravity, T25
+
+Done:
+- **Profile page (`frontend/src/components/ProfilePage.tsx`):** Added an inline **Add a fact** form (`POST /apps/{id}/profile/facts`) supporting question, answer, optional required values (`;` / `|` syntax via existing `parseRequiredInput`), optional language (`en`/`ta`/`hi`), and confirmed checkbox (default `true`). Displays `422` errors verbatim next to the form.
+- **Gate page (`frontend/src/components/GatePage.tsx`):** Added an optional collapsible **Gate settings** section matching `backend/app/gate/gate.py` `DEFAULT_POLICY` (`min_effect`, `confidence`, `min_judged_cases`, `max_infra_error_rate`, `max_new_flaky_rate`, and all nine `on_*` actions). Validates ranges client-side, omits `policy` entirely when unchanged, sends only changed keys when modified, and displays a collapsible **Gate settings used** JSON block from `selected.policy`.
+- **Runs page (`frontend/src/components/RunsPage.tsx`):** Added optional **Model** and **Prompt version** fields sent inside `config: { model?, prompt_version? }` when non-empty. Kept `repeats` defaulting to `3` with quick `3` / `5` buttons and a note that `5` sends more messages.
+- **README (`README.md`):** Updated **What is not built yet** from `docs/REQUIREMENTS.md` and `docs/STATUS.md` (removed `T12`, noted `agent_bot` and 6 CI jobs, listed remaining gaps accurately).
+- Added Vitest tests in `frontend/src/test/DashboardGapsT25.test.tsx`.
+- No LLM calls, did not build the judge permission screen (backend first), did not touch `backend/` or the pilot app.
+
+Not done / known issues:
+- PR for `t25-dashboard-gaps` is open for review and not merged.
+
+Next agent must know:
+- All requested dashboard gaps from `docs/REQUIREMENTS.md` map directly to existing backend routes; no API changes were needed.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-25 13:23, Antigravity, agentPack YAML parser fix
 
 Done:

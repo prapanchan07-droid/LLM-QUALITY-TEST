@@ -313,6 +313,14 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
   const [languagesText, setLanguagesText] = useState("");
   const [offTopic, setOffTopic] = useState("refuse");
   const [newSecretPhrase, setNewSecretPhrase] = useState("");
+  const [showAddFact, setShowAddFact] = useState(false);
+  const [newFactQuestion, setNewFactQuestion] = useState("");
+  const [newFactAnswer, setNewFactAnswer] = useState("");
+  const [newFactRequired, setNewFactRequired] = useState("");
+  const [newFactLanguage, setNewFactLanguage] = useState("");
+  const [newFactConfirmed, setNewFactConfirmed] = useState(true);
+  const [addingFact, setAddingFact] = useState(false);
+  const [addFactError, setAddFactError] = useState<string | null>(null);
   const [savingAbout, setSavingAbout] = useState(false);
 
   const loadApps = useCallback(async () => {
@@ -415,6 +423,44 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
     }
     setError(null);
     setFiles(selected);
+  }
+
+  async function handleAddFact(e: FormEvent) {
+    e.preventDefault();
+    if (!appId) return;
+    const question = newFactQuestion.trim();
+    const answer = newFactAnswer.trim();
+    if (!question || !answer) {
+      setAddFactError("Enter both a question and an answer.");
+      return;
+    }
+    setAddingFact(true);
+    setAddFactError(null);
+    setNotice(null);
+    try {
+      const required = newFactRequired.trim()
+        ? parseRequiredInput(newFactRequired)
+        : undefined;
+      await client.addAppFact(appId, {
+        question,
+        answer,
+        ...(required && required.length > 0 ? { required } : {}),
+        ...(newFactLanguage ? { language: newFactLanguage } : {}),
+        confirmed: newFactConfirmed,
+      });
+      setNewFactQuestion("");
+      setNewFactAnswer("");
+      setNewFactRequired("");
+      setNewFactLanguage("");
+      setNewFactConfirmed(true);
+      setShowAddFact(false);
+      setNotice("Added fact.");
+      await loadProfile(appId);
+    } catch (err: unknown) {
+      setAddFactError(formatApiError(err, "Failed to add fact"));
+    } finally {
+      setAddingFact(false);
+    }
   }
 
   async function handleStartDraft(e: FormEvent) {
@@ -1012,16 +1058,113 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
                   Step 2: Facts ({confirmedCount} confirmed, {unconfirmedCount}{" "}
                   not confirmed, {profile.counts.with_problem} with a problem)
                 </h3>
-                {profile.facts.length > 0 && (
+                <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="btn-primary"
-                    onClick={handleConfirmAll}
+                    className="btn-secondary"
+                    onClick={() => {
+                      setShowAddFact((v) => !v);
+                      setAddFactError(null);
+                    }}
                   >
-                    Confirm all without a problem
+                    {showAddFact ? "Cancel" : "Add a fact"}
                   </button>
-                )}
+                  {profile.facts.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={handleConfirmAll}
+                    >
+                      Confirm all without a problem
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {showAddFact && (
+                <form
+                  className="summary-card gen-form"
+                  data-testid="add-fact-form"
+                  onSubmit={handleAddFact}
+                  style={{ margin: "0.75rem 0" }}
+                >
+                  <strong>Add a fact by hand</strong>
+                  <div className="gen-grid">
+                    <label className="control-label">
+                      <span>Question</span>
+                      <input
+                        type="text"
+                        aria-label="Fact question"
+                        placeholder="What is the return window?"
+                        value={newFactQuestion}
+                        onChange={(e) => setNewFactQuestion(e.target.value)}
+                      />
+                    </label>
+                    <label className="control-label">
+                      <span>Answer</span>
+                      <input
+                        type="text"
+                        aria-label="Fact answer"
+                        placeholder="Returns are accepted within 30 days."
+                        value={newFactAnswer}
+                        onChange={(e) => setNewFactAnswer(e.target.value)}
+                      />
+                    </label>
+                    <label className="control-label">
+                      <span>
+                        Required values (optional, <code>;</code> between
+                        facts, <code>|</code> between wordings)
+                      </span>
+                      <input
+                        type="text"
+                        aria-label="Fact required values"
+                        placeholder="30 days | one month"
+                        value={newFactRequired}
+                        onChange={(e) => setNewFactRequired(e.target.value)}
+                      />
+                    </label>
+                    <label className="control-label">
+                      <span>Language (optional)</span>
+                      <select
+                        aria-label="Fact language"
+                        value={newFactLanguage}
+                        onChange={(e) => setNewFactLanguage(e.target.value)}
+                      >
+                        <option value="">Detect from text</option>
+                        <option value="en">en</option>
+                        <option value="ta">ta</option>
+                        <option value="hi">hi</option>
+                      </select>
+                    </label>
+                  </div>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={newFactConfirmed}
+                      onChange={(e) => setNewFactConfirmed(e.target.checked)}
+                    />
+                    <span>Mark as confirmed</span>
+                  </label>
+                  {addFactError && (
+                    <div
+                      className="state-box state-error"
+                      role="alert"
+                      data-testid="add-fact-error"
+                    >
+                      {addFactError}
+                    </div>
+                  )}
+                  <div>
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={addingFact}
+                    >
+                      {addingFact ? "Adding…" : "Save fact"}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {leftOut.length > 0 && (
                 <div
