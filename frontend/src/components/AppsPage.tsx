@@ -120,12 +120,22 @@ export function AppsPage({ client }: AppsPageProps) {
   );
 
   const settingsRef = useRef<HTMLDivElement | null>(null);
+  const testResultRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToSettings = useCallback(() => {
     window.setTimeout(() => {
       settingsRef.current?.scrollIntoView?.({
         behavior: "smooth",
         block: "start",
+      });
+    }, 0);
+  }, []);
+
+  const scrollToTestResult = useCallback(() => {
+    window.setTimeout(() => {
+      testResultRef.current?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "nearest",
       });
     }, 0);
   }, []);
@@ -391,6 +401,7 @@ export function AppsPage({ client }: AppsPageProps) {
         { timeoutS: activeSettings.timeout_s || 30 }
       );
       setTestResult(result);
+      scrollToTestResult();
 
       // Refresh sent_today / left_today after the test message was counted.
       try {
@@ -799,6 +810,7 @@ export function AppsPage({ client }: AppsPageProps) {
 
                 {testResult && (
                   <div
+                    ref={testResultRef}
                     className={`state-box ${
                       testResult.ok ? "state-info" : "state-error"
                     }`}

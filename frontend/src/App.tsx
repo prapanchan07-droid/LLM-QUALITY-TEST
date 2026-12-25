@@ -11,6 +11,7 @@ import { CasesPage } from "./components/CasesPage";
 import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
 import { GenerateSuitePage } from "./components/GenerateSuitePage";
+import { ProfilePage } from "./components/ProfilePage";
 import { RunDetailPage } from "./components/RunDetailPage";
 import { RunsPage } from "./components/RunsPage";
 
@@ -26,6 +27,7 @@ type View =
   | { name: "cases" }
   | { name: "compare" }
   | { name: "gate" }
+  | { name: "profile" }
   | { name: "generate" };
 
 export function App({ client, mockMode }: AppProps) {
@@ -97,6 +99,15 @@ export function App({ client, mockMode }: AppProps) {
               <button
                 type="button"
                 className={
+                  view.name === "profile" ? "nav-btn active" : "nav-btn"
+                }
+                onClick={() => setView({ name: "profile" })}
+              >
+                Profile
+              </button>
+              <button
+                type="button"
+                className={
                   view.name === "generate" ? "nav-btn active" : "nav-btn"
                 }
                 onClick={() => setView({ name: "generate" })}
@@ -143,6 +154,13 @@ export function App({ client, mockMode }: AppProps) {
         )}
         {view.name === "gate" && (
           <GatePage key={`gate-${refreshTick}`} client={apiClient} />
+        )}
+        {view.name === "profile" && (
+          <ProfilePage
+            key={`profile-${refreshTick}`}
+            client={apiClient}
+            onGoToGenerate={() => setView({ name: "generate" })}
+          />
         )}
         {view.name === "generate" && (
           <GenerateSuitePage

@@ -29,6 +29,11 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   const [size, setSize] = useState(240);
   const [sizeTouched, setSizeTouched] = useState(false);
   const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
+  const [profileCounts, setProfileCounts] = useState<{
+    confirmed: number;
+    unconfirmed: number;
+    with_problem: number;
+  } | null>(null);
   const [seed, setSeed] = useState(7);
   const [useTemplatesOnly, setUseTemplatesOnly] = useState(true);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
@@ -63,6 +68,25 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (!appId) {
+      setProfileCounts(null);
+      return;
+    }
+    let active = true;
+    client
+      .getAppProfile(appId)
+      .then((p) => {
+        if (active) setProfileCounts(p.counts);
+      })
+      .catch(() => {
+        if (active) setProfileCounts(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId]);
 
   useEffect(() => {
     if (!appId || size < 1) {
@@ -153,7 +177,11 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
       setError("Choose an app.");
       return;
     }
-    if (!trimmedSeed && !allowExternalLlm) {
+    const hasProfileFacts = Boolean(
+      profileCounts &&
+        profileCounts.confirmed + profileCounts.unconfirmed > 0
+    );
+    if (!trimmedSeed && !allowExternalLlm && !hasProfileFacts) {
       setError(
         "Provide a seed file (markdown or JSON) or tick 'allow external LLM' for discovery mode."
       );
@@ -279,7 +307,26 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         </div>
 
         <div className="control-label">
-          <span>Seed file (markdown or JSON, optional with discovery mode)</span>
+          <span>
+            Seed file (optional if the app has profile facts or discovery mode
+            is on)
+          </span>
+          {profileCounts &&
+            profileCounts.confirmed + profileCounts.unconfirmed > 0 && (
+              <span
+                className="muted small-note"
+                data-testid="profile-facts-count"
+              >
+                Profile facts ready: {profileCounts.confirmed} confirmed,{" "}
+                {profileCounts.unconfirmed} not confirmed (without external LLM,
+                questions come from templates).
+              </span>
+            )}
+          <span className="muted small-note">
+            Tip: under <code>## Out of scope</code>, put an answer word after{" "}
+            <code>|</code> (for example{" "}
+            <code>- What is the capital of France? | Paris</code>).
+          </span>
           <input
             type="file"
             aria-label="Upload seed file"

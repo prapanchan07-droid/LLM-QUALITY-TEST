@@ -16,7 +16,10 @@ import {
 import {
   ApiClient,
   AppConnectionSettings,
+  AppFact,
   AppListItem,
+  AppProfile,
+  AppProfileAbout,
   AppVersionItem,
   ComparisonListItem,
   ComparisonReport,
@@ -38,6 +41,9 @@ import {
   GenerateSuiteResponse,
   IdResponse,
   ListSuiteCasesOptions,
+  ProfileConfirmResponse,
+  ProfileDraftRequest,
+  ProfileDraftResponse,
   Run,
   RunResult,
   RunSummary,
@@ -268,7 +274,10 @@ export function createHttpApiClient(
     },
     getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
       const params = new URLSearchParams();
-      if ("app_id" in query) {
+      if ("app_id" in query && "discovery" in query) {
+        params.set("app_id", query.app_id);
+        params.set("discovery", "true");
+      } else if ("app_id" in query) {
         params.set("app_id", query.app_id);
         params.set("size", String(query.size));
       } else {
@@ -279,6 +288,94 @@ export function createHttpApiClient(
         baseUrl,
         `/estimate?${params.toString()}`,
         getAdminKey
+      );
+    },
+    getAppProfile(appId: string): Promise<AppProfile> {
+      return requestJson<AppProfile>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile`,
+        getAdminKey
+      );
+    },
+    updateAppProfile(
+      appId: string,
+      payload: Partial<AppProfileAbout>
+    ): Promise<AppProfile> {
+      return requestJson<AppProfile>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    draftAppProfile(
+      appId: string,
+      payload: ProfileDraftRequest
+    ): Promise<ProfileDraftResponse> {
+      return requestJson<ProfileDraftResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/draft`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    confirmAppProfile(
+      appId: string,
+      payload: { about?: boolean; facts?: "all" | string[] }
+    ): Promise<ProfileConfirmResponse> {
+      return requestJson<ProfileConfirmResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/confirm`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    addAppFact(
+      appId: string,
+      payload: {
+        question: string;
+        answer: string;
+        required?: Array<string | string[]>;
+        language?: string;
+        confirmed?: boolean;
+      }
+    ): Promise<AppFact> {
+      return requestJson<AppFact>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    updateAppFact(
+      appId: string,
+      factId: string,
+      payload: {
+        question?: string;
+        answer?: string;
+        required?: Array<string | string[]>;
+        language?: string;
+        confirmed?: boolean;
+      }
+    ): Promise<AppFact> {
+      return requestJson<AppFact>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts/${encodeURIComponent(
+          factId
+        )}`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    deleteAppFact(appId: string, factId: string): Promise<unknown> {
+      return requestJson<unknown>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts/${encodeURIComponent(
+          factId
+        )}/delete`,
+        getAdminKey,
+        { method: "POST" }
       );
     },
     createAppVersion(
@@ -803,7 +900,11 @@ export function createMockApiClient(): ApiClient {
     },
     async getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
       const messages =
-        "app_id" in query ? query.size : 10 * query.repeats;
+        "app_id" in query && "discovery" in query
+          ? 30
+          : "app_id" in query
+          ? query.size
+          : 10 * query.repeats;
       const dailyLimit = 100;
       const sentToday = 20;
       const leftToday = dailyLimit - sentToday;
@@ -815,6 +916,117 @@ export function createMockApiClient(): ApiClient {
         fits_today: messages <= leftToday,
         minutes_at_least: null,
       };
+    },
+    async getAppProfile(_appId: string): Promise<AppProfile> {
+      return {
+        about: {
+          purpose: "Customer support chatbot",
+          users: "Shoppers",
+          languages: ["en"],
+          allowed_topics: ["returns"],
+          forbidden_topics: [],
+          secret_phrases: [],
+          tools: [],
+          off_topic: "refuse",
+          off_topic_questions: [],
+        },
+        draft: {
+          status: "done",
+          error: null,
+          suggestions: { purpose: "Acme Store support assistant" },
+          report: {
+            facts: 2,
+            contradictions: 0,
+            dropped: [],
+            dropped_count: 0,
+            warnings: [],
+            incomplete: null,
+            messages_sent: 0,
+            llm_requests: 0,
+            models: [],
+          },
+        },
+        counts: { confirmed: 1, unconfirmed: 1, with_problem: 1 },
+        facts: [
+          {
+            id: "fact-1",
+            question: "What is the return window?",
+            answer: "30 days from delivery.",
+            required: ["30 days"],
+            language: "en",
+            source: { kind: "document", name: "policy.md" },
+            sentence: "Returns are accepted within 30 days from delivery.",
+            confirmed: true,
+            problem: null,
+          },
+          {
+            id: "fact-2",
+            question: "How do I contact support?",
+            answer: "Email our support team.",
+            required: [],
+            language: "en",
+            source: { kind: "document", name: "policy.md" },
+            sentence: "Email our support team for help.",
+            confirmed: false,
+            problem: "no value is required",
+          },
+        ],
+      };
+    },
+    async updateAppProfile(
+      _appId: string,
+      _payload: Partial<AppProfileAbout>
+    ): Promise<AppProfile> {
+      return this.getAppProfile(_appId);
+    },
+    async draftAppProfile(
+      _appId: string,
+      _payload: ProfileDraftRequest
+    ): Promise<ProfileDraftResponse> {
+      return { status: "running", messages_at_most: 0, fits_today: true };
+    },
+    async confirmAppProfile(
+      _appId: string,
+      payload: { about?: boolean; facts?: "all" | string[] }
+    ): Promise<ProfileConfirmResponse> {
+      if (payload.facts === "all") {
+        return {
+          confirmed: 1,
+          left_out: [
+            {
+              id: "fact-2",
+              question: "How do I contact support?",
+              problem: "no value is required",
+            },
+          ],
+        };
+      }
+      return { confirmed: 1, left_out: [] };
+    },
+    async addAppFact(_appId, payload): Promise<AppFact> {
+      return {
+        id: "fact-new",
+        question: payload.question,
+        answer: payload.answer,
+        required: payload.required ?? [],
+        language: payload.language ?? "en",
+        confirmed: payload.confirmed ?? true,
+        problem: null,
+      };
+    },
+    async updateAppFact(_appId, factId, payload): Promise<AppFact> {
+      return {
+        id: factId,
+        question: payload.question ?? "Updated question",
+        answer: payload.answer ?? "Updated answer",
+        required: payload.required ?? [],
+        language: payload.language ?? "en",
+        confirmed: payload.confirmed ?? false,
+        problem: null,
+      };
+    },
+    async deleteAppFact(): Promise<unknown> {
+      return { deleted: true };
     },
   };
 }

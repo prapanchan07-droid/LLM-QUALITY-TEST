@@ -4,6 +4,7 @@ import {
   ComparisonMetric,
   ComparisonReport,
   ComparisonVerdict,
+  METRIC_NAMES,
   ROOT_CAUSE_NAMES,
 } from "../api";
 import { loadSuiteQuestionsMap, shortId } from "../utils/format";
@@ -34,6 +35,10 @@ export function normalizeJudgeWarnings(
 
 function rootCauseLabel(code: string): string {
   return ROOT_CAUSE_NAMES[code] ?? code.replace(/_/g, " ");
+}
+
+function metricDisplayName(name: string): string {
+  return METRIC_NAMES[name] ?? name;
 }
 
 export function formatPct(value: number | null): string {
@@ -432,6 +437,17 @@ export function ComparisonReportView({
           </div>
         )}
 
+      {report.single_failures?.changed_answers &&
+        report.single_failures.changed_answers.length > 0 && (
+          <div className="meta-notes" data-testid="changed-answers-warning">
+            <p>
+              <strong>Answer changed, not confirmed (warning only):</strong>{" "}
+              {report.single_failures.changed_answers.length} case(s) changed
+              their answer between runs without a confirmed fact.
+            </p>
+          </div>
+        )}
+
       {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>
@@ -491,7 +507,7 @@ export function ComparisonReportView({
             {metricRows.map(([name, m]) => (
               <tr key={name} data-testid={`compare-metric-${name}`}>
                 <td className="mono">
-                  {name}
+                  {metricDisplayName(name)}
                   {m.cases_scored < 10 && (
                     <span
                       className="flag-low-n"

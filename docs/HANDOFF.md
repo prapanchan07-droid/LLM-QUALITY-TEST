@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-25 11:21, Antigravity, T18b
+Done:
+- Built **Profile page** (`frontend/src/components/ProfilePage.tsx`) + **Profile** nav tab implementing all 9 T18 requests: 3-step stepper, always-visible privacy warning, `content_base64` file picker (up to 20 files, 5 MB each) + `system_prompt` + `tools`, `discovery=true` estimate, 5 s polling while drafting + report warnings/incomplete/dropped facts, problem-first facts with inline missing-value input + confirm/change/delete + `Confirm all without a problem` (`left_out`), `about` fields + `suggestions` take-over button, confirm explanation.
+- Updated `GenerateSuitePage.tsx` (shows profile facts count, seed file and external LLM optional when facts exist, `## Out of scope | word` help text), `ComparisonReportView.tsx` (`same_answer`, `changed_answers` warning), `CasesPage.tsx` (`expected.must_not_answer`, `expected.same_answer`), and `AppsPage.tsx` (scrolls test result into view).
+- Added `off_topic_answer` ("Answered an off-topic question") and `unsteady_answer` ("Contradicts itself") to `ROOT_CAUSE_NAMES`, and `same_answer` ("Same answer each time") to `METRIC_NAMES`.
+- **Live check with `scripts/seeds/mock_app.md` (no LLM):** 20 facts drafted (`draft.status: done`), 16 confirmable together, 4 with `no value is required, so no rule can check a reply`.
+- **Tests & build:** `npm test` -> `Test Files 9 passed (9), Tests 50 passed (50)`; `npm run build` -> passed.
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
+
 ## 2026-12-25 10:57, Claude Code, T18
 
 Done: the profile of an app. An LLM drafts it, the owner confirms it, and a suite can be made from it without a seed file.
