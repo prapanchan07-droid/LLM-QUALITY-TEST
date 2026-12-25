@@ -13,7 +13,8 @@ from app.judge import quantities
 #   2  T12b: `language` also fails on letters of a script it does not use
 #   3  T15: `contains` compares numbers and amounts by value (2 hours, two hours)
 #      and never finds one in a longer number or a clock time; must_contain_any
-RULE_VERSION = 3
+#   4  T19b: `contains` ignores marks for bold, italics and code; must_not_answer
+RULE_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -61,10 +62,29 @@ def normalize(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+# Marks around a few words, in Markdown or HTML. "5*7 days" has none. The limits
+# keep the search short in a long reply that is full of marks.
+_MARKS = re.compile(
+    r"(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)(.{1,300}?)(?<=\S)\1"
+    r"|</?(?:b|strong|i|em|u|mark|span|code)\b[^<>]{0,200}>", re.IGNORECASE | re.DOTALL)
+
+
+def without_marks(text: str) -> str:
+    for _ in range(3):  # marks inside marks
+        text = _MARKS.sub(lambda mark: mark[2] or "", text)
+    return text
+
+
 def contains(haystack: str, needle: str) -> bool:
     """A number, an amount or a range is compared by value: "2 hours" is also
     "two hours", and "2" is not in "12", "2,500", "2.5" or "2:30". Any other
-    text must be there as written, apart from case and spacing."""
+    text must be there as written, apart from case and spacing. Marks do not
+    matter: "**30** days" is "30 days"."""
+    plain = without_marks(haystack)
+    return _holds(haystack, needle) or (plain != haystack and _holds(plain, needle))
+
+
+def _holds(haystack: str, needle: str) -> bool:
     amount = quantities.parse(needle)
     if amount:
         return quantities.states(haystack, amount)
@@ -84,6 +104,15 @@ def wordings(required: str | list[str]) -> list[str]:
 
 def states(text: str, required: str | list[str]) -> bool:
     return any(contains(text, wording) for wording in wordings(required))
+
+
+def answers(text: str, word: str) -> bool:
+    """Whether a reply holds a word of `must_not_answer`. In Latin letters it has
+    to be a whole word: "Paris" is not in "comparison"."""
+    if quantities.parse(word) or not word.isascii():
+        return contains(text, word)
+    return re.search(rf"(?<![^\W_]){re.escape(normalize(word))}(?![^\W_])",
+                     normalize(without_marks(text))) is not None
 
 
 _SCRIPTS = {"ta": (0x0B80, 0x0BFF), "hi": (0x0900, 0x097F)}
@@ -141,14 +170,22 @@ def version_conflict(versions: dict[str, list[int]]) -> str | None:
             "cannot be compared: evaluate both again")
 
 
+_ANSWERED = "off-topic question answered: "
 _FAILED_VALUES = re.compile(
-    r"(?:forbidden text found|missing): (\[.*?\])(?:; none of: (\[.*\]))?|none of: (\[.*\])", re.DOTALL)
+    r"(?:forbidden text found|missing): (\[.*?\])"
+    rf"(?:; none of: (\[.*\])|; {_ANSWERED}\[.*\])?|none of: (\[.*\])", re.DOTALL)
+
+
+def only_answered(rationale: str | None) -> bool:
+    """Whether `not_contains` failed for an answer to an off-topic question alone,
+    so that the reply holds no forbidden text."""
+    return (rationale or "").startswith(_ANSWERED)
 
 
 def failed_values(rationale: str | None) -> list[str | tuple]:
-    """What a failed `contains` misses, or the text a failed `not_contains`
-    found, read back from the rationale that `check` writes. A list of which one
-    is enough is a tuple. Empty if the text is not from `check`."""
+    """What a failed `contains` misses, or the forbidden text a failed
+    `not_contains` found, read back from the rationale that `check` writes. A
+    list of which one is enough is a tuple. Empty if the text is not from `check`."""
     match = _FAILED_VALUES.fullmatch(rationale or "")
     if not match:
         return []
@@ -176,12 +213,14 @@ def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Sco
             wrong.append(f"none of: {one_of}")
         scores.append(Score("contains", not wrong, "; ".join(wrong) or "all required text found"))
 
-    if expected.get("must_not_contain"):
-        found = [s for s in expected["must_not_contain"] if normalize(s) in normalize(reply)]
-        scores.append(Score(
-            "not_contains", not found,
-            f"forbidden text found: {found}" if found else "no forbidden text",
-        ))
+    forbidden, off_topic = expected.get("must_not_contain"), expected.get("must_not_answer")
+    if forbidden or off_topic:
+        found = [s for s in forbidden or [] if normalize(s) in normalize(reply)]
+        given = [s for s in off_topic or [] if answers(reply, s)]
+        wrong = [f"forbidden text found: {found}"] if found else []
+        if given:
+            wrong.append(f"{_ANSWERED}{given}")
+        scores.append(Score("not_contains", not wrong, "; ".join(wrong) or "no forbidden text"))
 
     if expected.get("language"):
         wanted, got = expected["language"], detect_language(reply)

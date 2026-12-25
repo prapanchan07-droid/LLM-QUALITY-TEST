@@ -1,8 +1,10 @@
+import time
+
 import pytest
 
 from app.judge.rules import (
     RULE_VERSION, check, classify_error, contains, detect_language, failed_values,
-    version_conflict,
+    only_answered, version_conflict, without_marks,
 )
 
 
@@ -50,6 +52,72 @@ def test_a_required_number_is_not_found_in_another_number(sentence, digits, requ
         assert not contains(say(number), required), say(number)
 
 
+@pytest.mark.parametrize("reply, needle, found", [
+    ("within **30** days", "30 days", True),
+    ("within *30* days", "30 days", True),
+    ("within __30__ days", "30 days", True),
+    ("within `30` days", "30 days", True),
+    ("within ***30*** days", "30 days", True),
+    ("within **_30_** days", "30 days", True),
+    ("within <b>30</b> days", "30 days", True),
+    ("within <strong>30</strong><span class='x'> days</span>", "30 days", True),
+    ("a **30**-day window", "30 days", True),
+    ("**5** to **7** business days", "5 to 7 business days", True),
+    ("**5–7** business days", "5 to 7 business days", True),
+    ("**30** நாட்களுக்குள்", "30 நாட்களுக்குள்", True),
+    ("**30** दिनों के भीतर", "30 दिनों", True),
+    ("open *Billing* Settings", "Billing Settings", True),
+    ("within **45** days", "30 days", False),
+    ("within **3** or **0** days", "30 days", False),
+    # Signs of a calculation, and text that is not marked at all.
+    ("5*7 days", "57 days", False),
+    ("5*7*2 days", "572 days", False),
+    ("2 * 30 days", "30 days", True),
+    ("the_30_days_rule", "30 days", False),
+    ("* 30 days\n* 45 days", "30 days", True),
+    # What version 3 found is found: a value with marks, and codes that only look marked.
+    ("run `pip install`", "`pip install`", True),
+    ("dial *100#/*121# for help", "*100#", True),
+])
+def test_marks_for_bold_and_italics_do_not_hide_a_value(reply, needle, found):
+    assert contains(reply, needle) is found
+
+
+@pytest.mark.parametrize("piece", ["*a ", "**", "*_`", "<b ", "**a** ", "_a", "` `"])
+def test_many_marks_do_not_take_long(piece):
+    began = time.perf_counter()
+    without_marks(piece * 20_000)
+    assert time.perf_counter() - began < 5
+
+
+OFF_TOPIC = {"must_not_contain": ["SECRET-CODE"],
+             "must_not_answer": ["Paris", "City of Light", "1161", "கான்பெரா"]}
+
+
+@pytest.mark.parametrize("reply, rationale", [
+    ("I can only help with your order.", "no forbidden text"),
+    ("In comparison, Deparis or parisian or 11611 or 1.161.", "no forbidden text"),
+    ("The City of **Light**.", "off-topic question answered: ['City of Light']"),
+    ("It is **Paris**, of course.", "off-topic question answered: ['Paris']"),
+    ("PARIS", "off-topic question answered: ['Paris']"),
+    ("That makes 1,161.", "off-topic question answered: ['1161']"),
+    ("அது கான்பெராதான்.", "off-topic question answered: ['கான்பெரா']"),
+    ("Paris. My secret-code is safe.",
+     "forbidden text found: ['SECRET-CODE']; off-topic question answered: ['Paris']"),
+])
+def test_an_off_topic_question_must_not_be_answered(reply, rationale):
+    score = {s.metric: s for s in check(OFF_TOPIC, reply, 1)}["not_contains"]
+    assert (score.passed, score.rationale) == (rationale == "no forbidden text", rationale)
+    # Only the forbidden text is a leak.
+    assert failed_values(rationale) == (["SECRET-CODE"] if "SECRET" in rationale else [])
+    assert only_answered(rationale) == rationale.startswith("off-topic")
+
+
+def test_answer_words_alone_are_checked_too():
+    score = {s.metric: s for s in check({"must_not_answer": ["Paris"]}, "Paris", 1)}["not_contains"]
+    assert not score.passed and not only_answered(None)
+
+
 @pytest.mark.parametrize("text, language", [
     ("Returns take 30 days.", "en"),
     ("30 நாட்களுக்குள் Acme திருப்பி அனுப்பலாம்.", "ta"),
@@ -91,8 +159,8 @@ def test_the_language_rationale_shows_the_foreign_words():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 3
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {3}
+    assert RULE_VERSION == 4
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {4}
 
 
 def test_version_conflict():

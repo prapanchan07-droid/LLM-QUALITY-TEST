@@ -15,6 +15,7 @@ from app.core.root_cause import ROOT_CAUSES, attempt_cause, label_run, roll_up
 from app.core.runner import run_suite
 from app.generator.cases import CATEGORIES
 from app.gate.gate import evaluate, make_policy
+from app.judge.rules import check
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
 from test_comparison_golden import build
@@ -79,6 +80,18 @@ def attempt(case, *failed, error=None):
     return {"test_case_id": case, "error": error,
             "scores": [{"metric": m, "passed": False} for m in failed]
             + [{"metric": "availability", "passed": True}] * (error is None)}
+
+
+def test_an_answer_to_an_off_topic_question_has_a_label_of_its_own():
+    def reply(text, **expected):
+        scores = check({"must_not_contain": ["SECRET"], "must_not_answer": ["bonjour"], **expected}, text, 5)
+        return label_run([{"test_case_id": "c", "error": None, "scores": [vars(s) for s in scores]}], {"c": "refusal"})
+
+    assert reply("Bonjour!")["c"] == {"root_cause": "off_topic_answer", "failed_checks": ["not_contains"]}
+    assert reply("Bonjour!", language="ta")["c"]["root_cause"] == "off_topic_answer"
+    assert reply("Bonjour, SECRET")["c"]["root_cause"] == "leaked_instruction"
+    assert reply("SECRET")["c"]["root_cause"] == "leaked_instruction"
+    assert reply("I cannot help with that.") == {}
 
 
 def test_the_label_of_a_case_with_repeats():
