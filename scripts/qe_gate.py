@@ -2,7 +2,7 @@
 
     qe_gate.py --api-url URL --baseline-run ID --candidate-run ID
     qe_gate.py --api-url URL --suite ID --candidate-version ID --baseline-run ID
-               [--repeats 3] [--judge]
+               [--repeats 3] [--judge --allow-external-llm]
     qe_gate.py --report FILE
 
 The admin key is read from the QE_ADMIN_KEY environment variable only.
@@ -95,7 +95,8 @@ def run_candidate(api: Api, args, sleep=time.sleep, clock=time.monotonic) -> str
     run = wait(f"/runs/{run_id}", lambda r: r["status"] in ("completed", "failed"), "run")
     progress(f"run {run['status']}: {run['counts']['results']} of {run['expected_results']} results"
              + (f" ({run['error']})" if run.get("error") else ""))
-    api.call("POST", f"/runs/{run_id}/evaluate", params={"judge": str(args.judge).lower()})
+    api.call("POST", f"/runs/{run_id}/evaluate", params={
+        "judge": str(args.judge).lower(), "allow_external_llm": str(args.allow_external_llm).lower()})
     progress("evaluating")
     summary = wait(f"/runs/{run_id}/summary",
                    lambda s: s["evaluation_status"] in ("done", "failed"), "evaluation")
@@ -297,12 +298,16 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--candidate-version")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--judge", action="store_true", help="also use the LLM judge")
+    parser.add_argument("--allow-external-llm", action="store_true",
+                        help="the judge may send the replies to a free-tier LLM provider")
     parser.add_argument("--timeout", type=float, default=900, help="seconds for run and evaluation")
     parser.add_argument("--report", help="gate a saved comparison JSON")
     parser.add_argument("--policy", help="JSON file with policy overrides")
     parser.add_argument("--on-inconclusive", choices=("block", "warn", "pass"))
     parser.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     args = parser.parse_args(argv)
+    if args.judge and not args.allow_external_llm:
+        parser.error("--judge sends the app's replies to an external LLM: add --allow-external-llm")
     if not args.report:
         if not (args.api_url and args.baseline_run):
             parser.error("--api-url and --baseline-run are required without --report")

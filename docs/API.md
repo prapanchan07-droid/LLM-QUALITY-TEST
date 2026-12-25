@@ -81,8 +81,9 @@ Sends only the questions that have no result yet (T17b), for example on the day 
 Same rules as the runs API, `404` for an unknown run.
 
 ### POST /runs/{id}/evaluate
-- Query: `judge` (default `true`); `false` scores with rules only and makes no LLM call.
-- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. `409` if the run has not finished (a `failed` run has finished and is accepted).
+- Query: `judge` (default `false`: rules only, no LLM call) and `allow_external_llm` (default `false`).
+- `judge=true` sends the app's replies to a free-tier LLM provider that may keep them, so it also needs `allow_external_llm=true`, else `422`. Only for synthetic or public texts. The permission holds for this one request.
+- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. `409` if the run has not finished (a `failed` run has finished and is accepted).
 - Follow progress with `evaluation_status` in the summary.
 - The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
 - To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
@@ -404,7 +405,7 @@ The three rules from T16 are explained under [Single failures](#single-failures-
 Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
 
 ### Command line
-`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes and the failed parts of the app; the JSON has them in `comparison.root_causes` and `comparison.failed_parts`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
+`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge --allow-external-llm] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes and the failed parts of the app; the JSON has them in `comparison.root_causes` and `comparison.failed_parts`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
 
 ### GitHub Action
 `.github/actions/qe-gate` runs the command line for a candidate version and writes the markdown to the job summary. Pass the key as the environment variable `QE_ADMIN_KEY`. Output `verdict`: `pass`, `block` or `error` (the gate could not run). The step fails on `block` and `error`. See `gate-demo.yml` for a live example and `gate-example.yml` for a template.

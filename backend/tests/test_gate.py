@@ -414,3 +414,11 @@ def test_two_old_runs_and_old_reports_are_still_comparable(setup):
     assert body["comparison"]["rule_versions"] == {"baseline": [1], "candidate": [1]}
     assert "rule_versions" not in report()  # saved before T12b
     assert evaluate(report())["verdict"] == "pass"
+
+
+def test_the_cli_judges_only_with_permission(capsys):
+    args = ["--api-url", "http://api.test", "--baseline-run", "a", "--candidate-run", "b"]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--judge"])
+    assert stopped.value.code == 2 and "--allow-external-llm" in capsys.readouterr().err
+    assert cli.parse([*args, "--judge", "--allow-external-llm"]).allow_external_llm
