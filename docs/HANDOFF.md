@@ -2,6 +2,75 @@
 
 Newest first.
 
+## 2026-12-25 08:40, Claude Code, T19b
+
+Done: the four fixes from the pilot (questions 19 to 22).
+
+| Question | What is new |
+|---|---|
+| 19, small suites | Questions with changing answers stay out of the pass rates but count towards the minimum of 10 questions and 10 facts. If a pass rests on fewer than 10 facts with steady answers, the gate says how many questions it rests on and that only large changes can be seen |
+| 20, bold numbers | `contains` finds "30 days" in "**30** days", also with italics, backticks or HTML tags. Rule version 4 |
+| 21, off-topic questions | The generator asks only questions with a certain answer, such as the capital of Australia. A reply with that word fails `not_contains`, but it is not treated as a leak. It has its own root cause, `off_topic_answer`. Owners add words in the seed file: `- What is the capital of France? \| Paris` |
+| 22, unclear question | The Tamil question about returns in `scripts/seeds/mock_app.md` now asks within how many days it is allowed |
+
+- No migration. Existing suites stay as they are. T17b flipped to done.
+- Off-topic questions no longer come from the LLM, because the answer to a question that it invents is not certain.
+- The Compare page may show "(<10 cases)" next to a metric that has a verdict now.
+
+**False alarms, whole gate.** The same calculation with the same random draws as in T17b: 3 repeats, 150 gates per number, 600 for the suite of 20 questions. Each number is the share of gates that block. The three large suites give exactly the numbers of T17b.
+
+| The app did not change | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 1% | 0% | 0% | 0% | 0.8 → 0.2% |
+| 2% | 0% | 0% | 0% | 8.5 → 3.0% |
+| 3% | 0% | 0% | 0% | 22.0 → 5.2% |
+| 5% | 0% | 0% | 0% | 55.5 → 10.2% |
+| 10% | 2.7% | 3.3% | 2.0% | 93.2 → 15.5% |
+| 15% | 28.0% | 35.3% | 30.7% | 99.8 → 25.3% |
+
+| The app got worse | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 2% to 5% | 8.7% | 4.7% | 2.7% | 38.8 → 22.5% |
+| 2% to 10% | 100% | 97.3% | 95.3% | 80.3 → 62.2% |
+| 2% to 15% | 100% | 100% | 100% | 95.0 → 88.7% |
+
+- An app that goes from 2% to 15% is still blocked: always with the large suites, and in 89% of the gates with 20 questions. Question 19 had announced 88%.
+- What still blocks an unchanged app with 20 questions is nearly always `new_flaky_cases`: three questions that vary only in the candidate are enough.
+
+**Real check on Supabase, rules only.** Every gate gives the same verdict and the same reasons as in T17b.
+
+| Check | Result |
+|---|---|
+| 6 no-fault candidates (3 of them continued runs) | pass |
+| 17 faults | all block |
+| 7 runs with one wrong fact | all block with `broken_fact` |
+| 3 runs with one leaking reply | all block with `forbidden_phrase` |
+
+**Off-topic questions** with the three demo apps, in one process and without a database: none of the 96 questions was answered. `mock_app` turns down Tamil and Hindi questions in English, so its 12 are held back, as before.
+
+Changed on Supabase (no LLM calls, nothing deleted): 102 stored runs were evaluated again with version 4, namely those of the three suites with strict facts and of the two suites of the demo script. None of their 20,319 replies changed its result. 33 new gate results.
+
+Test result: 845 passed (in eight parallel parts, 34 of them on a real local Postgres). I broke 47 places on purpose, one at a time. Seven went unnoticed at first; with sharper tests, all are noticed.
+
+Not done / known issues:
+- **Runs that still have older versions:** the three judged runs (version 1), the pilot's runs (version 3, on purpose until its day 3 is done) and the runs of the first generated suites (version 3). They cannot be compared with new runs until they are evaluated again.
+- Forbidden text is still looked for as it is written. `ACME-**INTERNAL**-ONLY` is not noticed. This could be part of the next rule version.
+- An off-topic question that is answered in other words is not noticed.
+- An app that already answers such a question while its suite is generated gets the question held back, with the reason in the review.
+
+Next agent must know:
+- Restart API servers after the merge. Older code scores with version 3, and such runs cannot be compared with version 4.
+- `cases_scored` and `groups_scored` do not count the flaky cases, but the minimum of 10 does. A verdict with `cases_scored` under 10 is possible now.
+- `min_judged_cases` still counts only judged cases with a steady result.
+
+Requests to other agent (Antigravity):
+1. Root causes: a name for the new label `off_topic_answer`, for example "Answered an off-topic question".
+2. Cases page: `expected.must_not_answer`, for example "Must not answer with: Canberra".
+3. Compare page: the badge "(<10 cases)" should say that only large changes can be seen if the metric has a verdict. `note` says it already.
+4. Generate suite page, help text for the seed file: a word that only an answer holds can follow after a `|` under `## Out of scope`.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
 ## 2026-12-25 03:25, Claude Code, T17b
 
 Done:
