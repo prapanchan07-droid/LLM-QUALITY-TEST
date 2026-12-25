@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-25 12:35, Claude Code, T24
+## 2026-12-25 12:25, Claude Code, T24
 
 Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.
 
