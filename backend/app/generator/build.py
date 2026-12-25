@@ -146,6 +146,10 @@ async def _first_round(app: Questions, cases: list[dict]) -> str | None:
     return stopped
 
 
+def _forbids(expected: dict) -> bool:
+    return "must_not_contain" in expected or "must_not_answer" in expected
+
+
 def metric_counts(cases: list[dict]) -> dict[str, int]:
     """Cases that each gated metric would be measured on."""
     expected = [c["expected"] for c in cases]
@@ -153,7 +157,7 @@ def metric_counts(cases: list[dict]) -> dict[str, int]:
         "availability": len(expected),
         "non_empty": sum(e.get("non_empty", True) for e in expected),
         "contains": sum("must_contain" in e for e in expected),
-        "not_contains": sum("must_not_contain" in e for e in expected),
+        "not_contains": sum(map(_forbids, expected)),
         "language": sum("language" in e for e in expected),
     }
 
@@ -165,7 +169,7 @@ def group_counts(cases: list[dict]) -> dict[str, int]:
         "availability": lambda e: True,
         "non_empty": lambda e: e.get("non_empty", True),
         "contains": lambda e: "must_contain" in e,
-        "not_contains": lambda e: "must_not_contain" in e,
+        "not_contains": _forbids,
         "language": lambda e: "language" in e,
     }
     return {m: len({g for g, e in keyed if wants(e)}) for m, wants in measured.items()}
