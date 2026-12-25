@@ -320,7 +320,7 @@ def _changing_answers(run: _Run) -> dict:
         answered = [r for r in rows if classify_error(r["error"]) is None]
         if len(answered) > 1:
             several += 1
-            same += len({normalize(r["reply"] or "") for r in answered}) == 1
+            same += len({r["reply"] for r in answered}) == 1
         right = [r for r in rows if run.right(r)]
         wrong = [r for r in rows if not run.right(r)]
         contradicting = [s for r in rows for s in r["scores"] if s["metric"] == "same_answer" and not s["passed"]]

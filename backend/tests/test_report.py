@@ -158,9 +158,11 @@ def test_the_weakest_facts_come_first():
 def test_changing_answers_and_facts_that_nobody_confirmed():
     sure = question("How long?", "30 days")
     open_ = question("Until when?", same_answer=["30 days"])
-    report = report_of(filler(10) + [(sure, [RIGHT, WRONG, RIGHT]), (open_, [RIGHT, WRONG, RIGHT])])
+    spaced = question("Which one?", "30 days")
+    report = report_of(filler(10) + [(sure, [RIGHT, WRONG, RIGHT]), (open_, [RIGHT, WRONG, RIGHT]),
+                                     (spaced, [RIGHT, "You have 30\u202fdays.", RIGHT])])
     changing = report["changing_answers"]
-    assert (changing["questions"], changing["asked_several_times"], changing["same_wording"]) == (2, 12, 10)
+    assert (changing["questions"], changing["asked_several_times"], changing["same_wording"]) == (2, 13, 10)
     told = {e["question"]: e for e in changing["examples"]}
     assert (told["How long?"]["right_replies"], set(told["How long?"]["examples"])) == (2, {RIGHT, WRONG})
     assert (told["Until when?"]["confirmed"], set(told["Until when?"]["examples"])) == (False, {RIGHT, WRONG})
