@@ -52,12 +52,21 @@ export interface BuiltInPhraseEntry {
   replies: { baseline: number; candidate: number };
 }
 
+export interface ChangedAnswerEntry {
+  test_case_id: string;
+  question: string | null;
+  baseline_reply?: string | null;
+  candidate_reply?: string | null;
+  replies?: { baseline: number; candidate: number };
+}
+
 export interface SingleFailuresReport {
   min_replies?: number;
   facts?: { checked: number; too_few_replies: number };
   broken_facts: BrokenFactEntry[];
   forbidden_phrases: ForbiddenPhraseEntry[];
   built_in_phrases: BuiltInPhraseEntry[];
+  changed_answers?: ChangedAnswerEntry[];
 }
 
 export type RootCauseLabel =
@@ -78,7 +87,13 @@ export const ROOT_CAUSE_NAMES: Record<string, string> = {
   wrong_language: "Wrong language",
   missing_fact: "Missing fact",
   unsupported_claim: "Unsupported claim",
+  off_topic_answer: "Answered an off-topic question",
+  unsteady_answer: "Contradicts itself",
   other: "Other",
+};
+
+export const METRIC_NAMES: Record<string, string> = {
+  same_answer: "Same answer each time",
 };
 
 export interface RootCauseSide {
@@ -420,6 +435,7 @@ export interface ConnectionTestResult {
 
 export type EstimateQuery =
   | { app_id: string; size: number }
+  | { app_id: string; discovery: true }
   | { suite_id: string; repeats: number };
 
 export interface EstimateResponse {
@@ -551,8 +567,119 @@ export interface ListSuiteCasesOptions {
   offset?: number;
 }
 
+export interface AppProfileAbout {
+  purpose: string;
+  users: string;
+  languages: string[];
+  allowed_topics: string[];
+  forbidden_topics: string[];
+  secret_phrases: string[];
+  tools: Array<{ name: string; description: string }>;
+  off_topic: "refuse" | "answer" | string;
+  off_topic_questions: string[];
+}
+
+export interface ProfileDraftReport {
+  facts?: number;
+  contradictions?: number;
+  dropped?: Array<{ question: string; answer: string; why: string }>;
+  dropped_count?: number;
+  warnings?: string[];
+  incomplete?: string | null;
+  messages_sent?: number;
+  llm_requests?: number;
+  models?: string[];
+}
+
+export interface ProfileDraftInfo {
+  status: "running" | "done" | "failed";
+  error: string | null;
+  started_at?: string | null;
+  suggestions?: Partial<AppProfileAbout> | null;
+  report?: ProfileDraftReport | null;
+}
+
+export interface AppFact {
+  id: string;
+  question: string;
+  answer: string;
+  required: Array<string | string[]>;
+  language: string;
+  source?: { kind: string; name?: string | null };
+  sentence?: string | null;
+  confirmed: boolean;
+  same_twice?: boolean | null;
+  second_question?: string | null;
+  second_answer?: string | null;
+  conflicts_with?: string[];
+  problem: string | null;
+}
+
+export interface AppProfile {
+  about: AppProfileAbout;
+  draft: ProfileDraftInfo | null;
+  counts: { confirmed: number; unconfirmed: number; with_problem: number };
+  facts: AppFact[];
+}
+
+export interface ProfileDraftRequest {
+  documents?: Array<{ name: string; text?: string; content_base64?: string }>;
+  system_prompt?: string;
+  tools?: string;
+  allow_external_llm?: boolean;
+  max_messages?: number;
+  max_llm_calls?: number;
+}
+
+export interface ProfileDraftResponse {
+  status: "running";
+  messages_at_most?: number;
+  fits_today?: boolean;
+  llm_calls_at_most?: number;
+}
+
+export interface ProfileConfirmResponse {
+  confirmed: number;
+  left_out?: Array<{ id: string; question: string; problem: string }>;
+}
+
 export interface ApiClient {
   listApps(limit?: number): Promise<AppListItem[]>;
+  getAppProfile(appId: string): Promise<AppProfile>;
+  updateAppProfile(
+    appId: string,
+    payload: Partial<AppProfileAbout>
+  ): Promise<AppProfile>;
+  draftAppProfile(
+    appId: string,
+    payload: ProfileDraftRequest
+  ): Promise<ProfileDraftResponse>;
+  confirmAppProfile(
+    appId: string,
+    payload: { about?: boolean; facts?: "all" | string[] }
+  ): Promise<ProfileConfirmResponse>;
+  addAppFact(
+    appId: string,
+    payload: {
+      question: string;
+      answer: string;
+      required?: Array<string | string[]>;
+      language?: string;
+      confirmed?: boolean;
+    }
+  ): Promise<AppFact>;
+  updateAppFact(
+    appId: string,
+    factId: string,
+    payload: {
+      question?: string;
+      answer?: string;
+      required?: Array<string | string[]>;
+      language?: string;
+      confirmed?: boolean;
+    }
+  ): Promise<AppFact>;
+  deleteAppFact(appId: string, factId: string): Promise<unknown>;
   listAppVersions(appId: string): Promise<AppVersionItem[]>;
   listAppSuites(appId: string): Promise<SuiteListItem[]>;
   listSuiteCases(

@@ -34,7 +34,27 @@ describe("GenerateSuitePage", () => {
 
   it("validates seed file or external LLM flag before submitting", async () => {
     const user = userEvent.setup();
-    render(<App client={createMockApiClient()} mockMode />);
+    const base = createMockApiClient();
+    const client = {
+      ...base,
+      getAppProfile: vi.fn().mockResolvedValue({
+        about: {
+          purpose: "",
+          users: "",
+          languages: [],
+          allowed_topics: [],
+          forbidden_topics: [],
+          secret_phrases: [],
+          tools: [],
+          off_topic: "refuse",
+          off_topic_questions: [],
+        },
+        draft: null,
+        counts: { confirmed: 0, unconfirmed: 0, with_problem: 0 },
+        facts: [],
+      }),
+    };
+    render(<App client={client} mockMode />);
 
     await user.click(screen.getByRole("button", { name: "Generate suite" }));
     const buttons = screen.getAllByRole("button", { name: "Generate suite" });

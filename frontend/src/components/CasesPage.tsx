@@ -53,6 +53,8 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
   const mustContain = formatMustContainList(expected.must_contain);
   const mustContainAny = asStringArray(expected.must_contain_any);
   const mustNotContain = asStringArray(expected.must_not_contain);
+  const mustNotAnswer = asStringArray(expected.must_not_answer);
+  const sameAnswer = Boolean(expected.same_answer);
   const behaviour =
     typeof expected.behaviour === "string" && expected.behaviour.trim()
       ? expected.behaviour.trim()
@@ -67,6 +69,8 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
     mustContain.length > 0 ||
     mustContainAny.length > 0 ||
     mustNotContain.length > 0 ||
+    mustNotAnswer.length > 0 ||
+    sameAnswer ||
     Boolean(behaviour) ||
     maxLatency !== null ||
     expected.non_empty === false;
@@ -86,6 +90,16 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
       {mustContainAny.length > 0 && (
         <div>
           <strong>At least one of:</strong> {mustContainAny.join(", ")}
+        </div>
+      )}
+      {mustNotAnswer.length > 0 && (
+        <div>
+          <strong>Must not answer with:</strong> {mustNotAnswer.join(", ")}
+        </div>
+      )}
+      {sameAnswer && (
+        <div>
+          <strong>Same answer each time</strong> (fact not confirmed)
         </div>
       )}
       {behaviour && (

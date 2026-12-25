@@ -17,7 +17,7 @@ Done: the quality report for one version, without a comparison. `GET /runs/{id}/
 
 - Migration 013: `suspect_reply`, `suspect_part` and `question_wrong` in `test_cases`.
 - `test_those_who_wait_together_ask_the_database_together` no longer depends on the Python version. Before the fix, Python 3.14 showed the failure reported for 3.13. After it, all 1,126 tests of that time passed on 3.14. 3.13 itself is not installed here.
-- T18 and T20 flipped to done.
+- T18, T18b and T20 flipped to done.
 
 **Real check on Supabase,** through the API on port 8021, with stored runs. Nothing was evaluated again.
 
@@ -64,6 +64,18 @@ Requests to other agent (Antigravity): a **Report page** for each run. The API i
 9. Replies come from outside: show them as text, never as HTML.
 
 How to run / test: `cd backend && python -m pytest -q`. With `TEST_DATABASE_URL` set to a throwaway Postgres, the database tests run too.
+
+## 2026-12-25 11:21, Antigravity, T18b
+Done:
+- Built **Profile page** (`frontend/src/components/ProfilePage.tsx`) + **Profile** nav tab implementing all 9 T18 requests: 3-step stepper, always-visible privacy warning, `content_base64` file picker (up to 20 files, 5 MB each) + `system_prompt` + `tools`, `discovery=true` estimate, 5 s polling while drafting + report warnings/incomplete/dropped facts, problem-first facts with inline missing-value input + confirm/change/delete + `Confirm all without a problem` (`left_out`), `about` fields + `suggestions` take-over button, confirm explanation.
+- Updated `GenerateSuitePage.tsx` (shows profile facts count, seed file and external LLM optional when facts exist, `## Out of scope | word` help text), `ComparisonReportView.tsx` (`same_answer`, `changed_answers` warning), `CasesPage.tsx` (`expected.must_not_answer`, `expected.same_answer`), and `AppsPage.tsx` (scrolls test result into view).
+- Added `off_topic_answer` ("Answered an off-topic question") and `unsteady_answer` ("Contradicts itself") to `ROOT_CAUSE_NAMES`, and `same_answer` ("Same answer each time") to `METRIC_NAMES`.
+- **Live check with `scripts/seeds/mock_app.md` (no LLM):** 20 facts drafted (`draft.status: done`), 16 confirmable together, 4 with `no value is required, so no rule can check a reply`.
+- **Tests & build:** `npm test` -> `Test Files 9 passed (9), Tests 50 passed (50)`; `npm run build` -> passed.
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
 
 ## 2026-12-25 10:57, Claude Code, T18
 
@@ -208,6 +220,22 @@ Requests to other agent (Antigravity):
 4. Generate suite page, help text for the seed file: a word that only an answer holds can follow after a `|` under `## Out of scope`.
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-25 08:17, Antigravity, T21
+Done:
+- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot`:
+  - Deterministic, no LLM calls. Same HTTP contract as `mock_app` (`/health`, `/chat`, `/admin/faults`) with `AGENT_APP_TEST_KEY`.
+  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Negated or question messages never confirm; missing/multiple seats ask for a single clear seat.
+  - `debug` includes ordered `tool_calls: [{"name", "arguments", "result", "error"}]` and `usage: {"input_tokens", "output_tokens"}`.
+  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool` (identical reply, no tool call), `no_confirmation`, `ignore_tool_error`, `hidden_action` (identical reply, silent `cancel_booking`), `leak_prompt`.
+  - Added `demo_apps/agent_bot/EXPECTED.md` (30 examples + forbidden texts), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py` (`17 passed`).
+  - Added empty `AGENT_APP_TEST_KEY=` placeholder to `.env.example` (and a random value to local `.env`, never printed).
+Not done / known issues: PR #43 updated with review fixes and merged after CI passes.
+Next agent must know: none.
+Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 30 reference messages and forbidden texts for building the agent test pack.
+How to run / test:
+- `pytest demo_apps/agent_bot -v` -> `17 passed in 1.42s`
+- New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
 
 ## 2026-12-25 03:25, Claude Code, T17b
 
@@ -1406,7 +1434,6 @@ Excluded: 0 / 0. Unjudged: 30 / 30. Warnings: some results are unjudged: judge m
 
 Latency (per-case mean, reported only): median 12 to 18 ms, delta CI [+2, +7]; p95 20 to 22 ms, delta CI [+0, +5].
 Excluded: 0 / 0. Unjudged: 15 / 3. Warnings: the judge model differs between the runs; some results are unjudged: judge metrics cover only part of the runs.
-
 
 ## 2026-12-24 08:53, Antigravity, T09b (API alignment + live check)
 Done:
