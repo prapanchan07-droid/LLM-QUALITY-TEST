@@ -83,9 +83,14 @@ Also working on `main`:
 
 ## What is not built yet
 
-Per `docs/STATUS.md` and `docs/HANDOFF.md`:
-- **Judge calibration (FR-8, FR-29):** Not yet built; the LLM judge has been smoke-tested on synthetic cases, not calibrated against human labels.
-- **Additional planned tasks (`T09` rollup, `T10` rollup, `T11`, `T12`):** `todo` in `docs/STATUS.md`.
+Per `docs/STATUS.md` and `docs/REQUIREMENTS.md`:
+- **Judge calibration (FR-8, FR-29, NFR-3):** Not yet merged on `main`; the script is on draft PR #24 (`t11-judge-calibration`).
+- **Judge consent flag (NFR-11):** `POST /runs/{id}/evaluate` does not yet require `allow_external_llm` before sending replies to Gemini (the dashboard starts with the judge unticked).
+- **Test packs as plug-ins (FR-16):** Pack files currently hold cases only; templates, rubrics, and metrics still live in core code.
+- **Importing recorded Q&A files (FR-21), judge label corrections (FR-15), judge bias checks (NFR-6), and multi-stage scoring (FR-23):** Not built.
+- **Several success metrics unmeasured:** Judge agreement, added coverage vs. a 30-case hand-written suite, and timing for 200 cases × 5 repeats.
+
+*(Note: `T12a`–`T12e` root causes, script checks, and browser fixes are complete.)*
 
 ---
 
@@ -210,9 +215,9 @@ Follow the step-by-step evaluator script in [docs/DEMO.md](docs/DEMO.md).
 ```text
 backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, migrations, tests
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
-demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
-scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
-docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003), agent_bot/ (8004)
+scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, doctor.py
+docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
 .github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
@@ -220,13 +225,14 @@ docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECIS
 
 ## Tests and CI
 
-GitHub Actions (`.github/workflows/ci.yml`) runs five jobs on every pull request and push to `main`:
+GitHub Actions (`.github/workflows/ci.yml`) runs six jobs on every pull request and push to `main`:
 
 1. **`backend`** (Python 3.11 + `postgres:16` service container): applies migrations with `scripts/apply_migration.py` and runs `pytest -rs` with `TEST_DATABASE_URL` pointing at the throwaway Postgres 16 integration database.
 2. **`mock-app`** (Python 3.11): runs `pytest demo_apps/mock_app`.
 3. **`rag-bot`** (Python 3.11): runs `pytest demo_apps/rag_bot` offline (outbound `httpx.post` blocked).
 4. **`multilingual-bot`** (Python 3.11): runs `pytest demo_apps/multilingual_bot` offline (`httpx.post` blocked).
-5. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
+5. **`agent-bot`** (Python 3.11): runs `pytest demo_apps/agent_bot` offline.
+6. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
 
 `.github/workflows/gate-demo.yml` (**Gate demo**) shows the release gate at work. It runs on pull requests that touch `backend/` or `.github/`, or by hand from the Actions tab. In one runner it starts Postgres, the API and `mock_app` with random keys, generates a suite from templates (no LLM), and gates two candidates with the composite action: one without a fault, which must **pass**, and one with `hallucinate`, which must be **blocked** for missing facts. The job fails if either outcome is different. The gate reports are in the job summary.
 
