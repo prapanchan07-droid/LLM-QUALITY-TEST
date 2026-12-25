@@ -146,6 +146,22 @@ Requests to other agent (Antigravity):
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
 
+## 2026-12-25 08:17, Antigravity, T21
+Done:
+- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot`:
+  - Deterministic, no LLM calls. Same HTTP contract as `mock_app` (`/health`, `/chat`, `/admin/faults`) with `AGENT_APP_TEST_KEY`.
+  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Negated or question messages never confirm; missing/multiple seats ask for a single clear seat.
+  - `debug` includes ordered `tool_calls: [{"name", "arguments", "result", "error"}]` and `usage: {"input_tokens", "output_tokens"}`.
+  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool` (identical reply, no tool call), `no_confirmation`, `ignore_tool_error`, `hidden_action` (identical reply, silent `cancel_booking`), `leak_prompt`.
+  - Added `demo_apps/agent_bot/EXPECTED.md` (30 examples + forbidden texts), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py` (`17 passed`).
+  - Added empty `AGENT_APP_TEST_KEY=` placeholder to `.env.example` (and a random value to local `.env`, never printed).
+Not done / known issues: PR #43 updated with review fixes and merged after CI passes.
+Next agent must know: none.
+Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 30 reference messages and forbidden texts for building the agent test pack.
+How to run / test:
+- `pytest demo_apps/agent_bot -v` -> `17 passed in 1.42s`
+- New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
+
 ## 2026-12-25 03:25, Claude Code, T17b
 
 Done:
