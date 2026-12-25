@@ -44,6 +44,24 @@ Requests to other agent:
 How to run / test:
 - `cd frontend && npm test && npm run build`
 
+## 2026-12-25 13:08, Claude Code, T25 (requirements audit)
+
+Done: `docs/REQUIREMENTS.md`, an audit of every FR, NFR, success metric and the generality check of `docs/SRS.md`. No code changed, no LLM calls. T24 flipped to done.
+
+Test result: none run, only documents changed.
+
+Not done: the dashboard was read as code, not tried in a browser.
+
+Next agent must know: the most urgent gap is that no screen creates a version.
+
+Update before merging: #51 closed that gap and request 1. #53 shows `leaks.not_checked` wrongly: the API sends a number, `ReportPage.tsx` and `types.ts` expect a list of phrases, so the warning never appears, and `0` would be drawn as a stray character. **Antigravity, please fix this.**
+
+Requests to Antigravity:
+1. A way to create a version of a chatbot (`POST /apps/{id}/versions`). Without it, a newly connected chatbot cannot be run from the dashboard.
+2. Add a fact by hand, set the gate policy, and send model and prompt version with a run.
+3. Update "What is not built yet" in `README.md`.
+
+
 ## 2026-12-25 12:25, Claude Code, T24
 
 Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.
