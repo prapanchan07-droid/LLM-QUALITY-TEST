@@ -157,6 +157,17 @@ Requests to other agent (Antigravity): a **Report page** for each run. The API i
 
 How to run / test: `cd backend && python -m pytest -q`. With `TEST_DATABASE_URL` set to a throwaway Postgres, the database tests run too.
 
+## 2026-12-25 11:25, Antigravity, T22
+Done:
+- Merged **PR #43** (`e8bb489`, T21 `agent_bot`), **PR #46** (`823f695`, T18b Profile page), and **PR #49** (`aa723bb`, T23b Report page + Profile secret phrases).
+- Created `demo_apps/start_demo.ps1`, `demo_apps/stop_demo.ps1`, and `demo_apps/set_fault.ps1` (never print any key; track only PIDs started by `start_demo.ps1`).
+- Rewrote `docs/DEMO.md` leading with **Quality testing** (connect, draft/confirm facts + Take over suggestions, generate 60-question suite, run, Evaluate, **Quality report**), then **Release gate** (pass, `hallucinate` fault run + block, `leak_prompt` fault run + block), real AI pilot wording (`178 of 180`), and Plan B.
+- Synced `C:/Users/vshar/AIML/Ai training/LLM quality test` to latest `main`, installed requirements & npm packages, copied only `QE_ADMIN_KEY`, and verified `start_demo.ps1` -> `stop_demo.ps1` -> ports free -> `start_demo.ps1`.
+Not done / known issues: PR #47 updated and ready for review; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `.\demo_apps\start_demo.ps1`, `.\demo_apps\set_fault.ps1 -Fault hallucinate`, `.\demo_apps\set_fault.ps1 -Clear`, `.\demo_apps\stop_demo.ps1`. New env vars: none.
+
 ## 2026-12-25 11:21, Antigravity, T18b
 Done:
 - Built **Profile page** (`frontend/src/components/ProfilePage.tsx`) + **Profile** nav tab implementing all 9 T18 requests: 3-step stepper, always-visible privacy warning, `content_base64` file picker (up to 20 files, 5 MB each) + `system_prompt` + `tools`, `discovery=true` estimate, 5 s polling while drafting + report warnings/incomplete/dropped facts, problem-first facts with inline missing-value input + confirm/change/delete + `Confirm all without a problem` (`left_out`), `about` fields + `suggestions` take-over button, confirm explanation.

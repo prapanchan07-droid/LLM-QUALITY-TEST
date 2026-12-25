@@ -11,7 +11,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | not built | No code |
 | changed | A recorded decision replaced what the SRS says. What it says now is built |
 
-**Update, 25 December 2026, 13:20.** #51 (create a version from the dashboard) and #53 (agent pack upload, `tool_calls` setting, names of the tool checks) were merged after the audit. Only the lines that they change are corrected below, from their code; nothing was tried in a browser.
+**Update, 25 December 2026, 13:22.** #51 (create a version from the dashboard), #53 (agent pack upload, `tool_calls` setting, names of the tool checks) and #47 (demo scripts and a new `DEMO.md`) were merged after the audit. Only the lines that they change are corrected below, from their code; nothing was tried in a browser.
 
 ## In numbers
 
@@ -97,7 +97,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | Run completion on free tiers | at least 95% | not built | Not measured. A stopped run can be continued (T17b) | The measurement |
 | Cost of the app under test | under $0.05 and $3 | not built | | The Haiku demo chatbot |
 
-**Final demo** (inject a fault, catch it, name the cause, block in CI): partly. `docs/DEMO.md` and `gate-demo.yml` catch and block a fault of `mock_app`. The demo app is not the RAG app, and `DEMO.md` dates from T09, before causes and parts existed.
+**Final demo** (inject a fault, catch it, name the cause, block in CI): partly. `docs/DEMO.md` (rewritten in #47) walks through a blocked fault of `mock_app` in the dashboard, with the cause and the failed part, and `gate-demo.yml` blocks one in CI. The demo app is not the RAG app. `DEMO.md` records API timings only; its clicks are not recorded as tried in a browser.
 
 **Generality check** (second app of another type, another pack, no core change): **not passed**. The agent bot is tested and all its faults block (T24), but it needed core changes: `evaluator.py`, `root_cause.py`, `single_failures.py`, `report.py`, `gate.py`, `settings.py` and a route. Whether a second tool-calling agent needs no change is likely but not tried.
 
