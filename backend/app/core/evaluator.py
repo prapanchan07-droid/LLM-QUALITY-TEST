@@ -3,7 +3,7 @@
 import logging
 from dataclasses import asdict
 
-from app.adapters.http_chat import sources_in, sources_path
+from app.adapters.http_chat import response_path, sources_in
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
@@ -11,6 +11,7 @@ from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
 from app.judge.rules import Score, check, classify_error, same_answer
+from app.packs.agent import check_tools, tool_calls
 
 UNSCORED = ("config_error", "infra_error")
 JUDGE_METRICS = ("correctness", "faithfulness")
@@ -45,7 +46,10 @@ def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeIte
     )
 
 
-def score_rules(result: dict, case: dict) -> list[Score]:
+def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
+                shown: bool = True) -> list[Score]:
+    """`calls` and `shown`: the tool calls of the reply, for a case with expected
+    ones (app/packs/agent.py)."""
     kind = classify_error(result["error"])
     if kind in UNSCORED:
         return []
@@ -55,6 +59,7 @@ def score_rules(result: dict, case: dict) -> list[Score]:
     return [
         Score("availability", True, "the app answered"),
         *check(case.get("expected"), reply, result["latency_ms"]),
+        *check_tools(case.get("expected") or {}, reply or "", calls, shown),
     ]
 
 
@@ -98,10 +103,10 @@ def evaluate_in_background(repo: Repository, run_id: str, **kwargs) -> None:
         logger.debug("background evaluation of %s ended with %s", run_id, type(exc).__name__)
 
 
-def _sources_path(repo: Repository, run: dict) -> str | None:
+def _response_path(repo: Repository, run: dict, part: str) -> str | None:
     version = repo.get_version(run.get("app_version_id")) or {}
     app = repo.get_app(version.get("app_id")) or {}
-    return sources_path(run.get("connection_settings"), (app.get("profile") or {}).get("http"))
+    return response_path(part, run.get("connection_settings"), (app.get("profile") or {}).get("http"))
 
 
 def _score_run(
@@ -113,14 +118,21 @@ def _score_run(
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
-    sources = _sources_path(repo, run) if use_judge else None
+    sources = _response_path(repo, run, "sources") if use_judge else None
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
     compared: dict[str, dict[str, str]] = {}  # {case: {result: reply}}, for facts that nobody confirmed
-    for result in _ordered_results(repo, run_id):
+    results = _ordered_results(repo, run_id)
+    calls = {}
+    if any("tools" in (c.get("expected") or {}) for c in cases.values()):
+        path = _response_path(repo, run, "tool_calls")
+        calls = {str(r["id"]): tool_calls(r["response"], path) for r in results}
+    # An app that shows no calls in any reply does not report them there.
+    shown = any(found is not None for found in calls.values())
+    for result in results:
         case = cases[str(result["test_case_id"])]
-        rule_scores = score_rules(result, case)
+        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown)
         scores[str(result["id"])] = rule_scores
         answered = classify_error(result["error"]) is None
         if answered and (case.get("expected") or {}).get("same_answer"):

@@ -35,13 +35,16 @@ def _profile(repo: Repository, app: dict) -> dict:
     app_id = str(app["id"])
     facts, draft = with_problems(repo.list_facts(app_id)), repo.get_draft(app_id)
     confirmed = sum(f["confirmed"] for f in facts)
+    new = suggestions(app, draft and draft["about"])
     return {
         "about": about_of(app).model_dump(),
         "draft": draft and {
             "status": draft["status"], "error": draft["error"], "started_at": draft["started_at"],
-            "suggestions": suggestions(app, draft["about"]), "report": draft["report"]},
+            "suggestions": new, "report": draft["report"]},
         "counts": {"confirmed": confirmed, "unconfirmed": len(facts) - confirmed,
-                   "with_problem": sum(bool(f["problem"]) for f in facts)},
+                   "with_problem": sum(bool(f["problem"]) for f in facts),
+                   # Found by a draft and not taken over, so no suite checks them.
+                   "secret_phrases_not_taken_over": len(new.get("secret_phrases", []))},
         "facts": facts,
     }
 

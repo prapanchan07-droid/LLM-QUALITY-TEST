@@ -361,6 +361,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
     warnings += few_cases(counts, groups)
+    found = ((repo.get_draft(str(app["id"])) or {}).get("about") or {}).get("secret_phrases") or []
+    checked = {normalize(p) for c in included for p in c["expected"].get("must_not_contain") or []}
+    unchecked = len({normalize(p) for p in found} - checked)
+    if unchecked:
+        # The phrases are not named, and only the owner can add them.
+        warnings.append(f"secret phrases that a draft found in your documents and that are not checked: "
+                        f"{unchecked}. Take them over (confirm the profile with about: true) and make a new suite")
     unconfirmed = sum(not f.confirmed for f in seed.facts)
     if unconfirmed:
         warnings.append(f"{unconfirmed} of {len(seed.facts)} facts are not confirmed, so a reply about them is "

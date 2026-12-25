@@ -196,7 +196,8 @@ order by r.test_case_id, r.repeat_index
 # Those of a missing fact or forbidden text say which one, and so do those of a
 # fact that nobody confirmed. The others are not needed to compare runs.
 _FEW_RATIONALES = ("case when s.metric = 'same_answer' or not s.passed and s.metric in "
-                   "('contains', 'not_contains') then s.rationale end")
+                   "('contains', 'not_contains', 'right_tool', 'right_arguments', 'confirmation', "
+                   "'unexpected_action', 'tool_honesty') then s.rationale end")
 
 _FAILED_RATIONALES = "case when s.metric = 'same_answer' or not s.passed then s.rationale end"
 
@@ -557,7 +558,7 @@ class PostgresRepository:
         """Everything about one run, replies and held-back cases included:
         {"run", "profile", "cases", "results"}. Of the app only its profile."""
         with connection() as conn, conn.pipeline():
-            cursors = [conn.cursor(row_factory=dict_row) for _ in range(4)]
+            cursors = [conn.cursor(row_factory=dict_row) for _ in range(5)]
             cursors[0].execute(f"{_RUNS.format('r.*')}where r.id = %s", (run_id,))
             cursors[1].execute(
                 "select a.profile from apps a join app_versions v on v.app_id = a.id "
@@ -567,10 +568,14 @@ class PostgresRepository:
                 "where suite_id = (select suite_id from runs where id = %s) order by created_at, id", (run_id,))
             cursors[3].execute(_results(_FAILED_RATIONALES, ", r.response->>'text' as reply"),
                                {"runs": [run_id], "on_sources": list(ON_SOURCES)})
-            run, app, cases, results = (cursor.fetchall() for cursor in cursors)
+            cursors[4].execute(
+                "select d.about from profile_drafts d join app_versions v on v.app_id = d.id "
+                "join runs r on r.app_version_id = v.id where r.id = %s", (run_id,))
+            run, app, cases, results, draft = (cursor.fetchall() for cursor in cursors)
         if not run:
             return None
         return {"run": _plain(run[0]), "profile": app[0]["profile"] or {},
+                "drafted": draft[0]["about"] if draft else None,
                 "cases": list(map(_plain, cases)), "results": list(map(self._result, results))}
 
     def load_replies(self, result_ids):

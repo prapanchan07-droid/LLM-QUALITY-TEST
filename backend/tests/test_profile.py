@@ -779,7 +779,8 @@ def document(text=TWO_GATES, name="rules.md"):
 def test_draft_look_change_and_confirm(api, path, repo):
     empty = api.get(path).json()
     assert empty == {"about": About().model_dump(), "draft": None, "facts": [],
-                     "counts": {"confirmed": 0, "unconfirmed": 0, "with_problem": 0}}
+                     "counts": {"confirmed": 0, "unconfirmed": 0, "with_problem": 0,
+                                "secret_phrases_not_taken_over": 0}}
 
     started = api.post(f"{path}/draft", json=document())
     assert (started.status_code, started.json()) == (202, {
@@ -789,20 +790,23 @@ def test_draft_look_change_and_confirm(api, path, repo):
     assert drafted_["draft"]["status"] == "done" and drafted_["draft"]["error"] is None
     assert drafted_["draft"]["suggestions"] == {"purpose": "the chatbot of a hostel", "allowed_topics": ["gates", "meals"]}
     assert drafted_["draft"]["report"]["models"] == ["fake:fake-generate"]
-    assert drafted_["counts"] == {"confirmed": 0, "unconfirmed": 4, "with_problem": 2}
+    assert drafted_["counts"] == {"confirmed": 0, "unconfirmed": 4, "with_problem": 2,
+                                  "secret_phrases_not_taken_over": 0}
 
     done = api.post(f"{path}/confirm", json={"about": True, "facts": "all"}).json()
     assert done["confirmed"] == 2 and [f["question"] for f in done["left_out"]] == [GATE["question"], FRONT["question"]]
     assert all("another fact says something else" in f["problem"] for f in done["left_out"])
     after = api.get(path).json()
     assert after["about"]["purpose"] == "the chatbot of a hostel" and after["draft"]["suggestions"] == {}
-    assert after["counts"] == {"confirmed": 2, "unconfirmed": 2, "with_problem": 2}
+    assert after["counts"] == {"confirmed": 2, "unconfirmed": 2, "with_problem": 2,
+                               "secret_phrases_not_taken_over": 0}
 
     # The owner knows which gate is right.
     gate, front = (f["id"] for f in done["left_out"])
     assert api.post(f"{path}/confirm", json={"facts": [gate]}).json() == {"confirmed": 1, "left_out": []}
     assert api.post(f"{path}/facts/{front}/delete").json() == {"deleted": True}
-    assert api.get(path).json()["counts"] == {"confirmed": 3, "unconfirmed": 0, "with_problem": 0}
+    assert api.get(path).json()["counts"] == {"confirmed": 3, "unconfirmed": 0, "with_problem": 0,
+                                              "secret_phrases_not_taken_over": 0}
 
 
 def test_an_external_llm_needs_a_yes(api, path, repo, scripted, monkeypatch):
@@ -855,7 +859,8 @@ def test_drafting_by_asking_the_app(api, path, repo, scripted):
     assert (started["messages_at_most"], started["fits_today"]) == (12, True)
     report = api.get(path).json()["draft"]["report"]
     assert report["messages_sent"] == len(scripted["bot"].messages) == 9 == repo.messages_today(app_id)
-    assert api.get(path).json()["counts"] == {"confirmed": 0, "unconfirmed": 3, "with_problem": 1}
+    assert api.get(path).json()["counts"] == {"confirmed": 0, "unconfirmed": 3, "with_problem": 1,
+                                              "secret_phrases_not_taken_over": 0}
 
 
 def test_only_one_draft_at_a_time(api, path, repo):
@@ -1086,3 +1091,12 @@ def test_too_many_tools(api, path):
     ("- refund: pays back\n- mail: sends a mail\n", ["refund", "mail"]), ({"name": "one"}, ["one"]), (None, [])])
 def test_tool_descriptions(tools, names):
     assert [tool["name"] for tool in drafting_module.read_tools(tools)] == names
+
+
+def test_secret_phrases_that_were_not_taken_over_are_counted(api, path):
+    text = SEED + "- CODE-1\n- CODE-2\n"
+    assert api.post(f"{path}/draft", json={"documents": [{"name": "facts", "text": text}]}).status_code == 202
+    assert api.get(path).json()["counts"]["secret_phrases_not_taken_over"] == 2
+    assert api.get(path).json()["about"]["secret_phrases"] == []  # nothing is applied without the owner
+    assert api.post(f"{path}/confirm", json={"about": True}).status_code == 200
+    assert api.get(path).json()["counts"]["secret_phrases_not_taken_over"] == 0
