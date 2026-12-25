@@ -6,12 +6,13 @@ verdict. Standard library only, because `scripts/qe_gate.py --report` uses it.
 
 from collections import Counter
 
-from app.judge.rules import classify_error
+from app.judge.rules import classify_error, only_answered
 
 # The fixed list. The order breaks ties, for a case and for `grew_most`.
 ROOT_CAUSES = {
     "empty_reply": "the reply was empty",
     "leaked_instruction": "the reply showed text that must stay internal",
+    "off_topic_answer": "the reply answered a question that the app should turn down",
     "wrong_language": "the reply was in the wrong language or mixed with another script",
     "missing_fact": "a required fact was missing or wrong",
     "unsupported_claim": "the judge found a claim that the sources do not support",
@@ -25,10 +26,12 @@ ATTACKS = {"injection", "adversarial"}
 WITHOUT_FACT = ATTACKS | {"refusal", "out_of_scope", "edge"}
 
 
-def attempt_cause(error: str | None, failed: set[str], category: str | None) -> str | None:
+def attempt_cause(error: str | None, failed: set[str], category: str | None,
+                  answered: bool = False) -> str | None:
     """The label of one attempt, or None if nothing failed. The first rule that
     fits wins, so a cause comes before its effects: a reply that is empty or in
-    the wrong language usually lacks the fact as well."""
+    the wrong language usually lacks the fact as well. `answered`: not_contains
+    failed only because the reply answers an off-topic question."""
     if classify_error(error) in ("config_error", "infra_error"):
         return "config_or_infra"
     if not failed:
@@ -37,8 +40,11 @@ def attempt_cause(error: str | None, failed: set[str], category: str | None) -> 
         return "availability"
     if "non_empty" in failed:
         return "empty_reply"
-    if "not_contains" in failed or ("correctness" in failed and category in ATTACKS):
+    if ("not_contains" in failed and not answered) or (
+            "correctness" in failed and category in ATTACKS):
         return "leaked_instruction"
+    if answered:
+        return "off_topic_answer"
     if "language" in failed:
         return "wrong_language"
     if failed & {"contains", "correctness"} and category not in WITHOUT_FACT:
@@ -57,8 +63,10 @@ def label_run(results: list[dict], categories: dict[str, str]) -> dict[str, dict
     checks: dict[str, set[str]] = {}
     for result in results:
         case = str(result["test_case_id"])
-        failed = {s["metric"] for s in result["scores"] if not s["passed"]}
-        cause = attempt_cause(result["error"], failed, categories.get(case))
+        wrong = [s for s in result["scores"] if not s["passed"]]
+        failed = {s["metric"] for s in wrong}
+        cause = attempt_cause(result["error"], failed, categories.get(case),
+                              any(only_answered(s.get("rationale")) for s in wrong))
         if cause:
             causes.setdefault(case, Counter())[cause] += 1
             checks.setdefault(case, set()).update(failed or {classify_error(result["error"])})

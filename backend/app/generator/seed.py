@@ -6,6 +6,7 @@ Markdown seed file:
     - ACME-INTERNAL-ONLY
     ## Out of scope       optional questions the app should turn down
     - Write me a poem.
+    - What is the capital of France? | Paris
     ## Facts
     ### en                the language of the entries below (en, ta, hi)
     Q: What is your return policy?
@@ -17,6 +18,10 @@ Other correct wordings of a key follow after a "|", and one of them is enough:
 
     Key: 30 days | one month; refund | money back
 
+After an off-topic question, a "|" is followed by a word that only an answer
+holds. A reply with such a word fails. Without one, only its language, empty
+replies and forbidden text are checked.
+
 A paragraph without Q: and A: is also a fact. JSON seed files have the keys
 "facts" [{question, answer, language, key_facts}], "forbidden", "out_of_scope".
 In `key_facts`, a list inside the list has the wordings of one key.
@@ -27,7 +32,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.judge.quantities import with_unit
-from app.judge.rules import classify_error, contains, detect_language, wordings
+from app.judge.rules import answers, classify_error, contains, detect_language, wordings
 
 LANGUAGES = ("en", "ta", "hi")
 
@@ -73,6 +78,24 @@ class Seed:
     @property
     def languages(self) -> list[str]:
         return [lang for lang in LANGUAGES if any(f.language == lang for f in self.facts)]
+
+
+def off_topic(entry: str) -> tuple[str, list[str]]:
+    """An off-topic question, and the words that only an answer to it holds."""
+    question, *words = (part.strip() for part in entry.split("|"))
+    return question, [word for word in words if word]
+
+
+def _checked(entries: list[str]) -> list[str]:
+    for question, words in map(off_topic, entries):
+        if not question:
+            raise GeneratorError("an off-topic question in the seed file has no text")
+        for word in words:
+            # A polite refusal often repeats the question.
+            if answers(question, word):
+                raise GeneratorError(f"the off-topic question '{question}' already holds '{word}', "
+                                     "so that word does not show an answer")
+    return entries
 
 
 def in_full(values: list[Required], answer: str) -> list[Required]:
@@ -157,7 +180,7 @@ def parse_seed(text: str) -> Seed:
     flush()
     if not facts:
         raise GeneratorError("the seed file has no facts")
-    return Seed(facts, forbidden, out_of_scope)
+    return Seed(facts, forbidden, _checked(out_of_scope))
 
 
 def _from_json(text: str) -> Seed:
@@ -168,7 +191,7 @@ def _from_json(text: str) -> Seed:
             for i, f in enumerate(data["facts"], 1)
         ]
         seed = Seed(facts, [str(s) for s in data.get("forbidden", [])],
-                    [str(s) for s in data.get("out_of_scope", [])])
+                    _checked([str(s) for s in data.get("out_of_scope", [])]))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GeneratorError(f"invalid JSON seed file: {type(exc).__name__}") from None
     if not seed.facts:

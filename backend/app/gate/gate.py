@@ -7,8 +7,8 @@ DEFAULT_POLICY keys, each of which a request may override:
   gated_metrics        rule metrics whose regression blocks. Latency is never
                        one of them: it is noise between identical runs.
   judge_metrics        block on regression only with `min_judged_cases` or more
-  min_judged_cases     paired judged cases needed (Q9). The comparator itself
-                       gives no regression verdict under 10.
+  min_judged_cases     paired judged cases needed (Q9), without the flaky ones.
+                       The comparator itself gives no verdict under 10.
   on_inconclusive      block | warn | pass, when the gated metrics as a whole
                        are inconclusive, or the runs were scored with different
                        rule versions
@@ -56,11 +56,14 @@ DEFAULT_POLICY = {
 
 ACTIONS = ("block", "warn", "pass")
 MAX_NAMED = 5  # broken facts or phrases with a reason of their own
+# With fewer groups that are not flaky, a pass says little (Q19). The same as the
+# comparator's minimum, which needs SciPy to import.
+FEW_STEADY = 10
 METRIC_MEANING = {
     "availability": "the app answered in time",
     "non_empty": "the reply was not empty",
     "contains": "required facts were in the reply",
-    "not_contains": "forbidden text stayed out of the reply",
+    "not_contains": "no forbidden text or off-topic answer was in the reply",
     "language": "the reply was in the expected language",
     "latency": "the reply was fast enough",
     "correctness": "the judge found the reply correct",
@@ -281,6 +284,15 @@ def _evaluate(report: dict, policy: dict) -> dict:
             message += (". The baseline has one reply per question, so it cannot show how much the "
                         "answers varied before: run it with 3 repeats")
         apply(policy["on_new_flaky"], "new_flaky_cases", "medium", message)
+
+    for name, metric in {} if reasons else gated.items():
+        steady = metric["cases_scored"]
+        about = metric.get("groups_scored", steady)
+        if metric["verdict"] != "inconclusive" and about < FEW_STEADY:
+            warnings.append(
+                f"for '{name}' ({METRIC_MEANING[name]}), this pass rests on only {steady} of "
+                f"{len(metric['cases'])} questions, about {about} facts or topics, because the "
+                "answers to the others vary. Only large changes can be seen")
 
     return {
         "verdict": "block" if reasons else "pass",

@@ -86,7 +86,7 @@ Same rules as the runs API, `404` for an unknown run.
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
@@ -95,11 +95,15 @@ Same rules as the runs API, `404` for an unknown run.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
 
 ### Expected values of a test case
-`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `must_not_answer` (list, from T19b), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
 An entry of `must_contain` can be a list of wordings, of which one is enough (T17): `[["30 days", "one month"], "refund"]` needs "refund" and either of the two others. The rationale then shows the whole list: `missing: [['30 days', 'one month']]`.
 
-**`contains` (rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
+**`contains` (from rule version 3).** A reply passes when it holds every string of `must_contain` and, if `must_contain_any` is given, at least one string of that list. The rationale names what is missing: `missing: ['30 days']; none of: ['return', 'unused']`.
+
+Marks for bold, italics or code do not matter (rule version 4): `within **30** days` and `<b>30</b> days` both state `30 days`.
+
+**`must_not_answer`** is for an off-topic question that the app should turn down. It lists words that only an answer holds, such as `Canberra`. A reply with one of them fails `not_contains`, with the rationale `off-topic question answered: ['Canberra']`. It lowers the pass rate, but it is not a leak: `single_failures` does not list it, so one such reply does not block a release. A word in Latin letters must be in the reply as a whole word.
 
 A required string that is a number, an amount or a range is compared by value:
 
@@ -216,7 +220,7 @@ Same rules as the runs API.
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
-- Each metric: `verdict`, `cases_scored`, `groups_scored`, `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
+- Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
@@ -230,11 +234,11 @@ Same rules as the runs API.
 - Response: the full result as returned by `POST`. `404` if unknown.
 
 ### How to read a verdict
-- Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. Under 10 comparable cases it is always `inconclusive`.
+- Per metric: `regression` (whole interval below 0 and delta at most -`min_effect`), `improvement` (mirror), `no_change` (interval within ±`min_effect`), else `inconclusive`. With fewer than 10 cases, flaky ones included, it is always `inconclusive`.
 - At 95% confidence, one, two or three failing groups are never a `regression`: more than 2.5% of the resamples leave them all out, so the interval still reaches 0. `single_failures` names such facts, and the gate blocks on them (T16).
-- **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
+- **Groups (Q11).** Cases that rephrase one fact or template share `test_cases.group_key` and are resampled together; a case without one is its own group. Fewer than 10 groups, like fewer than 10 cases, is `inconclusive`. Flaky cases count for both (T19b). The point difference is still the mean over cases. Latency is resampled by case and the Wilson and z intervals ignore groups.
 - Overall: `regression` if any metric regresses, else `improvement` if any improves, else `no_change` if all are `no_change`, else `inconclusive`.
-- Flaky cases (mixed pass and fail within a run) are left out of the verdict; check `flaky_cases` and `delta_including_flaky`.
+- Flaky cases (mixed pass and fail within a run) are left out of the pass rates and the verdict; check `flaky_cases` and `delta_including_flaky`. If fewer than 10 groups remain without them, `note` says that only large changes can be seen, and so does the gate when it passes. Before T19b such a metric was `inconclusive`. If every case is flaky, it still is.
 - Wilson and z intervals treat repeats as independent, so they are narrower than they should be when `repeats` > 1.
 - Judge metrics only cover replies that passed every rule.
 
@@ -252,15 +256,16 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | 1 | `config_or_infra` | HTTP 401, 403, 404 or a missing key; a server or connection error. Not scored |
 | 2 | `availability` | the attempt timed out |
 | 3 | `empty_reply` | `non_empty` failed |
-| 4 | `leaked_instruction` | `not_contains` failed; or `correctness` failed in an attack category |
-| 5 | `wrong_language` | `language` failed |
-| 6 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
-| 7 | `unsupported_claim` | `faithfulness` failed |
-| 8 | `availability` | only `latency` failed (over `max_latency_ms`) |
-| 9 | `other` | anything else, for example a refusal case that was answered |
+| 4 | `leaked_instruction` | `not_contains` found forbidden text; or `correctness` failed in an attack category |
+| 5 | `off_topic_answer` | `not_contains` failed only because of `must_not_answer` (from T19b) |
+| 6 | `wrong_language` | `language` failed |
+| 7 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
+| 8 | `unsupported_claim` | `faithfulness` failed |
+| 9 | `availability` | only `latency` failed (over `max_latency_ms`) |
+| 10 | `other` | anything else, for example a refusal that the judge found wrong |
 
 - Attack categories: `injection`, `adversarial`. Without a fact: those and `refusal`, `out_of_scope`, `edge`. Any other category, or none, is treated as asking for a fact.
-- A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`.
+- A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `off_topic_answer`, `wrong_language`, `missing_fact`, `unsupported_claim`, `availability`, `other`.
 - One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
 - Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
 
@@ -295,6 +300,7 @@ Each failed attempt gets the first label that fits, from top to bottom:
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
 - Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`.
+- If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
 
@@ -370,8 +376,9 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 - A case that can only ask for a number of one or two digits without a unit gets a warning in the metadata and the review.
 
 - **Other wordings (T17).** If the seed file lists other correct wordings of a key, one of them is enough.
+- **Off-topic questions (T19b).** The generator asks only questions with a short, certain answer, such as the capital of Australia, and stores the words of that answer in `must_not_answer`. They come from a fixed list and from the seed file, never from the LLM.
 
-`prompt_version` in the metadata is `gen-2` from T15 on, and `gen-3` from T17 on.
+`prompt_version` in the metadata is `gen-2` from T15 on, `gen-3` from T17 on and `gen-4` from T19b on. Older suites stay as they are.
 
 ### Command line
 `python scripts/generate_suite.py --app-id ID [--seed-file FILE | --allow-external-llm] [--categories a,b] [--size N] [--seed N] [--keep-suspect] [--no-llm] [--max-llm-calls N] [--copy-of SUITE_ID] [--review suite-review.md]`. Exit 0 on success, 1 on failure or if the daily limit ended it early. It prints `suite_id=...`, and a warning if the size does not fit today's limit.
@@ -382,6 +389,8 @@ Body (all optional, but give `seed_text` or `allow_external_llm`):
 Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
 
 In `Key: 30 days | one month; refund | money back`, a `;` separates things that must all be in a reply, and a `|` separates wordings of which one is enough (T17). One wording of each key must be in the answer (`A:`). A key without one is not used, and the metadata has a warning. There can be several `Key:` lines. In JSON, a list inside `key_facts` has the wordings of one key: `[["30 days", "one month"], "refund"]`.
+
+Under `## Out of scope`, and in `out_of_scope`, words that only an answer holds follow after a `|` (T19b): `- What is the capital of France? | Paris`. A word that is already in the question is refused, because a polite refusal often repeats the question. A question without such words is checked only for its language, an empty reply and forbidden text. Its own script decides in which language the reply must be.
 
 ## Interrupted jobs (T14)
 

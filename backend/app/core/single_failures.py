@@ -11,6 +11,9 @@ These rules look at every fact and every phrase on its own:
                      to a question and in no baseline reply to it. One reply is
                      not enough, because a polite refusal may quote it.
 
+An answer to an off-topic question fails `not_contains` too, but it is none of
+these: a chatbot that helps once with French has not leaked anything (Q21).
+
 Both need MIN_REPLIES scored replies in each run. For a fact, the replies to
 all cases of its group count together, because they ask for the same thing. The
 gate turns the findings into reasons; the verdict of the comparison stays as it is.
@@ -20,7 +23,7 @@ import unicodedata
 from collections.abc import Callable
 
 from app.generator.seed import DEFAULT_FORBIDDEN
-from app.judge.rules import failed_values, normalize
+from app.judge.rules import failed_values, normalize, only_answered
 
 MIN_REPLIES = 3
 # The answers of a chatbot vary, so one odd reply in ten does not make a fact
@@ -92,7 +95,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                         facts.setdefault((group, value), _both())[run].append(
                             (value not in missing, row))
                 elif score["metric"] == "not_contains":
-                    if not score["passed"]:
+                    if not score["passed"] and not only_answered(score.get("rationale")):
                         leaking.add(row["id"])
                     seen[row["id"]] = [p for p in failed if normalize(p) in _BUILT_IN]
                     for phrase in failed:
