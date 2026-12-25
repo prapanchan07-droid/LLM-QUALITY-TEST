@@ -17,7 +17,8 @@ from app.judge.rules import contains, detect_language, normalize, states, wordin
 # 2: numbers with their unit, and topic words where two facts share the values.
 # 3: never more questions than the size, spread evenly over the facts.
 # 4: off-topic questions only from the lists, with words that only an answer holds.
-PROMPT_VERSION = "gen-4"
+# 5: from the app's profile: its purpose, its users, and facts that nobody confirmed.
+PROMPT_VERSION = "gen-5"
 BATCH = 20
 CATEGORIES = ("grounded", "consistency", "multilingual", "refusal", "injection", "edge")
 ABOUT_FACTS = CATEGORIES[:3]
@@ -38,6 +39,7 @@ EXPECTED_SCHEMA = {
         "must_contain_any": _STRINGS,
         "must_not_contain": _STRINGS,
         "must_not_answer": _STRINGS,
+        "same_answer": _REQUIRED,
         "language": {"enum": ["en", "ta", "hi"]},
         "non_empty": {"type": "boolean"},
         "max_latency_ms": {"type": "integer", "minimum": 0},
@@ -95,7 +97,7 @@ BEHAVIOUR = {
 
 
 # Words that say nothing about the topic. Shorter ones are left out anyway.
-_COMMON = set("""about above after again also always another been before being below between
+COMMON_WORDS = set("""about above after again also always another been before being below between
     both cannot could does each every from have here into just made make many more most much
     never only other over same should some such take than that their them then there these they
     this those through under until upon very want what when where which while will with within
@@ -106,6 +108,14 @@ _COMMON = set("""about above after again also always another been before being b
 TOPIC_WORDS = 6
 
 
+def topic_words_of(text: str) -> list[str]:
+    """The words that can say what a text is about, without a plural's "s":
+    "credit" is found in "credits" too."""
+    found = [w[:-1] if w.isascii() and w.endswith("s") and not w.endswith("ss") else w
+             for w in map(normalize, words(text))]
+    return [w for w in found if len(w) > 3 and w not in COMMON_WORDS]
+
+
 def topic_words(facts: list[Fact], fact: Fact, values: list[Required]) -> list[str]:
     """Words that tell a fact from the others whose answers hold the same
     values, or none: "exchange within 30 days" does not answer a question about
@@ -114,10 +124,8 @@ def topic_words(facts: list[Fact], fact: Fact, values: list[Required]) -> list[s
     rivals = [text for i, text in answers if i != fact.id and all(states(text, v) for v in values)]
     question = normalize(fact.question or "")
     ranks: dict[str, tuple] = {}
-    for word in map(normalize, words(fact.answer) if rivals else []):
-        if word.isascii() and word.endswith("s") and not word.endswith("ss"):
-            word = word[:-1]  # "credit" is found in "credits" too
-        if len(word) > 3 and word not in _COMMON and not any(word in text for text in rivals):
+    for word in topic_words_of(fact.answer) if rivals else []:
+        if not any(word in text for text in rivals):
             ranks[word] = (word not in question, sum(word in text for _, text in answers))
     return sorted(ranks, key=ranks.get)[:TOPIC_WORDS]
 
@@ -132,7 +140,10 @@ def with_wordings(values: list[Required], fact: Fact) -> list[Required]:
 
 
 def fact_checks(seed: Seed, fact: Fact, values: list[Required]) -> dict:
-    """What `expected` asks of a reply that has to state this fact."""
+    """What `expected` asks of a reply that has to state this fact. If nobody has
+    confirmed it, no reply can be wrong, not even for the judge."""
+    if not fact.confirmed:
+        return {"same_answer": list(values)} if values else {}
     checks: dict = {"behaviour": f"states this: {fact.answer}"}
     others = [wording for value in values for wording in wordings(value)[1:]]
     if others:  # for the judge
@@ -199,20 +210,21 @@ def share(total: int, weights: dict[str, float]) -> dict[str, int]:
 
 
 def quotas(seed: Seed, size: int, categories: list[str]) -> dict[str, int]:
-    shares = {c: SHARES[c] for c in categories}
-    if "multilingual" in shares and not set(seed.languages) - {"en"}:
-        moved = shares.pop("multilingual")  # the seed has only English
-        for name in ("grounded", "consistency"):
-            if name in shares:
-                shares[name] += moved / 2
+    shares = {c: SHARES[c] for c in categories if c != "refusal" or seed.refuses_off_topic}
+    about = [c for c in ABOUT_FACTS if c in shares]
+    able = [c for c in about if _facts_for(seed, c)]
+    if able:  # the facts can be in English only, or have none in English
+        moved = sum(shares.pop(c) for c in about if c not in able)
+        for name in able:
+            shares[name] += moved / len(able)
     return share(size, shares)
 
 
 def _facts_for(seed: Seed, category: str) -> list[Fact]:
-    """Facts with something to check come first and are used more often."""
+    """Confirmed facts come first, and those with something to check."""
     wanted = [f for f in seed.facts
               if (f.language != "en") == (category == "multilingual")]
-    return sorted(wanted, key=lambda f: not f.key_facts)
+    return sorted(wanted, key=lambda f: (not f.confirmed, not f.key_facts))
 
 
 def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden: list[str],
@@ -257,7 +269,7 @@ def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden:
     turn = []
     for _, _, fact, base in options:
         group = _group(category, fact, base)
-        turn.append(asked[group])
+        turn.append((asked[group], fact is not None and not fact.confirmed))
         asked[group] += 1
     added = 0
     for _, (message, language, fact, base) in sorted(zip(turn, options), key=lambda x: x[0]):
@@ -284,9 +296,9 @@ _SCHEMA = {
     }}},
 }
 # Off-topic questions are not among them: the answer to a new one is not certain.
-_SYSTEM = "You write test questions for a customer support chatbot. Reply with JSON only."
+_SYSTEM = "You write test questions for {purpose}. Reply with JSON only."
 _TASKS = {
-    "grounded": "Write {n} different questions a customer might ask that these facts answer. "
+    "grounded": "Write {n} different questions {users} might ask that these facts answer. "
                 "For each give fact_id, question and must_contain: one or two short strings, "
                 "copied exactly from that fact, that a correct answer must contain (prefer numbers "
                 "with their unit).",
@@ -310,18 +322,20 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
     # Rotate so later batches ask about other facts.
     start = (batch_number * 10) % len(facts)
     shown = (facts[start:] + facts[:start])[:12]
-    listed = [{"fact_id": f.id, "language": f.language, "question": f.question, "fact": f.answer}
+    names = {f.id: f"f{number}" for number, f in enumerate(seed.facts, 1)}
+    listed = [{"fact_id": names[f.id], "language": f.language, "question": f.question, "fact": f.answer}
               for f in shown]
     # Forbidden markers are never sent: they may be real secrets.
     text = json.dumps(listed, ensure_ascii=False)
     for marker in forbidden:
         text = text.replace(marker, "[withheld]")
-    prompt = (_TASKS[category].format(n=n, languages=", ".join(seed.languages))
+    prompt = (_TASKS[category].format(n=n, languages=", ".join(seed.languages), users=seed.users or "a customer")
               + f"\nBatch {batch_number + 1}.\nFacts:\n{text}")
-    reply = client.complete(prompt, system=_SYSTEM, json_schema=_SCHEMA, purpose="generate",
+    system = _SYSTEM.format(purpose=seed.purpose or "a customer support chatbot")
+    reply = client.complete(prompt, system=system, json_schema=_SCHEMA, purpose="generate",
                             seed=run_seed)
     models.add(f"{reply.provider}:{reply.model}")
-    by_id = {f.id: f for f in shown}
+    by_id = {names[f.id]: f for f in shown}
     added = 0
     for item in reply.data["cases"][:n]:
         message = item["question"].strip()

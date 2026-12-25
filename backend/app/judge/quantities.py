@@ -341,9 +341,8 @@ def _quantity(text: str, tokens: list[_Token], i: int, floor: int) -> _Found | N
     return _Found(quantity, first, i, token.kind == "word")
 
 
-@lru_cache(maxsize=1024)
-def read(text: str) -> tuple[Quantity, ...]:
-    """The quantities of a text, in order."""
+def _all(text: str) -> list[_Found]:
+    """Every number of a text, in order, also "one" in "one of us"."""
     tokens = _tokens(text)
     found: list[_Found] = []
     i = floor = 0
@@ -373,8 +372,13 @@ def read(text: str) -> tuple[Quantity, ...]:
             b = _with_unit(b, a)
         found[n] = one._replace(quantity=replace(a, range_end=b.end), spelled=False)
         found[n + 1] = two._replace(quantity=b, spelled=False)
-    # "One of us" is not a quantity.
-    return tuple(f.quantity for f in found if f.quantity.unit or not f.spelled)
+    return found
+
+
+@lru_cache(maxsize=1024)
+def read(text: str) -> tuple[Quantity, ...]:
+    """The quantities of a text, in order. "One of us" is not a quantity."""
+    return tuple(f.quantity for f in _all(text) if f.quantity.unit or not f.spelled)
 
 
 def _with_unit(bare: Quantity, other: Quantity) -> Quantity:
@@ -409,6 +413,29 @@ def states(text: str, wanted: tuple[Quantity, ...]) -> bool:
     if len(wanted) == 1:
         return any(_same(wanted[0], q) for q in found)
     return any(_same(wanted[0], a) and _same(wanted[1], b) for a, b in zip(found, found[1:]))
+
+
+def unstated(claim: str, text: str) -> list[str]:
+    """The numbers of `claim`, as it writes them, that `text` does not hold. If
+    the text has a number without a unit, as in a table row, the unit is not
+    compared. A single "one" is left out: it is also an article or a pronoun."""
+    known, missing = [f.quantity for f in _all(text)], []
+    for found in _all(claim):
+        ours = found.quantity
+        if found.spelled and ours.unit is None and ours.number == 1:
+            continue
+        if not any(_same(ours, q) or (q.unit is None and None is not q.number == ours.number)
+                   for q in known):
+            missing.append(claim[ours.start:ours.end])
+    # Dates, phone numbers and versions are no quantities, so they are compared as written.
+    written = {t.key for t in _tokens(text)}
+    return missing + [claim[t.start:t.end] for t in _tokens(claim)
+                      if t.kind in ("whole", "ratio") and t.key not in written]
+
+
+def alike(text: str, wanted: tuple[Quantity, ...]) -> tuple[str, ...]:
+    """The amounts in a text that have the unit of the wanted one."""
+    return tuple(sorted({str(q.amount) for q in read(text) if q.unit == wanted[0].unit}))
 
 
 def with_unit(value: str, text: str) -> str:

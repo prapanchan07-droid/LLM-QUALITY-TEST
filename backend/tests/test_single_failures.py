@@ -69,7 +69,7 @@ def test_a_healthy_candidate_costs_no_query_for_replies(monkeypatch):
 
     assert report["single_failures"] == {
         "min_replies": 3, "facts": {"checked": 13, "too_few_replies": 0},
-        "broken_facts": [], "forbidden_phrases": [], "built_in_phrases": []}
+        "broken_facts": [], "changed_answers": [], "forbidden_phrases": [], "built_in_phrases": []}
     assert evaluate(report)["verdict"] == "pass"
 
 
@@ -138,7 +138,7 @@ def test_the_numbers_are_those_of_the_value_that_was_known_least():
 
 def test_comparisons_from_before_the_count_say_all():
     report = compare([(case("How long?", "30 days"), [RIGHT], [WRONG])])
-    del report["single_failures"]["broken_facts"][0]["right_in_baseline"]
+    del report["single_failures"]["broken_facts"][0]["right_in_baseline"], report["single_failures"]["changed_answers"]
     assert "all 3 baseline replies do" in evaluate(report)["reasons"][0]["message"]
 
 

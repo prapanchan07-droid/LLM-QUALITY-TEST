@@ -2,6 +2,7 @@
 register it in PROVIDERS, then list it in models.yaml."""
 
 import json
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -16,6 +17,13 @@ class Request:
     json_schema: dict | None = None
     seed: int | None = None
     temperature: float = 0.0
+    effort: str | None = None  # how much a reasoning model may think: low, medium or high
+
+    @property
+    def prompt_tokens(self) -> int:
+        """Rather too many: about 3 bytes for a token."""
+        sent = (self.prompt, self.system or "", json.dumps(self.json_schema or ""))
+        return sum(len(text.encode()) for text in sent) // 3
 
 
 @dataclass(frozen=True)
@@ -28,11 +36,12 @@ class Reply:
 
 class ProviderError(Exception):
     def __init__(
-        self, message: str, *, retryable: bool = True, retry_after: float | None = None
+        self, message: str, *, retryable: bool = True, retry_after: float | None = None, broken: bool = False
     ):
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
+        self.broken = broken  # the model did answer, but with JSON that is wrong or cut off
 
 
 class Provider(ABC):
@@ -44,11 +53,20 @@ class Provider(ABC):
         requests_per_minute: int,
         requests_per_day: int | None = None,
         api_key: str | None = None,
+        tokens_per_minute: int | None = None,
+        max_output_tokens: int | None = None,
     ):
         self.models = models
         self.requests_per_minute = requests_per_minute
         self.requests_per_day = requests_per_day
+        self.tokens_per_minute = tokens_per_minute
+        self.max_output_tokens = max_output_tokens
         self._api_key = api_key
+
+    def output_tokens(self, request: Request) -> int:
+        """The most an answer may have: what fits in a minute next to the prompt."""
+        most = self.max_output_tokens or 3000
+        return max(500, min(most, (self.tokens_per_minute or 10**6) - request.prompt_tokens))
 
     @property
     def available(self) -> bool:
@@ -63,27 +81,44 @@ def _schema_instruction(schema: dict) -> str:
     return "Reply with only a JSON value matching this JSON Schema:\n" + json.dumps(schema)
 
 
+# For a whole answer. OpenRouter sends blanks while it waits for a model, so a
+# limit between two bytes alone would let a request hang for ever.
+TIMEOUT_S = 120
+
+
 def _post(name: str, url: str, headers: dict, body: dict) -> dict:
     # Error messages carry no headers or bodies, so keys cannot leak into logs.
+    ends, content = time.monotonic() + TIMEOUT_S, b""
     try:
-        response = httpx.post(url, headers=headers, json=body, timeout=120)
+        with httpx.stream("POST", url, headers=headers, json=body, timeout=TIMEOUT_S) as response:
+            for part in response.iter_bytes():
+                content += part
+                if time.monotonic() > ends:
+                    raise ProviderError(f"{name}: no answer within {TIMEOUT_S} s", retryable=False)
     except httpx.HTTPError as exc:
         raise ProviderError(f"{name}: {type(exc).__name__}") from None
+    try:
+        data = json.loads(content)
+    except ValueError:
+        data = None
     status = response.status_code
     if status != 200:
         try:
             retry_after = float(response.headers.get("retry-after", ""))
         except ValueError:
             retry_after = None
+        # Groq's answer if the model itself wrote broken JSON: the next try can be right.
+        error = data.get("error") if isinstance(data, dict) else None
+        broken = isinstance(error, dict) and error.get("code") == "json_validate_failed"
         raise ProviderError(
-            f"{name}: HTTP {status}",
-            retryable=status in (408, 429) or status >= 500,
+            f"{name}: HTTP {status}{' (the model wrote broken JSON)' if broken else ''}",
+            retryable=broken or status in (408, 429) or status >= 500,
             retry_after=retry_after,
+            broken=broken,
         )
-    try:
-        return response.json()
-    except ValueError:
-        raise ProviderError(f"{name}: response was not JSON") from None
+    if data is None:
+        raise ProviderError(f"{name}: response was not JSON")
+    return data
 
 
 class GeminiProvider(Provider):
@@ -126,6 +161,9 @@ class GeminiProvider(Provider):
 class OpenAICompatibleProvider(Provider):
     url: str
 
+    def options(self, request: Request) -> dict:
+        return {}
+
     def generate(self, request: Request) -> Reply:
         system = request.system or ""
         if request.json_schema is not None:
@@ -136,6 +174,7 @@ class OpenAICompatibleProvider(Provider):
             "model": request.model,
             "messages": messages,
             "temperature": request.temperature,
+            **self.options(request),
         }
         if request.seed is not None:
             body["seed"] = request.seed
@@ -162,6 +201,13 @@ class OpenAICompatibleProvider(Provider):
 class GroqProvider(OpenAICompatibleProvider):
     name = "groq"
     url = "https://api.groq.com/openai/v1/chat/completions"
+
+    def options(self, request: Request) -> dict:
+        """Without a limit of our own, an answer ended after 3,072 tokens, hidden
+        thoughts included, and JSON that stops in the middle is an HTTP 400."""
+        thinks = request.effort and "gpt-oss" in request.model
+        return {"max_completion_tokens": self.output_tokens(request),
+                **({"reasoning_effort": request.effort} if thinks else {})}
 
 
 class OpenRouterProvider(OpenAICompatibleProvider):
@@ -193,9 +239,10 @@ class FakeProvider(Provider):
         name: str = "fake",
         requests_per_minute: int = 1000,
         requests_per_day: int | None = None,
+        tokens_per_minute: int | None = None,
     ):
         models = {"judge": f"{name}-judge", "generate": f"{name}-generate"}
-        super().__init__(models, requests_per_minute, requests_per_day, api_key="fake")
+        super().__init__(models, requests_per_minute, requests_per_day, "fake", tokens_per_minute)
         self.name = name
         self.replies = list(replies or [])
         self.calls: list[Request] = []

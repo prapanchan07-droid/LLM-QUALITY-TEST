@@ -34,6 +34,8 @@ from app.core.runner import (
 )
 from app.db import open_pool
 from app.generator.build import MAX_SIZE, MIN_SIZE, Options, create_suite_shell, fill_in_background
+from app.generator.discovery import MAX_MESSAGES
+from app.generator.profile import new_profile
 from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
 
@@ -97,9 +99,12 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
 
 @router.post("/apps", status_code=201)
 def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
-    profile = body.profile
+    try:
+        profile = new_profile(body.profile)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
     if profile.get("http"):
-        profile = {**profile, "http": _checked_settings({}, profile["http"], body.auth_env_var)}
+        profile["http"] = _checked_settings({}, profile["http"], body.auth_env_var)
     app_id = repo.create_app(
         body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit
     )
@@ -114,7 +119,7 @@ def get_apps(
     return repo.list_apps(limit)
 
 
-def _require_app(repo: Repository, app_id: UUID) -> dict:
+def require_app(repo: Repository, app_id: UUID) -> dict:
     app = repo.get_app(str(app_id))
     if app is None:
         raise HTTPException(404, "app not found")
@@ -130,7 +135,7 @@ def _connection(repo: Repository, app: dict) -> dict:
 
 @router.get("/apps/{app_id}/connection")
 def get_connection(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
-    return _connection(repo, _require_app(repo, app_id))
+    return _connection(repo, require_app(repo, app_id))
 
 
 class ConnectionIn(BaseModel):
@@ -155,15 +160,14 @@ class ConnectionIn(BaseModel):
 def post_connection(
     app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository)
 ) -> dict:
-    app = _require_app(repo, app_id)
+    app = require_app(repo, app_id)
     fields = {name: str(value) if name == "endpoint_url" else value
               for name, value in body.model_dump(include=body.model_fields_set).items()
               if name in ConnectionIn.model_fields}
     if body.model_extra:
-        profile = app.get("profile") or {}
+        stored = (app.get("profile") or {}).get("http")
         variable = fields.get("auth_env_var", app["auth_env_var"])
-        fields["profile"] = {
-            **profile, "http": _checked_settings(profile.get("http"), body.model_extra, variable)}
+        fields["profile"] = {"http": _checked_settings(stored, body.model_extra, variable)}
     if fields:
         repo.update_app(str(app_id), fields)
     return _connection(repo, {**app, **fields})
@@ -182,7 +186,7 @@ async def post_connection_test(
     factory: AdapterFactory = Depends(get_adapter_factory),
 ) -> dict:
     """Send one message. It can take as long as the app's time limit."""
-    app = await asyncio.to_thread(_require_app, repo, app_id)
+    app = await asyncio.to_thread(require_app, repo, app_id)
     try:
         async with counted(repo, app, factory) as adapter:
             return await try_out(adapter, (body or MessageIn()).model_dump())
@@ -194,16 +198,19 @@ async def post_connection_test(
 def get_estimate(
     app_id: UUID | None = None,
     size: int = Query(240, ge=MIN_SIZE, le=MAX_SIZE),
+    discovery: bool = False,
     suite_id: UUID | None = None,
     repeats: int = Query(1, ge=1, le=20),
     repo: Repository = Depends(get_repository),
 ) -> dict:
-    """Messages that making a suite (`app_id`, `size`) or a run (`suite_id`,
-    `repeats`) would send, without retries. Sends nothing."""
-    if (app_id is None) == (suite_id is None):
-        raise HTTPException(422, "give app_id and size for a new suite, or suite_id and repeats for a run")
+    """Messages that making a suite (`app_id`, `size`), asking the app what it knows
+    (`app_id`, `discovery`) or a run (`suite_id`, `repeats`) would send at most,
+    without retries. Sends nothing."""
+    if (app_id is None) == (suite_id is None) or (discovery and suite_id):
+        raise HTTPException(422, "give app_id and size for a new suite, app_id and discovery=true for a draft "
+                                 "of the profile without a document, or suite_id and repeats for a run")
     if app_id:
-        return estimate(repo, _require_app(repo, app_id), size)
+        return estimate(repo, require_app(repo, app_id), MAX_MESSAGES if discovery else size)
     suite = repo.get_suite(str(suite_id))
     if suite is None:
         raise HTTPException(404, "suite not found")
@@ -213,13 +220,13 @@ def get_estimate(
 
 @router.get("/apps/{app_id}/versions")
 def get_versions(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
-    _require_app(repo, app_id)
+    require_app(repo, app_id)
     return repo.list_versions(str(app_id))
 
 
 @router.get("/apps/{app_id}/suites")
 def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
-    _require_app(repo, app_id)
+    require_app(repo, app_id)
     return [
         {
             "id": s["id"], "name": s["name"], "created_at": s["created_at"],
