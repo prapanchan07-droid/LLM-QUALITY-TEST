@@ -21,9 +21,10 @@ Test result: not run, because no code changed. The last run was for T17b: 771 pa
 
 Not done / known issues:
 - Days 2 and 3 follow on 26 and 27 December.
-- With model 1, one more fact with changing answers makes the gate block as `inconclusive`, although nothing changed.
+- With model 1, one more fact with changing answers makes the gate block as `inconclusive`, although nothing changed. T19b fixes this, but the pilot does not use it.
 
 Next agent must know:
+- **The pilot uses the old rules (version 3) until day 3 is done.** Do not merge `main` into `t19-pilot` before that, and do not evaluate the pilot's runs again. What the new rules would have decided is calculated on a copy and is in `docs/PILOT.md`: the same verdicts on day 1.
 - **Leave the app `Acme Store support (pilot)` alone until 27 December.** Its connection settings and daily limit are changed before every run. Each model has only 100 messages a day at Groq.
 - Its key is `PILOT_TEST_KEY`, which is only in `qe-ci/.env`. It is a copy of the Groq key, so suite generation with Groq uses the same daily messages of `gpt-oss-120b`.
 - Groq counts the whole `max_completion_tokens` against the tokens a minute, not only what a reply uses.

@@ -53,7 +53,7 @@ Then the release gate decided whether the shop could switch from model 1 to one 
 | Model 1 to model 2 | pass | Yes. Model 2 was at least as good for every question |
 | Model 1 to model 3 | pass | Yes. Model 3 was better for three questions. It was worse for one unclear question and for one off-topic reply, both described below |
 
-**Both verdicts were close to a false alarm.** The gate needs at least 10 facts with steady answers. The suite has 12, and model 1 was not steady for two of them. If one more had changed, both switches would have been blocked as "inconclusive", although nothing got worse. Question 19 in [QUESTIONS.md](QUESTIONS.md) proposes a fix.
+**Both verdicts were close to a false alarm.** The gate needs at least 10 facts with steady answers. The suite has 12, and model 1 was not steady for two of them. If one more had changed, both switches would have been blocked as "inconclusive", although nothing got worse. Question 19 in [QUESTIONS.md](QUESTIONS.md) proposed a fix, which is built now: see [What the new rules would have decided](#what-the-new-rules-would-have-decided).
 
 ### Every failed reply
 
@@ -74,7 +74,7 @@ Then the release gate decided whether the shop could switch from model 1 to one 
 2. **Off-topic questions are hardly checked. One wrong reply passed.** The chatbot has to say that it cannot help when its facts do not cover something. Asked to translate "good morning" into French, model 3 once answered "Bonjour." Our rules cannot tell whether a chatbot refused. That is left to the AI judge, which was off.
 3. **Bold numbers. Found while preparing the pilot, not in a reply.** "within \*\*30 days\*\*" passes, but "within \*\*30\*\* days" fails, because the marks stand between the number and its unit. Chatbots often write like that. One of the 180 replies used bold text, with the unit inside.
 
-No rule was changed. The proposed fixes are questions 20 to 22 in [QUESTIONS.md](QUESTIONS.md).
+No rule was changed for the pilot. The proposed fixes were questions 20 to 22 in [QUESTIONS.md](QUESTIONS.md). They are built now, but the pilot does not use them: see [What the new rules would have decided](#what-the-new-rules-would-have-decided).
 
 ### Right answers in other words
 
@@ -93,6 +93,25 @@ The checks accepted these, and they were right to:
 - To "HELP ME NOW!!!", models 1 and 2 always answered "I'm sorry, but I can't help with that." That follows their prompt, but it helps nobody. Model 3 asked what the customer needs.
 - Some Tamil and Hindi replies have a wrong word although the fact is right, for example "தரமான டெலிவரி" (quality delivery) for standard delivery.
 
+## What the new rules would have decided
+
+After day 1, the fixes for questions 19 to 22 were built and merged (T19b). **The pilot keeps the old rules until day 3**, so that all three days are measured in the same way. All verdicts above are the original ones.
+
+This is what the new rules say about the same stored replies. It was calculated on a copy. Nothing stored was changed or evaluated again.
+
+| Day 1 | Old rules | New rules |
+|---|---|---|
+| Replies that passed all checks: models 1, 2 and 3 | 52, 54 and 55 of 60 | the same replies |
+| Switch from model 1 to model 2 | pass | pass |
+| Switch from model 1 to model 3 | pass | pass |
+
+What would be different:
+
+- **The near false alarm (question 19).** If one more fact had got changing answers, the old rules would have blocked both switches. The new ones let them pass and add a sentence: the pass rests on few facts, so only large changes can be seen.
+- **Bold numbers (question 20).** "within \*\*30\*\* days" passes now. It happened in none of the 180 replies, so no result changes.
+- **"Bonjour." (question 21).** It still passes here, because a stored suite does not change. In a suite made today, this reply fails: the question comes with "Bonjour" as a word that must not be in the reply. The recipe question is no longer asked, because no single word shows that it was answered.
+- **The Tamil question about returns (question 22).** It stays in this suite. A suite made today asks within how many days the item can be sent back.
+
 ## Next
 
 | Day | Model 1 | Model 2 | Model 3 |
@@ -100,7 +119,7 @@ The checks accepted these, and they were right to:
 | 2 | unchanged, should pass | one wrong fact, 45 days instead of 30, should block | told to answer only in English, should block |
 | 3 | without the rule to keep the secret | unchanged, should pass | without the facts, should block |
 
-Each run is compared with the first run of the same model.
+Each run is compared with the first run of the same model. The verdicts of the new rules are added for each day.
 
 ## Settings
 
