@@ -375,13 +375,21 @@ def get_results(run_id: UUID, repo: Repository = Depends(get_repository)) -> lis
     return repo.list_results(str(run_id))
 
 
+JUDGE_CONSENT = (
+    "the judge sends the app's replies to a free-tier LLM provider that may keep them. Set allow_external_llm to "
+    "accept that, and only for synthetic or public texts: never for personal or internal ones")
+
+
 @router.post("/runs/{run_id}/evaluate", status_code=202)
 def post_evaluate(
     run_id: UUID,
     background: BackgroundTasks,
-    judge: bool = True,
+    judge: bool = False,
+    allow_external_llm: bool = False,
     repo: Repository = Depends(get_repository),
 ) -> dict:
+    if judge and not allow_external_llm:
+        raise HTTPException(422, JUDGE_CONSENT)
     if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
     # Stored before replying, so the next summary does not show the last outcome.

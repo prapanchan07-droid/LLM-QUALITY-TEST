@@ -58,5 +58,6 @@ Status values: todo, in progress, review, done.
 | T24b | done | Antigravity | t24-new-version (merged, PR #51) | 2026-12-25 |
 | T24b | done | Antigravity | t24b-agent-ui (merged, PR #53) | 2026-12-25 |
 | T25 | done | Antigravity | t25-dashboard-gaps (merged, PR #55) | 2026-12-25 |
-| T27 | review | Antigravity | t27-judge-consent | 2026-12-25 |
-| T25 | review | Claude Code | audit-requirements | 2026-12-25 |
+| T25 | done | Claude Code | audit-requirements (merged, PR #52) | 2026-12-25 |
+| T26 | review | Claude Code | t26-judge-consent | 2026-12-25 |
+| T27 | done | Antigravity | t27-judge-consent (merged, PR #57) | 2026-12-25 |

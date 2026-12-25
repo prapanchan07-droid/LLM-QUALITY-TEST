@@ -67,10 +67,12 @@ def evaluate_run(
     repo: Repository,
     run_id: str,
     client: LLMClient | None = None,
-    use_judge: bool = True,
+    use_judge: bool = False,
     variant: str | None = None,
 ) -> int:
     """Score every result and replace the run's scores. Returns the row count.
+
+    `use_judge` sends replies to an external LLM: only with the owner's permission.
 
     Progress is recorded on the run. Only the exception type is stored or
     logged, because a message could hold a URL or a key.

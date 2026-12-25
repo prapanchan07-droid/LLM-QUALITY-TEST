@@ -13,22 +13,24 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 
 **Update, 25 December 2026, 13:22.** #51 (create a version from the dashboard), #53 (agent pack upload, `tool_calls` setting, names of the tool checks) and #47 (demo scripts and a new `DEMO.md`) were merged after the audit. Only the lines that they change are corrected below, from their code; nothing was tried in a browser.
 
+**Update, 25 December 2026, later the same day.** The owner decided that a new app type needs some code (FR-16, generality check) and that 3 repeats are standard and 5 optional (NFR-2). The SRS says so now. The judge now needs permission (NFR-11). The lines about these are corrected below, and the line about `leaks.not_checked`, which is fixed in the dashboard. Other lines that #54 and #55 may have changed were not checked again.
+
 ## In numbers
 
 | | done | partly | not built | changed by decision |
 |---|---|---|---|---|
-| Functional requirements (31) | 10 | 14 | 5 | 2 |
-| Non-functional requirements (12) | 2 | 7 | 2 | 1 |
+| Functional requirements (31) | 10 | 14 | 4 | 3 |
+| Non-functional requirements (12) | 3 | 5 | 2 | 2 |
 | Success metrics (9) | 2 | 1 | 6 | 0 |
 
 ## What matters most
 
 1. **Fixed by #51:** at the time of the audit, no screen created a version, so a newly connected chatbot could not be run from the dashboard. The Runs page now has a "New version" form.
 2. **The judge is still uncalibrated** (FR-8, FR-29, NFR-3). T11 has no results on `main`.
-3. **Test packs are not plug-ins** (FR-16, a "Must"). The agent pack of T24 needed changes in the evaluator, gate, report and root causes.
-4. **The generality check of Section 9 does not pass as written**, for the same reason.
+3. **Requirement changed afterwards:** only test packs (test cases) load from configuration. Templates, rubric, metrics and anything else a new app type needs are code (FR-16, user's decision). At the time of the audit this was a "Must" that was not built.
+4. **The original generality check of Section 9 (no core code change) was NOT passed.** The user changed the requirement afterwards: a new app type may need code.
 5. **Six of the nine success metrics are not measured**, among them judge agreement, added coverage, and time for 200 cases run 5 times.
-6. **The judge sends the app's replies to Gemini without asking.** Drafting a profile needs `allow_external_llm`; `POST /runs/{id}/evaluate` does not, and its default is `judge=true`. The dashboard's default is off.
+6. **Fixed since:** the judge sent the app's replies to Gemini without asking. `POST /runs/{id}/evaluate` now judges only with `judge=true` and `allow_external_llm=true`. The dashboard does not send the second one yet, so its judge option is refused until it does.
 
 ## Functional requirements
 
@@ -49,7 +51,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | FR-13 CLI or Action with threshold | Must | done | `scripts/qe_gate.py`, `.github/actions/qe-gate`, `gate-demo.yml` runs it live, `test_gate.py` | Not used from another repository yet |
 | FR-14 dashboard and exportable report | Should | partly | `frontend/`, report as HTML and CSV (T23, T23b) | Comparisons and gate results cannot be exported; see [the dashboard table](#can-a-user-do-it-from-the-dashboard) |
 | FR-15 correct judge labels into the gold set | Could | not built | | "The question is wrong" marks a test question, not a judge label |
-| FR-16 test packs as plug-ins from configuration | Must | not built | Pack files hold cases only (`scripts/packs/agent_bot.yaml`) | Templates, rubric and metrics are in the core code |
+| FR-16 test packs (test cases) from configuration; the rest of a new app type is code | Must | changed | Pack files hold the cases (`scripts/packs/agent_bot.yaml`), `test_agent_pack.py`, T24 live check | Nothing of the changed requirement. The original one, templates, rubric and metrics from configuration, is not built |
 | FR-17 adapters for HTTP and OpenAI-compatible | Must | done | One configurable adapter, `app/adapters/settings.py`, `test_adapter.py`, T17 check with OpenAI-style and Anthropic-style stand-ins | Never tried with a real outside API |
 | FR-18 adapters for audio and agent traces | Should | partly | `response.tool_calls`, `test_agent_pack.py`, T24 live check | No audio |
 | FR-19 app profile | Must | done | `app/generator/profile.py`, `test_profile.py`, Profile page | |
@@ -71,7 +73,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | ID | Status | Evidence | What is missing |
 |---|---|---|---|
 | NFR-1 reproducibility | partly | Columns in `runs` (migration 002), connection settings stored with each run | Model and prompt version are recorded only if the caller sends them, and the dashboard does not. Seed and temperature are not sent to the app |
-| NFR-2 at least 5 runs, 95% intervals | partly | 95% intervals in `comparator.py` | The dashboard's default is 3 repeats, the API's is 1, and nothing requires 5 |
+| NFR-2 3 runs as standard, 5 optional, 95% intervals | changed | 95% intervals in `comparator.py`, `test_comparator.py`; the dashboard and `qe_gate.py` start with 3 and allow 5 | `POST /runs` itself defaults to 1 repeat |
 | NFR-3 kappa at least 0.6 | partly | Method and script (T11) | Not measured |
 | NFR-4 budget cap per run, cache | partly | `max_calls_per_run` for LLM calls, `daily_limit` for messages to the app, cache | No cap in money and no spend report |
 | NFR-5 200 cases within 15 minutes | partly | 4 messages at a time by default | I found no recorded time of a 200-case run on a demo app. With the default of 100 messages a day, a large suite on an outside app takes days (it can be continued) |
@@ -80,7 +82,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | NFR-8 licence of each dataset | partly | RAGTruth (MIT) is recorded in the T11 document | That document is not on `main` |
 | NFR-9 any OpenAI-compatible or HTTP endpoint | done | As FR-17 | Single messages only, no streaming |
 | NFR-10 free tier, local embeddings, no training | changed | All LLM calls are on free tiers, nothing is trained | No embeddings are used at all, so there is no local embedding model. This is not written down as a decision |
-| NFR-11 only synthetic data to free tiers | partly | `allow_external_llm` for drafting and generating | Judging has no such consent, see point 6 above |
+| NFR-11 only synthetic data to free tiers | done | `allow_external_llm` for drafting, generating and judging; `test_evaluator.py`, `test_gate.py` | The platform cannot tell whether data is synthetic; the owner says so |
 | NFR-12 cost of the Haiku app | not built | | There is no demo chatbot on Claude Haiku |
 
 ## Success metrics (Section 9)
@@ -99,7 +101,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 
 **Final demo** (inject a fault, catch it, name the cause, block in CI): partly. `docs/DEMO.md` (rewritten in #47) walks through a blocked fault of `mock_app` in the dashboard, with the cause and the failed part, and `gate-demo.yml` blocks one in CI. The demo app is not the RAG app. `DEMO.md` records API timings only; its clicks are not recorded as tried in a browser.
 
-**Generality check** (second app of another type, another pack, no core change): **not passed**. The agent bot is tested and all its faults block (T24), but it needed core changes: `evaluator.py`, `root_cause.py`, `single_failures.py`, `report.py`, `gate.py`, `settings.py` and a route. Whether a second tool-calling agent needs no change is likely but not tried.
+**Generality check.** The original check (second app of another type, another pack, **no core code change**) was **NOT passed**: the agent bot needed code in `evaluator.py`, `root_cause.py`, `single_failures.py`, `report.py`, `gate.py`, `settings.py` and a route. The requirement was **changed afterwards by the user's decision** of 25 December: a new app type may need code, and the same pipeline must serve both apps. The changed check is met: the agent bot goes through the same run, scoring, comparison, gate and report, and all its faults block (T24).
 
 ## Project decisions of Section 1
 
@@ -129,7 +131,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | Compare two runs, run the gate, see past ones | yes | |
 | Set the gate policy or `min_effect` | no | API or CLI only |
 | See the agent check results of T24 under readable names, and the broken actions | yes | #53 |
-| See that secret phrases are not checked | partly | The Profile page shows the count (#53). The warning on the report page never appears, see known issues |
+| See that secret phrases are not checked | yes | Profile and report pages (#53, fixed since) |
 | Delete an app, suite or run | no | There is no API for it either |
 
 ## Open questions
@@ -140,16 +142,12 @@ Open for the owner, not written there:
 
 | Question | Where it comes from |
 |---|---|
-| What kappa, and how many judged facts, before a judge metric may block? | Proposed on the T11 branch, not merged |
-| Should judging need the same consent as drafting? | Point 6 above |
-| Is FR-16 still wanted as written, or should the SRS say that a new app type needs code? | FR-16 and the generality check |
-| Should 3 repeats replace the 5 of NFR-2? | Free-tier message limits |
+| How many judged facts before a judge metric may block? The kappa is decided: test kappa of at least 0.6 for faithfulness, and correctness only reports | T11 |
 
 ## Known issues
 
 | Issue | Source |
 |---|---|
-| The report page expects `leaks.not_checked` to be a list, but the API sends a number: the warning is never shown, and `0` would be drawn as a stray character (#53, `ReportPage.tsx`, `types.ts`) | Read in the code |
 | Tool checks trust the calls that the app shows; honesty about a failed call is checked by words | T24, `API.md` |
 | A secret written with other characters in between (`ACME-**INTERNAL**-ONLY`) is not noticed by the check | T19b |
 | An off-topic question that is answered in other words is not noticed; an owner's own off-topic questions need their words | T19b |
