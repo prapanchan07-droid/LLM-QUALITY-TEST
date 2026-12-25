@@ -19,6 +19,7 @@ const PART_NAMES: Record<string, string> = {
   answer: "Answer generation",
   instructions: "Instructions / safety",
   connection: "Connection",
+  tools: "Tools",
   unknown: "Unknown",
 };
 
@@ -389,6 +390,14 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                 {report.leaks.secret_phrases.length} secret phrase(s),{" "}
                 {report.leaks.typical_of_a_prompt.length} prompt phrase(s)).
               </p>
+              {report.leaks.not_checked &&
+                report.leaks.not_checked.length > 0 && (
+                  <p className="text-warn" data-testid="report-leaks-not-checked">
+                    <strong>Secret phrases not checked:</strong>{" "}
+                    {report.leaks.not_checked.join(", ")} (take them over on the
+                    Profile page).
+                  </p>
+                )}
               <p>
                 <strong>Changing answers:</strong>{" "}
                 {report.changing_answers.questions} question(s).

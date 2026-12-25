@@ -592,6 +592,21 @@ export function createHttpApiClient(
         getAdminKey
       );
     },
+    createAgentSuite(
+      appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number }> {
+      return requestJson<{ suite_id: string; cases: number }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/agent-suite`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(pack),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
     generateSuite(
       appId: string,
       payload: GenerateSuiteRequest
@@ -843,6 +858,13 @@ export function createMockApiClient(): ApiClient {
         throw new ApiError(`Gate not found: ${gateId}`, 404);
       }
       return found;
+    },
+    async createAgentSuite(
+      _appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number }> {
+      const cases = Array.isArray(pack.cases) ? pack.cases.length : 0;
+      return { suite_id: "agent-suite-mock", cases };
     },
     async generateSuite(
       _appId: string,

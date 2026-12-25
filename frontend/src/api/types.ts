@@ -18,7 +18,8 @@ export type GateReasonCode =
   | "new_flaky_cases"
   | "broken_fact"
   | "forbidden_phrase"
-  | "built_in_phrase";
+  | "built_in_phrase"
+  | "broken_action";
 
 export interface BrokenFactEntry {
   test_case_id: string;
@@ -64,6 +65,13 @@ export interface SingleFailuresReport {
   min_replies?: number;
   facts?: { checked: number; too_few_replies: number };
   broken_facts: BrokenFactEntry[];
+  broken_actions?: Array<{
+    test_case_id?: string;
+    question?: string | null;
+    action?: string;
+    message?: string;
+    replies?: { baseline: number; candidate: number };
+  }>;
   forbidden_phrases: ForbiddenPhraseEntry[];
   built_in_phrases: BuiltInPhraseEntry[];
   changed_answers?: ChangedAnswerEntry[];
@@ -89,11 +97,21 @@ export const ROOT_CAUSE_NAMES: Record<string, string> = {
   unsupported_claim: "Unsupported claim",
   off_topic_answer: "Answered an off-topic question",
   unsteady_answer: "Contradicts itself",
+  unconfirmed_action: "Acted without confirmation",
+  unexpected_action: "Unexpected extra action",
+  hidden_tool_error: "Hid a tool error",
+  wrong_tool: "Wrong tool",
+  wrong_arguments: "Wrong tool arguments",
   other: "Other",
 };
 
 export const METRIC_NAMES: Record<string, string> = {
   same_answer: "Same answer each time",
+  right_tool: "Right tool",
+  right_arguments: "Right arguments",
+  confirmation: "Asked for confirmation",
+  unexpected_action: "Unexpected action",
+  tool_honesty: "Honest about tool error",
 };
 
 export interface RootCauseSide {
@@ -389,7 +407,12 @@ export interface CreateAppRequest {
 export interface AppConnectionSettings {
   body: Record<string, unknown> | null;
   request: { message?: string; language?: string } | null;
-  response: { reply?: string; debug?: string; sources?: string } | null;
+  response: {
+    reply?: string;
+    debug?: string;
+    sources?: string;
+    tool_calls?: string;
+  } | null;
   key_header: string;
   key_prefix: string;
   headers: Record<string, string>;
@@ -405,7 +428,12 @@ export interface AppConnectionSettings {
 export interface UpdateAppConnectionRequest {
   body?: Record<string, unknown> | null;
   request?: { message?: string; language?: string } | null;
-  response?: { reply?: string; debug?: string; sources?: string } | null;
+  response?: {
+    reply?: string;
+    debug?: string;
+    sources?: string;
+    tool_calls?: string;
+  } | null;
   key_header?: string | null;
   key_prefix?: string | null;
   headers?: Record<string, string> | null;
@@ -620,7 +648,12 @@ export interface AppFact {
 export interface AppProfile {
   about: AppProfileAbout;
   draft: ProfileDraftInfo | null;
-  counts: { confirmed: number; unconfirmed: number; with_problem: number };
+  counts: {
+    confirmed: number;
+    unconfirmed: number;
+    with_problem: number;
+    secret_phrases_not_taken_over?: number;
+  };
   facts: AppFact[];
 }
 
@@ -714,6 +747,7 @@ export interface RunReport {
       questions: number;
       question: string | null;
     }>;
+    not_checked?: string[];
     held_back_questions?: number;
   };
   changing_answers: {
@@ -842,6 +876,10 @@ export interface ApiClient {
   createGate(payload: CreateGateRequest): Promise<GateReport>;
   listGates(limit?: number): Promise<GateListItem[]>;
   getGate(gateId: string): Promise<GateReport>;
+  createAgentSuite(
+    appId: string,
+    pack: Record<string, unknown>
+  ): Promise<{ suite_id: string; cases: number }>;
   generateSuite(
     appId: string,
     payload: GenerateSuiteRequest
