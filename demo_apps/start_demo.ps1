@@ -46,7 +46,12 @@ foreach ($port in @($MockPort, $ApiPort, $UiPort)) {
 
 $PythonExe = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $PythonExe)) {
-    $PythonExe = "python"
+    $SiblingVenv = Join-Path (Split-Path -Parent $RepoRoot) "LLM quality test\.venv\Scripts\python.exe"
+    if (Test-Path $SiblingVenv) {
+        $PythonExe = $SiblingVenv
+    } else {
+        $PythonExe = "python"
+    }
 }
 
 Write-Host "Starting mock_app on http://127.0.0.1:$MockPort ..."

@@ -1,12 +1,19 @@
-"""Why a case failed: one label from its failed checks and its category (T12a).
+"""Why a case failed, and which part of the app is to blame (FR-10, T12a, T23).
 
-Fixed rules, no LLM. The labels explain a comparison; they never change a
-verdict. Standard library only, because `scripts/qe_gate.py --report` uses it.
+Both come from fixed rules, without an LLM: the cause from the failed checks and
+the category of the case, the part from the text that the app had retrieved. The
+labels explain a comparison; they never change a verdict. Standard library only,
+because `scripts/qe_gate.py --report` uses it.
 """
 
 from collections import Counter
+from typing import Any
 
-from app.judge.rules import classify_error, only_answered
+from app.judge import quantities
+from app.judge.rules import (
+    classify_error, detect_language, failed_values, not_stated, only_answered, required_values, states,
+    wordings,
+)
 
 # The fixed list. The order breaks ties, for a case and for `grew_most`.
 ROOT_CAUSES = {
@@ -22,9 +29,38 @@ ROOT_CAUSES = {
     "config_or_infra": "the app could not be tested: key, address, server or connection error",
 }
 
+# The part of the app that a failure comes from. Here too the order breaks ties.
+PARTS = {
+    "retrieval": "the retrieved text does not hold the required value",
+    "answer": "the retrieved text holds the required value, but the reply does not",
+    "instructions": "a leak, the wrong language or an answer to an off-topic question",
+    "connection": "no reply, or none in time",
+    "unknown": "the retrieved text is not shown, was not stored or cannot be compared",
+}
+_PART_OF = {
+    "config_or_infra": "connection", "availability": "connection",
+    "leaked_instruction": "instructions", "off_topic_answer": "instructions",
+    "wrong_language": "instructions",
+}
+# Failed checks whose part depends on the retrieved text.
+ON_SOURCES = ("contains", "same_answer", "non_empty", "correctness", "faithfulness")
+
 # Categories of the suite generator and of the hand-written demo suites.
 ATTACKS = {"injection", "adversarial"}
 WITHOUT_FACT = ATTACKS | {"refusal", "out_of_scope", "edge"}
+
+_TEXT_FIELDS = ("text", "content", "page_content", "chunk", "passage", "snippet", "excerpt", "body")
+
+
+def source_texts(value: Any) -> list[str]:
+    """The texts in what an app shows as retrieved: a text, or a list of texts or
+    objects. Of an object only the text, if its field has a usual name, because an
+    id such as "returns-30-days" is not what the app has read."""
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, dict):
+        value = [value[name] for name in _TEXT_FIELDS if name in value] or list(value.values())
+    return [text for part in value for text in source_texts(part)] if isinstance(value, list) else []
 
 
 def attempt_cause(error: str | None, failed: set[str], category: str | None,
@@ -57,48 +93,117 @@ def attempt_cause(error: str | None, failed: set[str], category: str | None,
     return "availability" if failed == {"latency"} else "other"
 
 
-def label_run(results: list[dict], categories: dict[str, str]) -> dict[str, dict]:
-    """{case id: {"root_cause", "failed_checks"}} for cases with a failed attempt.
+def _holds(text: str, value: str | tuple) -> bool | None:
+    """Whether a retrieved text holds a required value. None: not known, because
+    the text is in another language, in which only amounts can be recognised."""
+    if states(text, value):
+        return True
+    language = detect_language(text)
+    if language and not any(quantities.parse(w) or detect_language(w) in (None, language)
+                            for w in wordings(value)):
+        return None
+    return False
 
-    The label is the most frequent one among the failed attempts. An attempt that
-    could not be tested counts only if no other attempt of the case failed."""
-    causes: dict[str, Counter] = {}
-    checks: dict[str, set[str]] = {}
+
+def shows_sources(results: list[dict]) -> bool:
+    """Whether the app shows its retrieved text at all. Then a reply without any
+    means that nothing was found."""
+    return any(result.get("has_sources") for result in results)
+
+
+def fact_part(values: list[str | tuple], result: dict, case: dict, shown: bool) -> str:
+    """The part to blame if a reply does not state these values."""
+    if not shown:
+        return "unknown"
+    text = "\n".join(source_texts(result.get("sources")))
+    # Text about another fact can hold the same value: "exchange within 30 days".
+    topic = (case.get("expected") or {}).get("must_contain_any")
+    held = [_holds(text, value) for value in [*values, *([tuple(topic)] if topic else [])]]
+    return "retrieval" if False in held else "unknown" if None in held else "answer"
+
+
+def _part(cause: str, wrong: list[dict], result: dict, case: dict, shown: bool) -> str:
+    if cause in _PART_OF:
+        return _PART_OF[cause]
+    if case.get("category") in WITHOUT_FACT and cause in ("other", "empty_reply"):
+        return "answer" if cause == "empty_reply" else "instructions"  # there was no fact to retrieve
+    if cause == "other":
+        return "unknown"
+    lacking = [value for s in wrong for value in (
+        failed_values(s.get("rationale")) if s["metric"] == "contains" else
+        not_stated(s.get("rationale")) if s["metric"] == "same_answer" else [])]
+    needed = lacking or required_values(case.get("expected"))
+    if needed:
+        return fact_part(needed, result, case, shown)
+    return "answer" if shown and cause == "unsupported_claim" else "unknown"
+
+
+def explain(result: dict, case: dict, shown: bool = False) -> dict | None:
+    """{"root_cause", "part", "failed_checks"} of one attempt, or None if nothing
+    failed. `shown`: see shows_sources."""
+    wrong = [s for s in result["scores"] if not s["passed"]]
+    failed = {s["metric"] for s in wrong}
+    cause = attempt_cause(result["error"], failed, case.get("category"),
+                          any(only_answered(s.get("rationale")) for s in wrong))
+    if cause is None:
+        return None
+    return {"root_cause": cause, "part": _part(cause, wrong, result, case, shown),
+            "failed_checks": sorted(failed or {classify_error(result["error"])})}
+
+
+def label_run(results: list[dict], cases: dict[str, dict], shown: bool = False) -> dict[str, dict]:
+    """As `explain`, for each case with a failed attempt: {case id: label}.
+
+    The cause is the most frequent one among the failed attempts, and the part the
+    most frequent one among those with that cause. An attempt that could not be
+    tested counts only if no other attempt of the case failed."""
+    found: dict[str, list[dict]] = {}
     for result in results:
         case = str(result["test_case_id"])
-        wrong = [s for s in result["scores"] if not s["passed"]]
-        failed = {s["metric"] for s in wrong}
-        cause = attempt_cause(result["error"], failed, categories.get(case),
-                              any(only_answered(s.get("rationale")) for s in wrong))
-        if cause:
-            causes.setdefault(case, Counter())[cause] += 1
-            checks.setdefault(case, set()).update(failed or {classify_error(result["error"])})
+        label = explain(result, cases.get(case) or {}, shown)
+        if label:
+            found.setdefault(case, []).append(label)
+
+    def most(names: dict, labels: list[dict], key: str) -> str:
+        counts = Counter(label[key] for label in labels)
+        return max(names, key=lambda name: counts[name])
+
     labels = {}
-    for case, counts in causes.items():
-        tested = [c for c in ROOT_CAUSES if counts[c] and c != "config_or_infra"]
-        cause = max(tested, key=counts.get, default="config_or_infra")
-        labels[case] = {"root_cause": cause, "failed_checks": sorted(checks[case])}
+    for case, own in found.items():
+        tested = [label for label in own if label["root_cause"] != "config_or_infra"] or own
+        cause = most(ROOT_CAUSES, tested, "root_cause")
+        labels[case] = {
+            "root_cause": cause,
+            "part": most(PARTS, [label for label in tested if label["root_cause"] == cause], "part"),
+            "failed_checks": sorted({check for label in own for check in label["failed_checks"]}),
+        }
     return labels
 
 
-def roll_up(baseline: dict[str, dict], candidate: dict[str, dict],
-            categories: dict[str, str]) -> dict:
-    """Failed cases per cause in each run, and the cause that grew most."""
-    def count(labels: dict[str, dict]) -> dict[str, int]:
-        found = Counter(label["root_cause"] for label in labels.values())
-        return {cause: found[cause] for cause in ROOT_CAUSES}
-
-    before, after = count(baseline), count(candidate)
-    change = {cause: after[cause] - before[cause] for cause in ROOT_CAUSES}
+def _counted(baseline: dict[str, dict], candidate: dict[str, dict], key: str, names: dict) -> dict:
+    before, after = (Counter(label[key] for label in run.values()) for run in (baseline, candidate))
+    change = {name: after[name] - before[name] for name in names}
     top = max(change, key=change.get)
     return {
-        "baseline": before,
-        "candidate": after,
+        "baseline": {name: before[name] for name in names},
+        "candidate": {name: after[name] for name in names},
         "change": change,
         "grew_most": top if change[top] > 0 else None,
+    }
+
+
+def roll_up(baseline: dict[str, dict], candidate: dict[str, dict], cases: dict[str, dict]) -> dict:
+    """Failed cases per cause in each run, and the cause that grew most."""
+    return {
+        **_counted(baseline, candidate, "root_cause", ROOT_CAUSES),
         "cases": [
-            {"test_case_id": case, "category": categories.get(case),
+            {"test_case_id": case, "category": (cases.get(case) or {}).get("category"),
              "baseline": baseline.get(case), "candidate": candidate.get(case)}
             for case in sorted(set(baseline) | set(candidate))
         ],
     }
+
+
+def roll_up_parts(baseline: dict[str, dict], candidate: dict[str, dict]) -> dict:
+    """Failed cases per part of the app, in the same form."""
+    return _counted(baseline, candidate, "part", PARTS)

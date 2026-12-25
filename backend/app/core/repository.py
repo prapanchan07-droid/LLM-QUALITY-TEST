@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
 
+from app.core.root_cause import ON_SOURCES
 from app.db import connection
 
 
@@ -81,11 +82,13 @@ class Repository(Protocol):
     def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
     def load_runs(self, run_ids: list[str]) -> dict: ...
+    def load_report(self, run_id: str) -> dict | None: ...
     def load_replies(self, result_ids: list[str]) -> dict[str, dict]: ...
     def add_cases(self, suite_id: str, cases: list[dict]) -> None: ...
     def set_suite_generation(self, suite_id: str, status: str, error: str | None = None,
                              metadata: dict | None = None) -> None: ...
     def set_case_expected(self, case_id: str, expected: dict) -> None: ...
+    def set_question_wrong(self, suite_id: str, case_id: str, wrong: bool) -> dict | None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
     def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
@@ -161,9 +164,48 @@ returning granted, sent, (select most from a) as limit,
     greatest(0, extract(epoch from next_at - clock_timestamp()) - granted * %(gap)s)::float8 as wait_s
 """
 
+
+def _results(rationale: str, more: str = "") -> str:
+    """The results of runs with their scores. `sources` is the text that the app had
+    retrieved, only where a check failed that depends on it. Where the text is in a
+    reply can be set (response.sources); as with the other settings, those that the
+    run was sent with come first."""
+    return f"""
+with p as (
+    select r.id as run_id, string_to_array(coalesce(
+        r.connection_settings #>> '{{response,sources}}', a.profile #>> '{{http,response,sources}}'), '.') as path
+    from runs r join app_versions v on v.id = r.app_version_id join apps a on a.id = v.app_id
+    where r.id = any(%(runs)s::uuid[])
+)
+select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, {_REPLY_DAY} as day,
+    coalesce(s.scores, '[]') as scores,
+    x.value is not null and (p.path is not null or x.value not in ('[]', '{{}}', '""')) as has_sources,
+    case when s.on_sources then x.value end as sources {more}
+from results r join p on p.run_id = r.run_id
+cross join lateral (select nullif(case when p.path is null then r.response #> '{{debug,retrieved_chunks}}'
+                                       else r.response #> (array['raw'] || p.path) end, 'null') as value) x
+cross join lateral (
+    select jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, s.rule_version, {rationale})) as scores,
+           bool_or(s.metric = 'same_answer' or not s.passed and s.metric = any(%(on_sources)s)) as on_sources
+    from scores s where s.result_id = r.id
+) s
+order by r.test_case_id, r.repeat_index
+"""
+
+
+# Those of a missing fact or forbidden text say which one, and so do those of a
+# fact that nobody confirmed. The others are not needed to compare runs.
+_FEW_RATIONALES = ("case when s.metric = 'same_answer' or not s.passed and s.metric in "
+                   "('contains', 'not_contains') then s.rationale end")
+
+_FAILED_RATIONALES = "case when s.metric = 'same_answer' or not s.passed then s.rationale end"
+
 _ONE_COMPARISON = (f"select c.*, {_NAMES} from comparison_reports c"
                    + _named("c.run_a_id", "c.run_b_id") + "where c.id = %s")
 
+
+_CASE_COLUMNS = ("id, category, group_key, input, expected, excluded, suspect_reason, suspect_reply, "
+                 "suspect_part, question_wrong")
 
 # Put before the update of a job's status, so both happen in one statement: every
 # unfinished job has a row in `jobs`, from its first moment to its last.
@@ -351,7 +393,7 @@ class PostgresRepository:
             page = conn.cursor(row_factory=dict_row)
             total.execute(f"select count(*) from test_cases where {where}", params)
             page.execute(
-                "select id, category, group_key, input, expected, excluded, suspect_reason "
+                f"select {_CASE_COLUMNS} "
                 f"from test_cases where {where} order by created_at, id limit %s offset %s",
                 (*params, limit, offset),
             )
@@ -483,9 +525,8 @@ class PostgresRepository:
     def load_runs(self, run_ids):
         """Everything needed to summarise or compare runs, on one connection:
         {"runs": {id: run}, "cases": {suite_id: [case]}, "results": {id: [result]}}.
-        Each result carries its "scores"; those of a missing fact or forbidden
-        text say which one, and so do those of a fact that nobody confirmed.
-        Replies are left out: they are the bulk of the data."""
+        Each result carries its "scores" and the retrieved text as far as it is
+        needed. Replies are left out: they are the bulk of the data."""
         ids = [str(i) for i in run_ids]
         # Pipeline mode sends the three queries together: one round trip, not three.
         with connection() as conn, conn.pipeline():
@@ -494,29 +535,43 @@ class PostgresRepository:
             cursors[1].execute(
                 "select id, suite_id, category, expected, group_key from test_cases where suite_id in "
                 "(select suite_id from runs where id = any(%s::uuid[]))", (ids,))
-            cursors[2].execute(
-                "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
-                f"{_REPLY_DAY} as day, "
-                "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, "
-                "s.rule_version, case when s.metric = 'same_answer' or not s.passed and s.metric in "
-                "('contains', 'not_contains') then s.rationale end)) "
-                "filter (where s.id is not null), '[]') as scores "
-                "from results r left join scores s on s.result_id = r.id "
-                "where r.run_id = any(%s::uuid[]) group by r.id "
-                "order by r.test_case_id, r.repeat_index", (ids,))
+            cursors[2].execute(_results(_FEW_RATIONALES), {"runs": ids, "on_sources": list(ON_SOURCES)})
             runs, cases, results = (cursor.fetchall() for cursor in cursors)
         loaded = {"runs": {}, "cases": {}, "results": {i: [] for i in ids}}
         for run in map(_plain, runs):
             loaded["runs"][run["id"]] = run
         for case in map(_plain, cases):
             loaded["cases"].setdefault(case["suite_id"], []).append(case)
-        for result in map(_plain, results):
-            result["scores"] = [
-                dict(zip(("metric", "passed", "judge", "rule_version", "rationale"), score))
-                for score in result["scores"]
-            ]
+        for result in map(self._result, results):
             loaded["results"][result["run_id"]].append(result)
         return loaded
+
+    @staticmethod
+    def _result(row: dict) -> dict:
+        return {**_plain(row), "scores": [
+            dict(zip(("metric", "passed", "judge", "rule_version", "rationale"), score))
+            for score in row["scores"]]}
+
+    @_retry_dropped
+    def load_report(self, run_id):
+        """Everything about one run, replies and held-back cases included:
+        {"run", "profile", "cases", "results"}. Of the app only its profile."""
+        with connection() as conn, conn.pipeline():
+            cursors = [conn.cursor(row_factory=dict_row) for _ in range(4)]
+            cursors[0].execute(f"{_RUNS.format('r.*')}where r.id = %s", (run_id,))
+            cursors[1].execute(
+                "select a.profile from apps a join app_versions v on v.app_id = a.id "
+                "join runs r on r.app_version_id = v.id where r.id = %s", (run_id,))
+            cursors[2].execute(
+                f"select {_CASE_COLUMNS} from test_cases "
+                "where suite_id = (select suite_id from runs where id = %s) order by created_at, id", (run_id,))
+            cursors[3].execute(_results(_FAILED_RATIONALES, ", r.response->>'text' as reply"),
+                               {"runs": [run_id], "on_sources": list(ON_SOURCES)})
+            run, app, cases, results = (cursor.fetchall() for cursor in cursors)
+        if not run:
+            return None
+        return {"run": _plain(run[0]), "profile": app[0]["profile"] or {},
+                "cases": list(map(_plain, cases)), "results": list(map(self._result, results))}
 
     def load_replies(self, result_ids):
         """{result id: {"question", "reply"}} for a few results."""
@@ -533,12 +588,14 @@ class PostgresRepository:
         with connection() as conn:
             conn.execute(
                 "insert into test_cases "
-                "(suite_id, category, input, expected, tags, excluded, suspect_reason, group_key) "
+                "(suite_id, category, input, expected, tags, excluded, suspect_reason, group_key, "
+                "suspect_reply, suspect_part, question_wrong) "
                 "select %s, x.category, x.input, x.expected, "
                 "array(select jsonb_array_elements_text(x.tags)), x.excluded, x.suspect_reason, "
-                "x.group_key "
+                "x.group_key, x.suspect_reply, x.suspect_part, coalesce(x.question_wrong, false) "
                 "from jsonb_to_recordset(%s) as x(category text, input jsonb, expected jsonb, "
-                "tags jsonb, excluded boolean, suspect_reason text, group_key text)",
+                "tags jsonb, excluded boolean, suspect_reason text, group_key text, "
+                "suspect_reply text, suspect_part text, question_wrong boolean)",
                 (suite_id, Jsonb(cases)),
             )
 
@@ -559,6 +616,14 @@ class PostgresRepository:
                 "update test_cases set expected = %s where id = %s",
                 (Jsonb(expected), case_id),
             )
+
+    @_retry_dropped
+    def set_question_wrong(self, suite_id, case_id, wrong):
+        """Only for a case that was held back. The case, or None if there is no such one."""
+        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return _plain(cur.execute(
+                "update test_cases set question_wrong = %s where id = %s and suite_id = %s and excluded "
+                f"returning {_CASE_COLUMNS}", (wrong, case_id, suite_id)).fetchone())
 
     @_retry_dropped
     def replace_scores(self, run_id, rows):

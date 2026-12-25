@@ -3,9 +3,11 @@
 import logging
 from dataclasses import asdict
 
+from app.adapters.http_chat import sources_in, sources_path
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
+from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
 from app.judge.rules import Score, check, classify_error, same_answer
@@ -24,13 +26,16 @@ def _ordered_results(repo: Repository, run_id: str) -> list[dict]:
     )
 
 
-def judge_item(result: dict, case: dict) -> JudgeItem | None:
-    """The judge's input, or None if this case has nothing for it to decide."""
+def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeItem | None:
+    """The judge's input, or None if this case has nothing for it to decide.
+    `sources`: where the retrieved text is, if the owner has set it."""
     behaviour = (case.get("expected") or {}).get("behaviour")
     if not behaviour:
         return None
     response = result["response"] or {}
-    chunks = (response.get("debug") or {}).get("retrieved_chunks") or []
+    chunks, _ = sources_in(response, sources)
+    if sources:
+        chunks = source_texts(chunks)
     return JudgeItem(
         key=str(result["id"]),
         question=str(case["input"].get("message", "")),
@@ -93,6 +98,12 @@ def evaluate_in_background(repo: Repository, run_id: str, **kwargs) -> None:
         logger.debug("background evaluation of %s ended with %s", run_id, type(exc).__name__)
 
 
+def _sources_path(repo: Repository, run: dict) -> str | None:
+    version = repo.get_version(run.get("app_version_id")) or {}
+    app = repo.get_app(version.get("app_id")) or {}
+    return sources_path(run.get("connection_settings"), (app.get("profile") or {}).get("http"))
+
+
 def _score_run(
     repo: Repository,
     run: dict,
@@ -102,6 +113,7 @@ def _score_run(
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
+    sources = _sources_path(repo, run) if use_judge else None
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
@@ -114,7 +126,7 @@ def _score_run(
         if answered and (case.get("expected") or {}).get("same_answer"):
             compared.setdefault(str(case["id"]), {})[str(result["id"])] = (result["response"] or {}).get("text", "")
         if answered and all(s.passed for s in rule_scores):
-            item = judge_item(result, case)
+            item = judge_item(result, case, sources)
             if item:
                 pending.append(item)
 

@@ -236,7 +236,7 @@ def check(handler, **settings):
 
     outcome = asyncio.run(try_out(adapter(counting, **settings), QUESTION))
     assert set(outcome) == {
-        "ok", "problem", "message", "http_status", "latency_ms", "reply", "fields", "answer"}
+        "ok", "problem", "message", "http_status", "latency_ms", "reply", "sources", "fields", "answer"}
     assert KEY not in json.dumps(outcome) and "UNIT_TEST_KEY" not in json.dumps(outcome)
     assert "app.test" not in json.dumps(outcome)
     return outcome, count

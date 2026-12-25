@@ -18,6 +18,7 @@ interface RunDetailPageProps {
   client: ApiClient;
   runId: string;
   onBack: () => void;
+  onOpenReport?: () => void;
 }
 
 type ResultFilter = "all" | "failed" | "errors" | "ok";
@@ -29,7 +30,12 @@ function formatPct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
+export function RunDetailPage({
+  client,
+  runId,
+  onBack,
+  onOpenReport,
+}: RunDetailPageProps) {
   const [run, setRun] = useState<Run | null>(null);
   const [results, setResults] = useState<RunResult[]>([]);
   const [scores, setScores] = useState<ScoreRow[]>([]);
@@ -282,6 +288,15 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               onClick={handleContinue}
             >
               {continuing ? "Continuing…" : "Continue"}
+            </button>
+          )}
+          {onOpenReport && summary?.evaluated && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onOpenReport}
+            >
+              Quality report
             </button>
           )}
           <label className="checkbox-label">

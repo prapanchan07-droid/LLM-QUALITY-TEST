@@ -17,6 +17,9 @@ from app.adapters.secret_names import SECRET_NAME
 # case_input key -> request field, and result part -> dotted path in the reply.
 DEFAULT_REQUEST_MAP = {"message": "message", "language": "language"}
 DEFAULT_RESPONSE_MAP = {"reply": "reply", "debug": "debug"}
+# `sources` is the text that the app had retrieved for its reply. Without it, that
+# is `retrieved_chunks` in `debug`.
+RESPONSE_PARTS = {*DEFAULT_RESPONSE_MAP, "sources"}
 
 PLACEHOLDERS = {"question": "message", "language": "language"}  # -> case_input key
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w*)\s*\}\}")
@@ -81,8 +84,8 @@ class Connection(BaseModel):
     @field_validator("response")
     @classmethod
     def _finds_the_reply(cls, paths: dict) -> dict:
-        if set(paths) - set(DEFAULT_RESPONSE_MAP) or not all(paths.values()):
-            raise ValueError("it has reply and debug, each a path such as choices.0.message.content")
+        if set(paths) - RESPONSE_PARTS or not all(paths.values()):
+            raise ValueError("it has reply, debug and sources, each a path such as choices.0.message.content")
         return DEFAULT_RESPONSE_MAP | paths
 
     @field_validator("key_header")

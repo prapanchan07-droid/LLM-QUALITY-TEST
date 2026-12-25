@@ -27,12 +27,13 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 
 from app import db
-from app.adapters.http_chat import HttpChatAdapter
+from app.adapters.http_chat import HttpChatAdapter, sources_in
 from app.api.routes import get_repository
 from app.config import get_settings
 from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
+from app.core.report import build_report, result_rows
 from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
@@ -943,3 +944,89 @@ def test_changed_answers_about_facts_that_nobody_confirmed(repo):
     single = compare_runs(repo, *runs)["single_failures"]
     changed, = single["changed_answers"]
     assert (changed["required"], changed["reply"], single["broken_facts"]) == (["30 days"], "45 days", [])
+
+
+# --- the quality report (T23)
+
+RESPONSES = [
+    {"text": "no", "raw": {"docs": [{"text": "30 days"}]}, "debug": {"retrieved_chunks": ["a", "b"]}},
+    {"text": "no", "raw": {"docs": []}, "debug": {"retrieved_chunks": []}},
+    {"text": "no", "raw": {"docs": None, "0": "x"}, "debug": {"retrieved_chunks": None}},
+    {"text": "no", "raw": {"docs": ""}, "debug": {"retrieved_chunks": ""}},
+    {"text": "no", "raw": {"docs": {}}, "debug": {"retrieved_chunks": {}}},
+    {"text": "no", "raw": [{"text": "from a list"}], "debug": {}},
+    {"text": "no", "raw": {"other": 1}, "debug": "text"},
+    {"text": "no", "raw": None, "debug": None},
+    {"text": "no"},
+    None,
+]
+
+
+@pytest.mark.parametrize("path", [None, "docs", "docs.0.text", "0", "0.text"])
+def test_the_retrieved_text_is_found_as_in_python(repo, path):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY",
+                          {"http": {"response": {"reply": "reply", "sources": path or "changed.since"}}})
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "c", "input": {"message": "?"}, "expected": {"must_contain": ["30 days"]}}])
+    case, = repo.list_cases(suite)
+    # The settings that the run was sent with come before those of the app.
+    own = {"connection_settings": {"response": {"reply": "reply", "sources": path}}}
+    if path is None:
+        app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {})
+        version = repo.create_version(app, "v1", None)
+        own = {}
+    run = repo.create_run({"status": "running", "app_version_id": version, "suite_id": suite,
+                           "config": {"repeats": len(RESPONSES)}, "expected_results": len(RESPONSES), **own})
+    for repeat, response in enumerate(RESPONSES):
+        repo.add_result(result_fields(run, case["id"], repeat, response=response,
+                                      error=None if response else "timeout after 30s"))
+    repo.set_run_status(run, "completed")
+    evaluate_run(repo, run, use_judge=False)
+
+    for loaded in (repo.load_runs([run])["results"][run], repo.load_report(run)["results"]):
+        assert [(r["sources"], r["has_sources"]) for r in loaded] == [
+            sources_in(response or {}, path) if response else (None, False) for response in RESPONSES]
+
+
+def test_a_report_from_the_database(repo):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {"forbidden": ["ZEBRA-7"]})
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "generated", "generated", [])
+    question = lambda text, **more: {
+        "category": "grounded", "input": {"message": text, "language": "en"}, "tags": [],
+        "expected": {"language": "en", "must_contain": ["30 days"]}, "excluded": False, "suspect_reason": None,
+        "group_key": f"fact:{text}", **more}
+    repo.add_cases(suite, [question(f"Question {n}?") for n in range(10)] + [
+        question("Held?", excluded=True, suspect_reason="contains: missing: ['30 days']", suspect_reply="In 45 days.",
+                 suspect_part="answer")])
+    run = create_run(repo, version, suite, repeats=2)
+    for case in repo.list_cases(suite):
+        if not case["excluded"]:
+            for repeat in range(2):
+                repo.add_result(result_fields(run, case["id"], repeat, response={
+                    "text": "You have 45 days." if case["input"]["message"] == "Question 3?" else "You have 30 days.",
+                    "debug": {"retrieved_chunks": ["You have 30 days."]}}))
+    repo.set_run_status(run, "completed")
+    evaluate_run(repo, run, use_judge=False)
+
+    report = build_report(repo.load_report(run))
+    assert report["headline"]["questions"] == {"total": 11, "always_right": 9, "sometimes_right": 0,
+                                               "never_right": 2, "held_back": 1, "not_tested": 0}
+    assert (report["app_name"], report["version_label"], report["suite_name"]) == (
+        repo.get_app(app)["name"], "v1", "generated")
+    held, = report["held_back"]
+    assert (held["reply"], held["part"], held["question_wrong"]) == ("In 45 days.", "answer", False)
+    assert report["failed_parts"]["answer"] == 2
+    assert {f["reply"] for f in report["weakest_facts"]} == {"You have 45 days.", "In 45 days."}
+    assert len(result_rows(repo.load_report(run))) == 21
+
+    # The owner says that the question is wrong. Only a held-back question can be.
+    marked = repo.set_question_wrong(suite, held["test_case_id"], True)
+    assert marked["id"] == held["test_case_id"] and marked["question_wrong"] is True
+    asked = next(c["id"] for c in repo.list_cases(suite) if not c["excluded"])
+    other = repo.create_suite(app, "other", "base", [])
+    assert repo.set_question_wrong(suite, asked, True) is None
+    assert repo.set_question_wrong(other, held["test_case_id"], True) is None
+    assert build_report(repo.load_report(run))["headline"]["questions"]["total"] == 10
+    assert repo.load_report(str(uuid.uuid4())) is None

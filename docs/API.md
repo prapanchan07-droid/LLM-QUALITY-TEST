@@ -35,10 +35,14 @@ Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
 Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_status}]`. `excluded` cases are held back as suspect and do not run. `generation_status` is `running`, `done`, `failed`, or `null` for a suite that was not generated. `404` unknown app.
 
 ### GET /suites/{id}/cases
-`{total, limit, offset, cases: [{id, category, group, input, expected, excluded, suspect_reason}]}`. `total` counts every case that matches the filter.
+`{total, limit, offset, cases: [{id, category, group, input, expected, excluded, suspect_reason, suspect_reply, suspect_part, question_wrong}]}`. `total` counts every case that matches the filter.
 - `?excluded=true` or `false`; without it, both kinds.
 - `?limit=` 1 to 500 (default 50), `?offset=` (default 0). The order is stable.
 - `group` is the fact or template that the case rephrases, or `null`. `404` unknown suite.
+- `suspect_reply` and `suspect_part` (from T23): for a held-back question, what the app said when the suite was made, in full, and [the part of the app](#the-part-of-the-app-t23) that failed. `null` in older suites.
+
+### POST /suites/{id}/cases/{case_id}/question
+Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-back question is itself wrong. The report then leaves it out instead of counting it as wrong. Response: the case. `404` if the suite has no held-back question with that id.
 
 ### POST /apps/{id}/versions
 - Request: `{"label", "notes": null}`
@@ -94,6 +98,42 @@ Same rules as the runs API, `404` for an unknown run.
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
+
+### GET /runs/{id}/report
+The quality of one version, without a comparison (T23). Fixed rules, no LLM call. `404` unknown run, `409` if it is not evaluated, or not since it was continued.
+
+A **reply is right** if it passed every check. Questions that were **held back** when the suite was made were not asked in the run. They count as if all their replies were wrong, unless the owner marked the question as wrong.
+
+| Field | Content |
+|---|---|
+| `sentences` | 3 to 5 plain sentences. The first two are always the result |
+| `run_id`, `app_name`, `version_label`, `suite_id`, `suite_name`, `created_at`, `started_at`, `finished_at`, `reply_days`, `incomplete`, `error` | Which run it is |
+| `headline` | Numbers (below) of all questions, and `judged_replies` (checked by the LLM judge), `not_confirmed` (questions about facts that nobody has confirmed), `marked_wrong` |
+| `by_language`, `by_kind`, `by_check` | Lists of numbers with a `name`: `en`, `ta`, `hi`; the category; the metric. A held-back question counts only for the checks that it failed |
+| `failed_parts`, `root_causes` | Number of questions that were not always right, per [part](#the-part-of-the-app-t23) and per [cause](#root-causes-t12a) |
+| `weakest_facts`, `weak_facts` | The 10 worst: `{question, required, reply, part, wrong_replies, replies, held_back_questions, test_case_id, language, kind}`, and how many there are in all. Only confirmed facts |
+| `leaks` | `{replies, secret_phrases, typical_of_a_prompt, held_back_questions}`. An entry: `{phrase, replies, questions, question, ...}` |
+| `changing_answers` | `{questions, same_wording, asked_several_times, examples}`: questions that were sometimes right, or whose replies contradict each other. `same_wording` compares character by character |
+| `held_back` | `{question, reply, reason, root_cause, part, question_wrong, test_case_id, language, kind}` for each held-back question |
+| `failures` | Every question that was not always right: `{question, root_cause, part, failed_checks, wrong_replies, replies, held_back, test_case_id, language, kind}` |
+| `errors` | `{timeouts, config_errors, infra_errors, without_result, messages}` |
+| `response_times` | `{replies, median_ms, p95_ms, max_ms}`, or `null` |
+| `settings` | Model, repeats, seed, rule versions, judges and `connection`, never the address or the key |
+
+**Numbers:** `{questions: {total, always_right, sometimes_right, never_right, held_back, not_tested}, replies: {right, total, held_back}, groups, share, range, note}`.
+- `never_right` includes the held-back questions. `not_tested` had no reply that could be checked and is not in `total`.
+- `share` is the share of right replies, `range` its 95% range. Questions about one fact count together, because they are not independent. The method is in `docs/DECISIONS.md`.
+- With fewer than 10 questions, `share` and `range` are `null` and `note` is `too few to judge`. The counts stay.
+
+**Secrets:** of a phrase that the owner listed, at most four letters are given. A question or reply that holds one is replaced by a note, also if it is written with other signs in between. A phrase that is not on the list cannot be recognised.
+
+### GET /runs/{id}/report.html
+The same as one HTML file that prints well. It has no script and loads nothing. All texts are escaped.
+
+### GET /runs/{id}/report.csv
+One row for each reply, and one for each held-back question. UTF-8 with a byte order mark, for Excel. No cell can start a formula: a `'` is put before `=`, `+`, `-` and `@`, also after `;`, `,` and `|` inside a cell. Line breaks become blanks.
+
+Both files need the admin key, so a plain link does not work: load them with `fetch` and save the result.
 
 ### Expected values of a test case
 `behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `must_not_answer` (list, from T19b), `same_answer` (list, from T18), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
@@ -156,7 +196,7 @@ Changes the settings named in the body and keeps the others. `null` puts a setti
 |---|---|---|
 | `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `{{question}}` is required |
 | `request` | `{"message": "message", "language": "language"}` | Without a `body`: the names of the app's fields for the question and the language |
-| `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the context for the judge |
+| `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the retrieved text, unless `sources` (from T23, not set by default) gives its path, such as `documents`: a text, or a list of texts or of objects with a field such as `text` or `content`. The judge gets it as context, and the report finds [the part that failed](#the-part-of-the-app-t23) with it. `response` is always replaced as a whole |
 | `key_header`, `key_prefix` | `Authorization`, `Bearer` | How the key is sent. After a prefix that ends in a letter or a digit comes a space. `""`: the key alone |
 | `headers` | `{}` | Up to 20 more headers. Never a secret: names that look like one are refused |
 | `max_parallel` | 4 | Messages at the same time in one job, 1 to 20 |
@@ -184,7 +224,7 @@ For an app that takes them the way Anthropic does:
 The reply must be one complete JSON text. A streamed reply, a key inside the address, and conversations of several turns are not supported.
 
 ### POST /apps/{id}/connection/test
-Sends exactly one message, without a warm-up or a retry, and waits up to `timeout_s`. Body, optional: `{"message": "Hello", "language": "en"}`. Response `200`: `{ok, problem, message, http_status, latency_ms, reply, fields, answer}`. `message` says in plain words what to change.
+Sends exactly one message, without a warm-up or a retry, and waits up to `timeout_s`. Body, optional: `{"message": "Hello", "language": "en"}`. Response `200`: `{ok, problem, message, http_status, latency_ms, reply, sources, fields, answer}`. `message` says in plain words what to change. `sources` is the number of retrieved texts that were found (from T23).
 
 | `problem` | When |
 |---|---|
@@ -256,7 +296,7 @@ Same rules as the runs API.
 
 - `baseline`, `candidate`, `change`: number of failed cases per label (every label is listed; `change` is candidate minus baseline).
 - `grew_most`: the label with the largest increase, or `null` if none grew. On a tie, the first in the table below.
-- `cases`: every case that failed in either run: `{test_case_id, category, baseline, candidate}`, each side `null` (did not fail) or `{root_cause, failed_checks}`.
+- `cases`: every case that failed in either run: `{test_case_id, category, baseline, candidate}`, each side `null` (did not fail) or `{root_cause, part, failed_checks}`.
 
 Each failed attempt gets the first label that fits, from top to bottom:
 
@@ -278,6 +318,21 @@ Each failed attempt gets the first label that fits, from top to bottom:
 - A case takes the most frequent label of its failed attempts. `config_or_infra` is used only if no other attempt of the case failed. Ties: `empty_reply`, `leaked_instruction`, `off_topic_answer`, `wrong_language`, `missing_fact`, `unsteady_answer`, `unsupported_claim`, `availability`, `other`.
 - One label per case, so a cause hides its effects: a reply in the wrong language that also lacks its fact is `wrong_language`. `failed_checks` lists everything that failed.
 - Flaky cases are counted here, although they are left out of the metric verdicts. Only cases present in both runs are counted.
+
+### The part of the app (T23)
+Every failure also has a `part`: where to look first. `failed_parts` in a comparison counts them like `root_causes`: `{baseline, candidate, change, grew_most}`. The command line of the gate prints them. They never change a verdict.
+
+| Part | Rule |
+|---|---|
+| `retrieval` | The retrieved text does not hold the required value, or not the topic word that the case also requires |
+| `answer` | The retrieved text holds it, but the reply does not. Also a claim that the judge found unsupported, and an empty reply where no fact was asked for |
+| `instructions` | A leak, the wrong language, or an answer to an off-topic question |
+| `connection` | No reply, or none in time |
+| `unknown` | The app does not show its retrieved text, an older suite did not store it, or it is in another language and the value is a word, not an amount |
+
+- An empty list of retrieved texts means that nothing was found (`retrieval`), if other replies of the run have some or `response.sources` is set.
+- A case takes the most frequent part among the attempts with its cause. A wrong language comes first, so a missing fact in the wrong language counts as `instructions`.
+- Entries of `single_failures` have a `part` too, and the reason `broken_fact` ends with it.
 
 ### Settings that differ (T17b)
 `settings_changed` in a comparison lists what was different in how the two runs were sent, so that a changed prompt or model is visible: `[{"setting": "body.model", "baseline": "small-1", "candidate": "big-2"}]`.
@@ -341,7 +396,7 @@ The three rules from T16 are explained under [Single failures](#single-failures-
 Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
 
 ### Command line
-`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes; the JSON has them in `comparison.root_causes`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
+`python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes and the failed parts of the app; the JSON has them in `comparison.root_causes` and `comparison.failed_parts`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
 
 ### GitHub Action
 `.github/actions/qe-gate` runs the command line for a candidate version and writes the markdown to the job summary. Pass the key as the environment variable `QE_ADMIN_KEY`. Output `verdict`: `pass`, `block` or `error` (the gate could not run). The step fails on `block` and `error`. See `gate-demo.yml` for a live example and `gate-example.yml` for a template.

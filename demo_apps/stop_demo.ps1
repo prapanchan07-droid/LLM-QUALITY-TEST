@@ -16,7 +16,8 @@ foreach ($entry in @(
     if ($entry.Pid) {
         $proc = Get-Process -Id $entry.Pid -ErrorAction SilentlyContinue
         if ($proc) {
-            Stop-Process -Id $entry.Pid -Force:$false -ErrorAction SilentlyContinue
+            # Stop the process tree so child node.exe (Vite) launched via npm.cmd exits cleanly too.
+            cmd /c "taskkill /T /PID $($entry.Pid) /F >nul 2>&1"
             Write-Host "Stopped $($entry.Name) (PID $($entry.Pid))."
         } else {
             Write-Host "$($entry.Name) (PID $($entry.Pid)) is already stopped."

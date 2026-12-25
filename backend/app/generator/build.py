@@ -14,16 +14,18 @@ import logging
 import random
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from jsonschema import Draft202012Validator
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
+from app.adapters.http_chat import sources_in, sources_path
 from app.core.allowance import counted
 from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
+from app.core.root_cause import explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
 from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
@@ -79,6 +81,7 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
         copy = {k: case[k] for k in ("category", "input", "expected", "tags", "group_key")}
         if case.get("suspect_reason"):
             copy["suspect"] = case["suspect_reason"]
+            copy |= {k: case.get(k) for k in ("suspect_reply", "suspect_part", "question_wrong")}
         if len(case["tags"]) > 1:
             fact, old = facts.get(case["tags"][1]), case["expected"]
             if fact is None or not str(old.get("behaviour")).startswith(f"states this: {fact.answer}"):
@@ -93,8 +96,9 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
 class Questions:
     """The app under test, for at most `size` questions. A retry is not one."""
 
-    def __init__(self, adapter: Adapter, size: int):
+    def __init__(self, adapter: Adapter, size: int, sources: str | None = None):
         self._adapter, self.left = adapter, size
+        self.sources = sources  # where the retrieved text is, if that is set
 
     async def send(self, case_input: dict) -> AdapterResponse:
         if self.left < 1:
@@ -118,13 +122,20 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
         kind = classify_error(reply.error)
         if kind:
             case["suspect"], case["error_kind"] = f"{UNCHECKED}{reply.error}", kind
+            case["attempt"] = {"error": reply.error, "scores": (
+                [{"metric": "availability", "passed": False}] if kind == "timeout" else [])}
             return
-        wrong = [f"{s.metric}: {s.rationale}"
-                 for s in check(case["expected"], reply.text, reply.latency_ms) if not s.passed]
+        scores = check(case["expected"], reply.text, reply.latency_ms)
+        wrong = [f"{s.metric}: {s.rationale}" for s in scores if not s.passed]
         lacking = [v for v in case["expected"].get("same_answer") or [] if not states(reply.text, v)]
         if lacking:
             wrong.append(f"same_answer: the reply does not state {lacking}, so there is nothing to compare")
         case["suspect"] = "; ".join(wrong) or None
+        shown, any_shown = sources_in({"raw": reply.raw, "debug": reply.debug}, app.sources)
+        case["attempt"] = {"error": None, "scores": list(map(asdict, scores)), "lacking": lacking,
+                           "sources": shown, "has_sources": any_shown}
+        if wrong:
+            case["suspect_reply"] = reply.text
 
     outcomes = await asyncio.gather(*(one(c) for c in batch), return_exceptions=True)
     problems = [o for o in outcomes if isinstance(o, BaseException)]
@@ -148,6 +159,16 @@ async def _first_round(app: Questions, cases: list[dict]) -> str | None:
     if sent and all(c.get("error_kind") for c in sent):
         raise GeneratorError(f"the app answered none of the questions ({sent[0]['suspect']})")
     return stopped
+
+
+def _blame(cases: list[dict]) -> None:
+    """Set `suspect_part` on the cases that the app failed."""
+    shown = shows_sources([c["attempt"] for c in cases if "attempt" in c])
+    for case in cases:
+        attempt = case.pop("attempt", None)
+        if attempt and case["suspect"]:
+            label = explain(attempt, case, shown)
+            case["suspect_part"] = label["part"] if label else fact_part(attempt["lacking"], attempt, case, shown)
 
 
 def _forbids(expected: dict) -> bool:
@@ -272,7 +293,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     """The metadata, and why the work ended early, if it did."""
     app = repo.get_app(repo.get_suite(suite_id)["app_id"])
     async with counted(repo, app, adapter_factory) as adapter:
-        questions = Questions(adapter, options.size)
+        questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
         seed = (parse_seed(options.seed_text) if options.seed_text is not None
                 else await _from_profile(repo, app, options, client, questions))
         # The facts of a profile can come from an internal text.
@@ -322,6 +343,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
 
     unsent = sum("suspect" not in c for c in pool.cases)
     pool.cases = [c for c in pool.cases if "suspect" in c]
+    _blame(pool.cases)
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in pool.cases:
         schema.validate(case["expected"])
@@ -329,6 +351,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     rows = [
         {"category": c["category"], "input": c["input"], "expected": c["expected"],
          "tags": c["tags"], "group_key": c["group_key"], "suspect_reason": c["suspect"],
+         "suspect_reply": c.get("suspect_reply"), "suspect_part": c.get("suspect_part"),
+         "question_wrong": bool(c.get("question_wrong")),
          "excluded": bool(c["suspect"]) and not options.keep_suspect}
         for c in pool.cases
     ]
