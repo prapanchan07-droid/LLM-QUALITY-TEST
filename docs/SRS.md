@@ -90,7 +90,7 @@ The MVP (all Must items) closes one full loop: generate tests, run them, score t
 | FR-13 | Provide a CLI or GitHub Action that returns pass or fail against a configurable threshold | Must |
 | FR-14 | Provide a dashboard and an exportable report of runs, regressions and failures | Should |
 | FR-15 | Let a reviewer correct judge labels and feed them back into the gold set | Could |
-| FR-16 | Load test packs as plug-ins (generation templates, rubric, metrics) from configuration without changing the core | Must |
+| FR-16 | Load test packs as plug-ins (generation templates, rubric, metrics) from configuration. A new app type needs some code in the core as well (user's decision, 25 December 2026) | Must |
 | FR-17 | Provide adapters for text chat over HTTP and OpenAI-compatible APIs | Must |
 | FR-18 | Provide adapters for audio upload and for agent traces (tool calls) | Should |
 | FR-19 | Accept a short app profile: purpose, users, languages, allowed and forbidden topics, tools | Must |
@@ -114,7 +114,7 @@ Targets below are starting values to be confirmed in Phase 0 and tuned after the
 | ID | Area | Requirement |
 | --- | --- | --- |
 | NFR-1 | Reproducibility | Every run records model name and version, prompt version, dataset version, seed and temperature so it can be repeated |
-| NFR-2 | Statistical rigour | Each test runs at least 5 times per version; regressions are reported with 95% confidence intervals |
+| NFR-2 | Statistical rigour | Each test runs 3 times per version as standard, and 5 times optionally; regressions are reported with 95% confidence intervals (user's decision, 25 December 2026) |
 | NFR-3 | Judge quality | Judge agreement with the human gold set is reported; target Cohen’s kappa of at least 0.6 on the gold set |
 | NFR-4 | Cost control | A budget cap per run stops execution and reports spend; responses are cached by input hash |
 | NFR-5 | Performance | A 200-case suite finishes within 15 minutes on the demo app using parallel calls |
@@ -257,7 +257,7 @@ Most of the platform is built against a mock app and recorded replies, so it spe
 
 *architecture · 2 clients, 4 core stages, plug-in layer, 3 external systems*
 
-The core (four stages, dashboard, CI action) is the same for every app. Adapters and test packs plug into it, so supporting a new app type means adding a pack, not changing the core. The backend reads and writes one database and reaches the app under test and the LLM provider over HTTP. The stack is a proposal chosen for speed of building, and each item can be swapped.
+The core (four stages, dashboard, CI action) is the same for every app. Adapters and test packs plug into it, so supporting a new app type means adding a pack, and some code for what only that type needs (user's decision, 25 December 2026). The backend reads and writes one database and reaches the app under test and the LLM provider over HTTP. The stack is a proposal chosen for speed of building, and each item can be swapped.
 
 | Layer | Proposed choice | Reason |
 | --- | --- | --- |
@@ -316,7 +316,7 @@ The project is judged on whether it finds real problems reliably and cheaply. Ta
 
 Final demo: take the demo RAG app, inject a fault, and show the platform catching it, naming the cause, and blocking the release in CI.
 
-**Generality check:** the same core is also run on a second app of a different type (a small tool-calling agent) using a different test pack. The check passes if no core code has to change.
+**Generality check:** the same core is also run on a second app of a different type (a small tool-calling agent) using a different test pack. A new app type needs some code; the check passes if the same pipeline (run, score, compare, gate, report) serves both apps (user's decision, 25 December 2026).
 
 ### Cost of testing the demo chatbot
 

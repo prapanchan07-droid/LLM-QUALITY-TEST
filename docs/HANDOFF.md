@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2026-12-25 14:23, Claude Code, T26 (judge consent and SRS decisions)
+
+Done:
+- `POST /runs/{id}/evaluate`: `judge` is off by default, and `judge=true` needs `allow_external_llm=true`, else `422`. `evaluate_run` is off by default too. `qe_gate.py --judge` needs `--allow-external-llm`, and so does `judge_smoke.py`. CI and the gate demo use `judge=false`, unchanged.
+- `docs/SRS.md` (FR-16, NFR-2, generality check), `docs/REQUIREMENTS.md`, `API.md`, `README.md`: the decisions of 25 December.
+
+Judge rule, agreed before any T11 test result: The faithfulness judge metric may block a release only if test kappa is at least 0.6. The correctness judge metric only reports, because calibration does not measure it. Agreed before any test result. The gate's default is unchanged until then: today `gate.py` still lets both judge metrics block from 10 judged cases.
+
+Test result: all backend tests passed, 48 of them on a local Postgres. No LLM calls in this task.
+
+Requests to Antigravity (**the dashboard's judge option is refused until the first one is done**):
+1. Run detail: next to **Use LLM judge**, a tick box that the owner must set, such as "My replies are synthetic or public and may be sent to Gemini", unticked at first. Send `judge=true&allow_external_llm=true` only if both are ticked, and keep the button disabled otherwise.
+2. Show the `422` text as it is if it comes.
+
 ## 2026-12-25 13:45, Antigravity, T25
 
 Done:
