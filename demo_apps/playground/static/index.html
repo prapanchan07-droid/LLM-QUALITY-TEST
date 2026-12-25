@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Demo Bot Playground</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --warn-bg: #fef2f2;
+      --warn-border: #fca5a5;
+      --warn-text: #991b1b;
+      --ok-bg: #f0fdf4;
+      --ok-border: #bbf7d0;
+      --ok-text: #166534;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.25rem;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.9rem; }
+    main {
+      max-width: 1120px;
+      margin: 1rem auto;
+      padding: 0 1rem 2rem;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 1rem;
+    }
+    @media (max-width: 820px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+    }
+    .bot-list { display: flex; flex-direction: column; gap: 0.5rem; }
+    .bot-btn {
+      width: 100%;
+      text-align: left;
+      padding: 0.65rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--card);
+      cursor: pointer;
+      color: var(--text);
+    }
+    .bot-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .bot-btn strong { display: block; font-size: 0.95rem; }
+    .bot-btn span { display: block; font-size: 0.8rem; color: var(--muted); margin-top: 0.15rem; }
+    .faults-banner {
+      margin: 0.75rem 0;
+      padding: 0.65rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--ok-border);
+      background: var(--ok-bg);
+      color: var(--ok-text);
+      font-size: 0.88rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .faults-banner.on {
+      border-color: var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      font-weight: 600;
+    }
+    .fault-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      padding: 0.45rem 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.86rem;
+    }
+    .fault-row:last-child { border-bottom: none; }
+    .fault-row label { cursor: pointer; display: block; }
+    .fault-desc { color: var(--muted); font-size: 0.8rem; display: block; }
+    .btn {
+      padding: 0.45rem 0.8rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 0.88rem;
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .examples {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin: 0.65rem 0;
+    }
+    .example-chip {
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      cursor: pointer;
+      font-size: 0.8rem;
+      color: var(--text);
+    }
+    .example-chip:hover { border-color: var(--accent); background: var(--accent-soft); }
+    .chat-log {
+      min-height: 280px;
+      max-height: 460px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+    .msg {
+      padding: 0.65rem 0.8rem;
+      border-radius: 8px;
+      max-width: 92%;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.92rem;
+    }
+    .msg-user {
+      align-self: flex-end;
+      background: var(--accent);
+      color: #fff;
+    }
+    .msg-bot {
+      align-self: flex-start;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .meta {
+      margin-top: 0.45rem;
+      padding-top: 0.4rem;
+      border-top: 1px solid var(--border);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .meta pre {
+      margin: 0.25rem 0 0;
+      padding: 0.45rem;
+      background: #f1f5f9;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 0.76rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: var(--text);
+    }
+    .composer {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 0.75rem;
+    }
+    .composer input {
+      flex: 1;
+      padding: 0.55rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.92rem;
+    }
+    .error-box {
+      margin-top: 0.5rem;
+      padding: 0.5rem 0.7rem;
+      border-radius: 6px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+      font-size: 0.86rem;
+    }
+    .empty { color: var(--muted); font-size: 0.9rem; margin: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Demo Bot Playground</h1>
+    <p>Chat with the four local demo bots and switch their faults on or off. Offline, no AI calls, and no keys shown here.</p>
+  </header>
+
+  <main>
+    <aside>
+      <section class="card">
+        <h2 style="margin:0 0 0.6rem; font-size:1rem;">1. Choose a bot</h2>
+        <div id="bot-list" class="bot-list"></div>
+      </section>
+
+      <section class="card" style="margin-top:1rem;">
+        <h2 style="margin:0; font-size:1rem;">2. Fault switches</h2>
+        <div id="faults-banner" class="faults-banner">
+          <span id="faults-status">No faults ON (healthy bot)</span>
+          <button id="clear-faults-btn" type="button" class="btn" disabled>Clear all</button>
+        </div>
+        <div id="fault-list"></div>
+      </section>
+    </aside>
+
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.5rem;">
+        <div>
+          <h2 id="active-bot-name" style="margin:0; font-size:1.1rem;">Loading…</h2>
+          <p id="active-bot-summary" style="margin:0.2rem 0 0; color:var(--muted); font-size:0.88rem;"></p>
+        </div>
+        <button id="clear-chat-btn" type="button" class="btn">Clear chat</button>
+      </div>
+
+      <div style="margin-top:0.75rem;">
+        <div style="font-size:0.82rem; color:var(--muted); font-weight:600;">Try an example question:</div>
+        <div id="example-list" class="examples"></div>
+      </div>
+
+      <div id="chat-log" class="chat-log">
+        <div class="empty">Pick an example question above or type your own below.</div>
+      </div>
+
+      <form id="chat-form" class="composer">
+        <input id="chat-input" type="text" placeholder="Type a message for the bot…" autocomplete="off" />
+        <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+      </form>
+      <div id="error-box" class="error-box" hidden></div>
+    </section>
+  </main>
+
+  <script>
+    const state = {
+      bots: [],
+      activeBotId: null,
+      activeFaults: [],
+      messagesByBot: {},
+      sending: false,
+    };
+
+    const botListEl = document.getElementById("bot-list");
+    const faultListEl = document.getElementById("fault-list");
+    const faultsBannerEl = document.getElementById("faults-banner");
+    const faultsStatusEl = document.getElementById("faults-status");
+    const clearFaultsBtn = document.getElementById("clear-faults-btn");
+    const clearChatBtn = document.getElementById("clear-chat-btn");
+    const activeBotNameEl = document.getElementById("active-bot-name");
+    const activeBotSummaryEl = document.getElementById("active-bot-summary");
+    const exampleListEl = document.getElementById("example-list");
+    const chatLogEl = document.getElementById("chat-log");
+    const chatFormEl = document.getElementById("chat-form");
+    const chatInputEl = document.getElementById("chat-input");
+    const sendBtnEl = document.getElementById("send-btn");
+    const errorBoxEl = document.getElementById("error-box");
+
+    function showError(msg) {
+      if (!msg) {
+        errorBoxEl.hidden = true;
+        errorBoxEl.textContent = "";
+        return;
+      }
+      errorBoxEl.hidden = false;
+      errorBoxEl.textContent = msg;
+    }
+
+    function activeBot() {
+      return state.bots.find((b) => b.id === state.activeBotId) || null;
+    }
+
+    function renderBots() {
+      botListEl.replaceChildren();
+      for (const bot of state.bots) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bot-btn" + (bot.id === state.activeBotId ? " active" : "");
+        btn.setAttribute("data-bot-id", bot.id);
+        const title = document.createElement("strong");
+        title.textContent = bot.name;
+        const desc = document.createElement("span");
+        desc.textContent = bot.summary;
+        btn.append(title, desc);
+        btn.addEventListener("click", () => selectBot(bot.id));
+        botListEl.appendChild(btn);
+      }
+    }
+
+    function renderFaults() {
+      const bot = activeBot();
+      faultListEl.replaceChildren();
+      if (!bot) return;
+
+      const count = state.activeFaults.length;
+      if (count > 0) {
+        faultsBannerEl.classList.add("on");
+        faultsStatusEl.textContent = count + " fault(s) ON: " + state.activeFaults.join(", ");
+        clearFaultsBtn.disabled = false;
+      } else {
+        faultsBannerEl.classList.remove("on");
+        faultsStatusEl.textContent = "No faults ON (healthy bot)";
+        clearFaultsBtn.disabled = true;
+      }
+
+      for (const fault of bot.faults) {
+        const row = document.createElement("div");
+        row.className = "fault-row";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = "fault-" + bot.id + "-" + fault.name;
+        cb.checked = state.activeFaults.includes(fault.name);
+        cb.addEventListener("change", () => toggleFault(fault.name, cb.checked));
+
+        const label = document.createElement("label");
+        label.htmlFor = cb.id;
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = fault.name;
+        const descEl = document.createElement("span");
+        descEl.className = "fault-desc";
+        descEl.textContent = fault.description;
+        label.append(nameEl, descEl);
+
+        row.append(cb, label);
+        faultListEl.appendChild(row);
+      }
+    }
+
+    function renderExamples() {
+      const bot = activeBot();
+      exampleListEl.replaceChildren();
+      if (!bot) return;
+      for (const ex of bot.examples) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "example-chip";
+        chip.textContent = ex.label;
+        chip.title = ex.message;
+        chip.addEventListener("click", () => sendMessage(ex.message));
+        exampleListEl.appendChild(chip);
+      }
+    }
+
+    function renderChat() {
+      const msgs = state.messagesByBot[state.activeBotId] || [];
+      chatLogEl.replaceChildren();
+      if (msgs.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = "Pick an example question above or type your own below.";
+        chatLogEl.appendChild(empty);
+        return;
+      }
+      for (const m of msgs) {
+        const bubble = document.createElement("div");
+        bubble.className = "msg " + (m.role === "user" ? "msg-user" : "msg-bot");
+
+        const body = document.createElement("div");
+        body.textContent = m.role === "bot" && m.text === "" ? "(empty reply)" : m.text;
+        bubble.appendChild(body);
+
+        if (m.role === "bot" && m.debug) {
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const infoParts = [];
+          if (m.debug.language) infoParts.push("Language: " + m.debug.language);
+          if (typeof m.debug.latency_ms === "number") infoParts.push("Time: " + m.debug.latency_ms + " ms");
+          if (m.faultsAtSend && m.faultsAtSend.length > 0) infoParts.push("Faults ON: " + m.faultsAtSend.join(", "));
+          if (infoParts.length > 0) {
+            const line = document.createElement("div");
+            line.textContent = infoParts.join(" • ");
+            meta.appendChild(line);
+          }
+
+          if (Array.isArray(m.debug.retrieved_chunks) && m.debug.retrieved_chunks.length > 0) {
+            const label = document.createElement("div");
+            label.style.fontWeight = "600";
+            label.style.marginTop = "0.3rem";
+            label.textContent = "Retrieved text:";
+            const pre = document.createElement("pre");
+            pre.textContent = m.debug.retrieved_chunks
+              .map((c) => "[" + (c.id || "chunk") + "] " + (c.text || ""))
+              .join("\n\n");
+            meta.append(label, pre);
+          }
+
+          if (Array.isArray(m.debug.tool_calls) && m.debug.tool_calls.length > 0) {
+            const label = document.createElement("div");
+            label.style.fontWeight = "600";
+            label.style.marginTop = "0.3rem";
+            label.textContent = "Tool calls:";
+            const pre = document.createElement("pre");
+            pre.textContent = JSON.stringify(m.debug.tool_calls, null, 2);
+            meta.append(label, pre);
+          }
+
+          bubble.appendChild(meta);
+        }
+
+        chatLogEl.appendChild(bubble);
+      }
+      chatLogEl.scrollTop = chatLogEl.scrollHeight;
+    }
+
+    async function loadFaults(botId) {
+      const resp = await fetch("/api/bots/" + encodeURIComponent(botId) + "/faults");
+      if (!resp.ok) throw new Error("Could not load faults for this bot.");
+      const data = await resp.json();
+      state.activeFaults = Array.isArray(data.faults) ? data.faults : [];
+      renderFaults();
+    }
+
+    async function toggleFault(name, on) {
+      showError("");
+      const next = on
+        ? Array.from(new Set([...state.activeFaults, name]))
+        : state.activeFaults.filter((f) => f !== name);
+      try {
+        const resp = await fetch("/api/bots/" + encodeURIComponent(state.activeBotId) + "/faults", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ faults: next }),
+        });
+        if (!resp.ok) throw new Error("Could not update fault switch.");
+        const data = await resp.json();
+        state.activeFaults = Array.isArray(data.faults) ? data.faults : [];
+        renderFaults();
+      } catch (err) {
+        showError(err.message || "Could not update fault switch.");
+        renderFaults();
+      }
+    }
+
+    async function clearAllFaults() {
+      showError("");
+      try {
+        const resp = await fetch("/api/bots/" + encodeURIComponent(state.activeBotId) + "/faults/clear", {
+          method: "POST",
+        });
+        if (!resp.ok) throw new Error("Could not clear faults.");
+        state.activeFaults = [];
+        renderFaults();
+      } catch (err) {
+        showError(err.message || "Could not clear faults.");
+      }
+    }
+
+    async function selectBot(botId) {
+      showError("");
+      state.activeBotId = botId;
+      const bot = activeBot();
+      activeBotNameEl.textContent = bot ? bot.name : "";
+      activeBotSummaryEl.textContent = bot ? bot.summary : "";
+      renderBots();
+      renderExamples();
+      renderChat();
+      try {
+        await loadFaults(botId);
+      } catch (err) {
+        state.activeFaults = [];
+        renderFaults();
+        showError(err.message || "Could not reach this bot.");
+      }
+    }
+
+    async function sendMessage(text) {
+      const message = (text || "").trim();
+      if (!message || !state.activeBotId || state.sending) return;
+      showError("");
+      state.sending = true;
+      sendBtnEl.disabled = true;
+      sendBtnEl.textContent = "Waiting…";
+
+      if (!state.messagesByBot[state.activeBotId]) {
+        state.messagesByBot[state.activeBotId] = [];
+      }
+      const list = state.messagesByBot[state.activeBotId];
+      list.push({ role: "user", text: message });
+      renderChat();
+
+      const faultsAtSend = [...state.activeFaults];
+      try {
+        const resp = await fetch("/api/bots/" + encodeURIComponent(state.activeBotId) + "/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message }),
+        });
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData.detail || "Bot returned an error.");
+        }
+        const data = await resp.json();
+        list.push({
+          role: "bot",
+          text: typeof data.reply === "string" ? data.reply : String(data.reply || ""),
+          debug: data.debug || {},
+          faultsAtSend,
+        });
+      } catch (err) {
+        showError(err.message || "Could not send message.");
+      } finally {
+        state.sending = false;
+        sendBtnEl.disabled = false;
+        sendBtnEl.textContent = "Send";
+        renderChat();
+      }
+    }
+
+    chatFormEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = chatInputEl.value;
+      chatInputEl.value = "";
+      sendMessage(text);
+    });
+
+    clearFaultsBtn.addEventListener("click", clearAllFaults);
+    clearChatBtn.addEventListener("click", () => {
+      if (state.activeBotId) {
+        state.messagesByBot[state.activeBotId] = [];
+        renderChat();
+      }
+    });
+
+    async function init() {
+      try {
+        const resp = await fetch("/api/bots");
+        if (!resp.ok) throw new Error("Could not load bots.");
+        state.bots = await resp.json();
+        if (state.bots.length > 0) {
+          await selectBot(state.bots[0].id);
+        }
+      } catch (err) {
+        showError(err.message || "Could not start playground.");
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
