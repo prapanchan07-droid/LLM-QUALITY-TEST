@@ -37,6 +37,9 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  const [continueMessage, setContinueMessage] = useState<string | null>(null);
+  const [continueError, setContinueError] = useState<string | null>(null);
   const [useJudge, setUseJudge] = useState(false);
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
@@ -169,12 +172,32 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     }
   }
 
+  async function handleContinue() {
+    setContinuing(true);
+    setContinueMessage(null);
+    setContinueError(null);
+    try {
+      const resp = await client.continueRun(runId);
+      setContinueMessage(
+        `Continuing run (${resp.missing} missing question${
+          resp.missing === 1 ? "" : "s"
+        } queued). Evaluate the run again once it finishes.`
+      );
+      await loadRunData(() => true);
+    } catch (err: unknown) {
+      setContinueError(formatApiError(err, "Failed to continue run"));
+    } finally {
+      setContinuing(false);
+    }
+  }
+
   function toggleRow(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
   const metricEntries = summary ? Object.entries(summary.metrics) : [];
   const isIncomplete = Boolean(run?.incomplete || summary?.incomplete);
+  const isFinished = run?.status === "completed" || run?.status === "failed";
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -206,6 +229,27 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               Run failed: {run.error}
             </p>
           )}
+          {run && run.reply_days && run.reply_days.length > 1 && (
+            <p className="muted small-note" data-testid="reply-days-note">
+              <strong>Reply days (UTC):</strong> {run.reply_days.join(", ")}
+            </p>
+          )}
+          {run && run.connection_settings !== undefined && (
+            <details
+              className="small-note"
+              data-testid="run-connection-settings"
+              style={{ marginTop: "0.25rem" }}
+            >
+              <summary>Connection settings used</summary>
+              {run.connection_settings === null ? (
+                <p className="muted">not known (run from before T17b)</p>
+              ) : (
+                <pre className="json-block">
+                  {JSON.stringify(run.connection_settings, null, 2)}
+                </pre>
+              )}
+            </details>
+          )}
         </div>
         <div className="header-actions">
           {run && (
@@ -229,6 +273,16 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                 Errors: {run.counts.errors}
               </span>
             </div>
+          )}
+          {run && isIncomplete && isFinished && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={continuing || loading}
+              onClick={handleContinue}
+            >
+              {continuing ? "Continuing…" : "Continue"}
+            </button>
           )}
           <label className="checkbox-label">
             <input
@@ -254,6 +308,26 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
           </button>
         </div>
       </div>
+
+      {continueMessage && (
+        <div
+          className="state-box state-info"
+          role="status"
+          data-testid="continue-message"
+        >
+          {continueMessage}
+        </div>
+      )}
+
+      {continueError && (
+        <div
+          className="state-box state-error"
+          role="alert"
+          data-testid="continue-error"
+        >
+          {continueError}
+        </div>
+      )}
 
       {evaluateMessage && (
         <div className="state-box state-info" role="status">

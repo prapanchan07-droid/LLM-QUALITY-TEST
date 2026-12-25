@@ -6,6 +6,7 @@ import {
   loadAdminKey,
   saveAdminKey,
 } from "./api";
+import { AppsPage } from "./components/AppsPage";
 import { CasesPage } from "./components/CasesPage";
 import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
@@ -21,6 +22,7 @@ interface AppProps {
 type View =
   | { name: "runs" }
   | { name: "detail"; runId: string }
+  | { name: "apps" }
   | { name: "cases" }
   | { name: "compare" }
   | { name: "gate" }
@@ -108,6 +110,13 @@ export function App({ client, mockMode }: AppProps) {
               >
                 Cases
               </button>
+              <button
+                type="button"
+                className={view.name === "apps" ? "nav-btn active" : "nav-btn"}
+                onClick={() => setView({ name: "apps" })}
+              >
+                Apps
+              </button>
             </nav>
           </div>
         </div>
@@ -144,6 +153,9 @@ export function App({ client, mockMode }: AppProps) {
         )}
         {view.name === "cases" && (
           <CasesPage key={`cases-${refreshTick}`} client={apiClient} />
+        )}
+        {view.name === "apps" && (
+          <AppsPage key={`apps-${refreshTick}`} client={apiClient} />
         )}
       </main>
     </div>

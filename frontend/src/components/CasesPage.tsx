@@ -31,6 +31,18 @@ function asStringArray(value: unknown): string[] {
   return value.map((item) => String(item)).filter(Boolean);
 }
 
+function formatMustContainList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      if (Array.isArray(item)) {
+        return item.map((sub) => String(sub)).filter(Boolean).join(" or ");
+      }
+      return String(item);
+    })
+    .filter(Boolean);
+}
+
 function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
   const [showRaw, setShowRaw] = useState(false);
 
@@ -38,7 +50,7 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
     typeof expected.language === "string"
       ? LANGUAGE_NAMES[expected.language] ?? expected.language
       : null;
-  const mustContain = asStringArray(expected.must_contain);
+  const mustContain = formatMustContainList(expected.must_contain);
   const mustContainAny = asStringArray(expected.must_contain_any);
   const mustNotContain = asStringArray(expected.must_not_contain);
   const behaviour =
