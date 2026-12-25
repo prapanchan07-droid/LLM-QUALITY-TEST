@@ -1,10 +1,11 @@
 """Finds background jobs whose server has stopped (T14).
 
-A run, an evaluation or a suite generation would stay "running" in the database
-if its server stopped. So the repository keeps a row in `jobs` for every
-unfinished one, whoever works on it renews that row every BEAT_S seconds, and
-every API server watches all rows. A row that has not changed in MISSED_CHECKS
-checks in a row belongs to a server that is gone, and its job is marked as failed.
+A run, an evaluation, a suite generation or the draft of a profile would stay
+"running" in the database if its server stopped. So the repository keeps a row in
+`jobs` for every unfinished one, whoever works on it renews that row every BEAT_S
+seconds, and every API server watches all rows. A row that has not changed in
+MISSED_CHECKS checks in a row belongs to a server that is gone, and its job is
+marked as failed.
 
 Several servers can share the database, so a job that is still being worked on
 must never be failed. That is why checks are counted, not minutes: when a
@@ -30,6 +31,7 @@ REASONS = {
     "run": f"{_CAUSE} run was finished. Stored results are kept, and the run can be continued",
     "evaluation": f"{_CAUSE} evaluation was finished. Evaluate the run again",
     "generation": f"{_CAUSE} suite was finished. Generate it again",
+    "profile": f"{_CAUSE} draft was finished. Draft it again, with the same documents if there were any",
 }
 
 
@@ -82,6 +84,8 @@ class Watcher:
     def check(self) -> None:
         seen = {}
         for job in self.repo.list_jobs():
+            if job["kind"] not in REASONS:  # of a newer server, which looks after it
+                continue
             key, beat_at = (job["kind"], job["target_id"]), job["beat_at"]
             last, missed = self._seen.get(key, (None, 0))
             missed = missed + 1 if beat_at == last else 0

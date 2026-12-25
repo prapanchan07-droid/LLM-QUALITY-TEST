@@ -11,6 +11,7 @@ from psycopg import OperationalError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 
+from app.api import profile
 from app.api.auth import AdminKeyMiddleware, warn_if_open
 from app.api.routes import router
 from app.core.jobs import Watcher
@@ -45,6 +46,7 @@ app.add_middleware(
     allow_credentials=False,
 )
 app.include_router(router)
+app.include_router(profile.router)
 
 
 @app.exception_handler(OperationalError)  # after any retry

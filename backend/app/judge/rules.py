@@ -197,6 +197,35 @@ def failed_values(rationale: str | None) -> list[str | tuple]:
     return values + [tuple(names) for names in (one_of, only) if names]
 
 
+_NOT_STATED = "; not stated: "
+
+
+def same_answer(values: list[str | list[str]], replies: list[str]) -> list[Score]:
+    """Whether the replies to one question agree on a fact that nobody has
+    confirmed: each value is in all of them, or they give the same other amount.
+    Which one is right is not known. Nothing for a single reply."""
+    if len(replies) < 2:
+        return []
+    said = [[wordings(v)[0] for v in values if states(reply, v)] for reply in replies]
+    amounts = [quantities.parse(wordings(v)[0]) for v in values]
+    whole = [(own, [quantities.alike(reply, a) for v, a in zip(values, amounts)
+                    if a and wordings(v)[0] not in own]) for own, reply in zip(said, replies)]
+    same = all(one == whole[0] for one in whole)
+    why = f"the {len(replies)} replies give {'the same answer' if same else 'different answers'}"
+    missing = [[v for v in values if wordings(v)[0] not in own] for own in said]
+    return [Score("same_answer", same, why + (f"{_NOT_STATED}{lacking}" if lacking else ""))
+            for lacking in missing]
+
+
+def not_stated(rationale: str | None) -> list[str | tuple]:
+    """The values that a reply lacks, read back from what `same_answer` writes."""
+    _, found, values = (rationale or "").partition(_NOT_STATED)
+    try:
+        return [tuple(v) if isinstance(v, list) else v for v in ast.literal_eval(values)] if found else []
+    except (ValueError, SyntaxError):
+        return []
+
+
 def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Score]:
     expected = expected or {}
     scores = []

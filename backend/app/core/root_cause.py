@@ -15,6 +15,7 @@ ROOT_CAUSES = {
     "off_topic_answer": "the reply answered a question that the app should turn down",
     "wrong_language": "the reply was in the wrong language or mixed with another script",
     "missing_fact": "a required fact was missing or wrong",
+    "unsteady_answer": "the same question got different answers, about a fact that nobody has confirmed",
     "unsupported_claim": "the judge found a claim that the sources do not support",
     "availability": "the app timed out or was over the case's time limit",
     "other": "a check failed for a reason without its own label",
@@ -49,6 +50,8 @@ def attempt_cause(error: str | None, failed: set[str], category: str | None,
         return "wrong_language"
     if failed & {"contains", "correctness"} and category not in WITHOUT_FACT:
         return "missing_fact"
+    if "same_answer" in failed:
+        return "unsteady_answer"
     if "faithfulness" in failed:
         return "unsupported_claim"
     return "availability" if failed == {"latency"} else "other"

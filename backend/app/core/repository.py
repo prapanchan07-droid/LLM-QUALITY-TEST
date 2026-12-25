@@ -97,6 +97,15 @@ class Repository(Protocol):
     def renew_job(self, kind: str, target_id: str) -> None: ...
     def list_jobs(self) -> list[dict]: ...
     def fail_job(self, kind: str, target_id: str, beat_at: datetime, reason: str) -> bool: ...
+    def list_facts(self, app_id: str) -> list[dict]: ...
+    def replace_facts(self, app_id: str, sources: list[tuple], facts: list[dict]) -> None: ...
+    def update_fact(self, app_id: str, fact_id: str, fields: dict) -> None: ...
+    def confirm_facts(self, app_id: str, fact_ids: list[str]) -> int: ...
+    def delete_fact(self, app_id: str, fact_id: str) -> None: ...
+    def get_draft(self, app_id: str) -> dict | None: ...
+    def start_draft(self, app_id: str) -> bool: ...
+    def finish_draft(self, app_id: str, error: str | None = None, about: dict | None = None,
+                     report: dict | None = None) -> None: ...
 
 
 # Names for ids, joined so that a list needs no query per row. Never select an
@@ -174,6 +183,15 @@ _JOB_COLUMNS = {
     "run": ("runs", "status", "error"),
     "evaluation": ("runs", "evaluation_status", "evaluation_error"),
     "generation": ("test_suites", "generation_status", "generation_error"),
+    "profile": ("profile_drafts", "status", "error"),
+}
+
+# As a draft makes them (app/generator/draft.py). The database adds the rest.
+FACT_COLUMNS = {
+    "id": "uuid", "question": "text", "answer": "text", "required": "jsonb", "language": "text",
+    "source_kind": "text", "source_name": "text", "sentence": "text", "confirmed": "boolean",
+    "edited": "boolean", "same_twice": "boolean", "second_question": "text", "second_answer": "text",
+    "conflicts_with": "jsonb",
 }
 
 
@@ -217,8 +235,11 @@ class PostgresRepository:
 
     @_retry_dropped
     def update_app(self, app_id, fields):
-        """`fields`: endpoint_url, auth_env_var, profile or daily_limit."""
-        columns = ", ".join(f"{name} = %s" for name in fields)
+        """`fields`: endpoint_url, auth_env_var, profile or daily_limit. The parts of
+        the profile that are not given stay."""
+        columns = ", ".join(
+            "profile = coalesce(profile, '{}') || %s" if name == "profile" else f"{name} = %s"
+            for name in fields)
         with connection() as conn:
             conn.execute(
                 f"update apps set {columns} where id = %s",
@@ -463,7 +484,8 @@ class PostgresRepository:
         """Everything needed to summarise or compare runs, on one connection:
         {"runs": {id: run}, "cases": {suite_id: [case]}, "results": {id: [result]}}.
         Each result carries its "scores"; those of a missing fact or forbidden
-        text say which one. Replies are left out: they are the bulk of the data."""
+        text say which one, and so do those of a fact that nobody confirmed.
+        Replies are left out: they are the bulk of the data."""
         ids = [str(i) for i in run_ids]
         # Pipeline mode sends the three queries together: one round trip, not three.
         with connection() as conn, conn.pipeline():
@@ -476,7 +498,7 @@ class PostgresRepository:
                 "select r.id, r.run_id, r.test_case_id, r.repeat_index, r.latency_ms, r.error, "
                 f"{_REPLY_DAY} as day, "
                 "coalesce(jsonb_agg(jsonb_build_array(s.metric, s.passed, s.judge, "
-                "s.rule_version, case when not s.passed and s.metric in "
+                "s.rule_version, case when s.metric = 'same_answer' or not s.passed and s.metric in "
                 "('contains', 'not_contains') then s.rationale end)) "
                 "filter (where s.id is not null), '[]') as scores "
                 "from results r left join scores s on s.result_id = r.id "
@@ -657,6 +679,80 @@ class PostgresRepository:
             (limit,),
         )
         return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
+
+    # Facts and drafts of a profile: see app/generator/profile.py.
+
+    def list_facts(self, app_id):
+        return self._all("select * from app_facts where app_id = %s order by nr", (app_id,))
+
+    @_retry_dropped
+    def replace_facts(self, app_id, sources, facts):
+        """Add facts. Those from the same `sources`, (kind, name), go, unless the
+        owner confirmed or changed them. One transaction, and a repeat ends the same."""
+        columns = ", ".join(FACT_COLUMNS)
+        with connection() as conn, conn.transaction():
+            for kind, name in sources:
+                conn.execute(
+                    "delete from app_facts where app_id = %s and source_kind = %s "
+                    "and source_name is not distinct from %s and not confirmed and not edited",
+                    (app_id, kind, name))
+            if facts:
+                conn.execute(
+                    f"insert into app_facts (app_id, {columns}) select %s, {columns} "
+                    "from jsonb_to_recordset(%s) as x("
+                    + ", ".join(f"{name} {kind}" for name, kind in FACT_COLUMNS.items())
+                    + ") on conflict (id) do nothing",
+                    (app_id, Jsonb([{name: fact[name] for name in FACT_COLUMNS} for fact in facts])))
+
+    @_retry_dropped
+    def update_fact(self, app_id, fact_id, fields):
+        """The owner's change also settles what contradicted the fact."""
+        columns = ", ".join(f"{name} = %s" for name in fields)
+        with connection() as conn:
+            conn.execute(
+                f"with changed as (update app_facts set {columns} where app_id = %s and id = %s) "
+                "update app_facts set conflicts_with = conflicts_with - %s::text "
+                "where %s and app_id = %s and id <> %s and conflicts_with ? %s::text",
+                (*(Jsonb(v) if isinstance(v, list) else v for v in fields.values()), app_id, fact_id,
+                 fact_id, "conflicts_with" in fields, app_id, fact_id, fact_id))
+
+    @_retry_dropped
+    def confirm_facts(self, app_id, fact_ids):
+        with connection() as conn:
+            return conn.execute(
+                "update app_facts set confirmed = true where app_id = %s and id = any(%s::uuid[])",
+                (app_id, list(fact_ids))).rowcount
+
+    @_retry_dropped
+    def delete_fact(self, app_id, fact_id):
+        with connection() as conn:
+            conn.execute("delete from app_facts where app_id = %s and id = %s", (app_id, fact_id))
+
+    def get_draft(self, app_id):
+        return self._one("select * from profile_drafts where id = %s", (app_id,))
+
+    def start_draft(self, app_id):
+        """False if one is running. Not repeated when the connection drops: the
+        second try would find its own start. Then app/core/jobs.py ends the draft."""
+        with connection() as conn:
+            return conn.execute(
+                "with started as (insert into profile_drafts as d (id, status) values (%s, 'running') "
+                "on conflict (id) do update set status = 'running', error = null, report = null, "
+                "started_at = now() where d.status <> 'running' returning id) "
+                "insert into jobs (kind, target_id) select 'profile', id from started "
+                "on conflict (kind, target_id) do update set beat_at = now()",
+                (app_id,),
+            ).rowcount == 1
+
+    @_retry_dropped
+    def finish_draft(self, app_id, error=None, about=None, report=None):
+        """Failed if there is an `error`. Suggestions stay until there are new ones."""
+        with connection() as conn:
+            conn.execute(
+                f"{_JOB_ENDS}update profile_drafts set status = %s, error = %s, "
+                "about = coalesce(%s, about), report = %s where id = %s",
+                ("profile", app_id, "failed" if error else "done", error,
+                 None if about is None else Jsonb(about), None if report is None else Jsonb(report), app_id))
 
     # Jobs: see app/core/jobs.py. The rows are made and removed with the status.
 

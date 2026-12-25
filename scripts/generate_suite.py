@@ -1,11 +1,14 @@
 """Generate a test suite for an app and check it against the app.
 
     python scripts/generate_suite.py --app-id ID --seed-file facts.md
-    python scripts/generate_suite.py --app-id ID --allow-external-llm   # discovery
+    python scripts/generate_suite.py --app-id ID                        # facts of its profile
+    python scripts/generate_suite.py --app-id ID --allow-external-llm   # the same, or see below
     python scripts/generate_suite.py --app-id ID --seed-file facts.md --copy-of SUITE_ID
 
-The last one makes no new questions and no LLM call: it copies a suite that was
-made from this seed file, with the expected values of today's generator.
+With --allow-external-llm, an LLM also writes questions about the facts of the
+profile. If it has no facts, the app is asked what it knows (discovery). The last
+line makes no new questions and no LLM call: it copies a suite that was made from
+this seed file, with the expected values of today's generator.
 
 Run it with no fault switched on: cases the app fails are treated as suspect.
 Exit code 0 on success, 1 on failure or if the daily message limit ended it early.
@@ -29,8 +32,8 @@ from app.generator.cases import CATEGORIES  # noqa: E402
 from app.generator.seed import GeneratorError  # noqa: E402
 
 DISCOVERY_WARNING = (
-    "Discovery mode: the app's replies will be sent to a free-tier LLM provider. "
-    "Use it only with synthetic data, never with real user data."
+    "Discovery mode: the app has no facts yet, so it is asked what it knows, and its replies are sent "
+    "to a free-tier LLM provider. Use it only with synthetic data, never with real user data."
 )
 
 
@@ -70,13 +73,13 @@ def main(argv: list[str] | None = None, repo=None, client=None,
                if args.categories else {}),
         )
         options.validate()
-        if seed_text is None:
-            print(f"warning: {DISCOVERY_WARNING}", file=sys.stderr)
         if repo is None:
             if open_pool() is None:
                 raise GeneratorError("DATABASE_URL is not set")
             repo = PostgresRepository()
         suite_id = create_suite_shell(repo, args.app_id, args.name, options)
+        if seed_text is None and not repo.list_facts(args.app_id):
+            print(f"warning: {DISCOVERY_WARNING}", file=sys.stderr)
         print(f"suite_id={suite_id}", flush=True)
         today = estimate(repo, repo.get_app(args.app_id), options.size)
         if not today["fits_today"]:

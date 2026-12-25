@@ -1,10 +1,11 @@
 """In-memory Repository for tests."""
 
+import copy
 import itertools
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from app.core.repository import _JOB_COLUMNS, NAMES, DuplicateError
+from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError
 
 
 class FakeRepository:
@@ -16,6 +17,7 @@ class FakeRepository:
         self.gates = {}
         self.jobs = {}  # {(kind, target_id): beat_at}
         self.usage = {}  # {app_id: [day, sent, next_at]}
+        self.facts, self.drafts = {}, {}
         self.today, self.now = 0, 0.0  # a test moves them on
         self._beats = itertools.count()
         self.status_history: list[str] = []
@@ -28,8 +30,9 @@ class FakeRepository:
 
     @staticmethod
     def _find(table: dict, **match) -> dict | None:
+        # A copy of the rows, because a run adds some from several threads.
         return next(
-            (r for r in table.values() if all(r[k] == v for k, v in match.items())), None
+            (r for r in list(table.values()) if all(r[k] == v for k, v in match.items())), None
         )
 
     def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None):
@@ -39,7 +42,10 @@ class FakeRepository:
         ))
 
     def update_app(self, app_id, fields):
-        self.apps[app_id].update(fields)
+        app = self.apps[app_id]
+        if "profile" in fields:
+            fields = {**fields, "profile": {**(app["profile"] or {}), **fields["profile"]}}
+        app.update(fields)
 
     def _usage(self, app_id):
         row = self.usage.setdefault(app_id, [self.today, 0, 0.0])
@@ -185,7 +191,7 @@ class FakeRepository:
         return result["created_at"].date().isoformat() if result.get("created_at") else None
 
     def list_results(self, run_id):
-        return [r for r in self.results.values() if r["run_id"] == run_id]
+        return [r for r in list(self.results.values()) if r["run_id"] == run_id]
 
     def list_runs(self, suite_id=None, limit=None):
         runs = [
@@ -281,6 +287,49 @@ class FakeRepository:
         gates = list(reversed(self.gates.values()))[:limit]
         return [{**{n: self.reports[g["comparison_id"]][n] for n in NAMES}, **g} for g in gates]
 
+    def list_facts(self, app_id):
+        return [copy.deepcopy(f) for f in self.facts.values() if f["app_id"] == app_id]
+
+    def replace_facts(self, app_id, sources, facts):
+        for fact in self.list_facts(app_id):
+            if (fact["source_kind"], fact["source_name"]) in sources and not (
+                    fact["confirmed"] or fact["edited"]):
+                del self.facts[fact["id"]]
+        for fact in facts:
+            self.facts.setdefault(fact["id"], {"app_id": app_id, **{c: fact[c] for c in FACT_COLUMNS}})
+
+    def update_fact(self, app_id, fact_id, fields):
+        self.facts[fact_id].update(fields)
+        if "conflicts_with" in fields:
+            for fact in self.facts.values():
+                fact["conflicts_with"] = [i for i in fact["conflicts_with"] if i != fact_id]
+
+    def confirm_facts(self, app_id, fact_ids):
+        found = [f for f in self.facts.values() if f["app_id"] == app_id and f["id"] in fact_ids]
+        for fact in found:
+            fact["confirmed"] = True
+        return len(found)
+
+    def delete_fact(self, app_id, fact_id):
+        self.facts.pop(fact_id, None)
+
+    def get_draft(self, app_id):
+        return self.drafts.get(app_id)
+
+    def start_draft(self, app_id):
+        draft = self.drafts.setdefault(app_id, {"id": app_id, "status": None, "about": None})
+        if draft["status"] == "running":
+            return False
+        draft.update(status="running", error=None, report=None, started_at=self._clock())
+        self._job("profile", app_id, "running")
+        return True
+
+    def finish_draft(self, app_id, error=None, about=None, report=None):
+        draft = self.drafts[app_id]
+        draft.update(status="failed" if error else "done", error=error, report=report,
+                     about=draft["about"] if about is None else about)
+        self._job("profile", app_id, draft["status"])
+
     def _job(self, kind, target_id, status):
         """An unfinished status and its row go together, as in the SQL."""
         if status in ("pending", "running"):
@@ -300,7 +349,8 @@ class FakeRepository:
             return False
         del self.jobs[kind, target_id]
         table, status, error = _JOB_COLUMNS[kind]
-        row = {"runs": self.runs, "test_suites": self.suites}[table].get(target_id)
+        row = {"runs": self.runs, "test_suites": self.suites,
+               "profile_drafts": self.drafts}[table].get(target_id)
         if row is None or row[status] not in ("pending", "running"):
             return False
         row.update({status: "failed", error: reason})

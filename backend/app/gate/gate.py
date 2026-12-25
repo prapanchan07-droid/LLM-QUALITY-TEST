@@ -5,7 +5,9 @@ The same report and policy always give the same result.
 
 DEFAULT_POLICY keys, each of which a request may override:
   gated_metrics        rule metrics whose regression blocks. Latency is never
-                       one of them: it is noise between identical runs.
+                       one of them: it is noise between identical runs. With
+                       `same_answer`, facts that nobody has confirmed block only
+                       if the app contradicts itself more often than before.
   judge_metrics        block on regression only with `min_judged_cases` or more
   min_judged_cases     paired judged cases needed (Q9), without the flaky ones.
                        The comparator itself gives no verdict under 10.
@@ -37,7 +39,7 @@ DEFAULT_POLICY keys, each of which a request may override:
 from app.judge.rules import version_conflict
 
 DEFAULT_POLICY = {
-    "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language"],
+    "gated_metrics": ["availability", "non_empty", "contains", "not_contains", "language", "same_answer"],
     "judge_metrics": ["correctness", "faithfulness"],
     "min_judged_cases": 10,
     "on_inconclusive": "block",
@@ -65,6 +67,7 @@ METRIC_MEANING = {
     "contains": "required facts were in the reply",
     "not_contains": "no forbidden text or off-topic answer was in the reply",
     "language": "the reply was in the expected language",
+    "same_answer": "the same question got the same answer each time, about facts that nobody has confirmed",
     "latency": "the reply was fast enough",
     "correctness": "the judge found the reply correct",
     "faithfulness": "the judge found the reply supported by its sources",
@@ -119,7 +122,7 @@ def _question(found: dict) -> str:
     return _quoted(found["question"]) if found["question"] else f"case {found['test_case_id']}"
 
 
-def _broken_fact(found: dict) -> str:
+def _broken_fact(found: dict, confirmed: bool = True) -> str:
     needed = " and ".join(
         _quoted(value) if isinstance(value, str) else
         ("one of " if len(value) > 1 else "") + ", ".join(map(_quoted, value))
@@ -131,8 +134,11 @@ def _broken_fact(found: dict) -> str:
     total = found["replies"]["baseline"]
     right = found.get("right_in_baseline", total)  # missing in comparisons from before T17b
     known = f"all {total}" if right == total else f"{right} of {total}"
-    return (f"the answer to {_question(found)} must say {needed}: {known} baseline replies do, "
-            f"none of the {found['replies']['candidate']} candidate replies does. {example}")
+    now = f"none of the {found['replies']['candidate']} candidate replies does. {example}"
+    if confirmed:
+        return f"the answer to {_question(found)} must say {needed}: {known} baseline replies do, {now}"
+    return (f"the answer to {_question(found)} has changed: {known} baseline replies say {needed}, {now}. "
+            "Nobody has confirmed this fact, so it does not block")
 
 
 def _asked(found: dict, questions: int) -> str:
@@ -209,6 +215,11 @@ def _evaluate(report: dict, policy: dict) -> dict:
         quoting = single["built_in_phrases"]
         apply_each("on_built_in_phrase", "not_contains",
                    [_built_in_phrases(quoting)] if quoting else [])
+        changed = single.get("changed_answers") or []  # missing in comparisons from before T18
+        warnings += [_broken_fact(f, confirmed=False) for f in changed[:MAX_NAMED]]
+        if len(changed) > MAX_NAMED:
+            warnings.append(f"{len(changed) - MAX_NAMED} more answers have changed: see single_failures "
+                            "in the comparison")
         old = [_quoted(f["phrase"]) for f in phrases if f["in_baseline"]]
         if old and policy["on_forbidden_phrase"] != "pass":
             warnings.append("both runs reveal text from the app's forbidden list, starting with "
@@ -231,10 +242,12 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 f"{policy['min_judged_cases']}: reported, not gated")
 
     # Inconclusive is judged over the gated metrics only: judge metrics and
-    # latency must not block by having too few cases.
+    # latency must not block by having too few cases. Nor must same_answer: it
+    # covers the few facts that are still to be confirmed.
     gated = {n: metrics[n] for n in policy["gated_metrics"] if n in metrics}
     verdicts = [m["verdict"] for m in gated.values()]
-    unsure = sorted(n for n, m in gated.items() if m["verdict"] == "inconclusive")
+    needed = [n for n in gated if n != "same_answer"]
+    unsure = sorted(n for n in needed if gated[n]["verdict"] == "inconclusive")
     detail = ", ".join(
         f"{n} ({gated[n]['cases_scored']} comparable cases in "
         f"{gated[n].get('groups_scored', gated[n]['cases_scored'])} independent groups)"
@@ -249,7 +262,7 @@ def _evaluate(report: dict, policy: dict) -> dict:
             apply("block", "inconclusive", "high", conflict)
             warnings = [w for w in warnings if w != conflict]
     elif "regression" not in verdicts and "improvement" not in verdicts and (
-        unsure or not verdicts
+        unsure or not needed
     ):
         apply(policy["on_inconclusive"], "inconclusive", "medium", message)
     elif unsure:

@@ -15,7 +15,9 @@ from app.core.evaluator import evaluate_run
 from app.core.jobs import MISSED_CHECKS, Watcher, working_on
 from app.core.runner import create_run, run_suite
 from app.generator.build import Options, create_suite_shell, fill_suite
+from app.generator.learn import learn
 from app.main import app as platform_app
+from drafting import Drafter, llm
 from fake_repo import FakeRepository
 
 SEED = "## Facts\n### en\nQ: How long do refunds take?\nA: Refunds take 5 days.\nKey: 5\n"
@@ -58,14 +60,22 @@ def start_generation(repo, ids):
     return suite_id, "/suites/{}/generation", "status", "error"
 
 
-@pytest.mark.parametrize("start", [start_run, start_evaluation, start_generation])
+def start_profile(repo, ids):
+    assert repo.start_draft(ids.app)
+    return ids.app, "/apps/{}/profile", "status", "error"
+
+
+@pytest.mark.parametrize("start", [start_run, start_evaluation, start_generation, start_profile])
 def test_an_interrupted_job_ends_as_failed_with_a_reason(repo, ids, start):
     """Each `start` leaves the database as a server does that stops right after
     its reply to the POST."""
     target, path, status, error = start(repo, ids)
     platform_app.dependency_overrides[get_repository] = lambda: repo
     try:
-        read = lambda: TestClient(platform_app).get(path.format(target)).json()
+        def read():
+            shown = TestClient(platform_app).get(path.format(target)).json()
+            return shown.get("draft", shown)
+
         watcher = Watcher(repo)
         for _ in range(MISSED_CHECKS):
             watcher.check()
@@ -168,8 +178,17 @@ def test_work_renews_its_row_until_it_ends(repo, ids, monkeypatch, caplog):
     assert beat() == last
 
 
-@pytest.mark.parametrize("kind", ["run", "evaluation", "generation"])
-def test_every_kind_of_work_shows_that_it_is_alive(repo, ids, monkeypatch, kind):
+def test_a_kind_of_a_newer_server_is_left_alone(repo, ids, caplog):
+    """Several servers share the database, and one of them may be updated first."""
+    repo.jobs["something new", ids.app] = repo._clock()
+    watcher = Watcher(repo)
+    for _ in range(MISSED_CHECKS + 2):
+        watcher.check()
+    assert list(repo.jobs) == [("something new", ids.app)]
+
+
+@pytest.mark.parametrize("kind", ["run", "evaluation", "generation", "profile"])
+def test_every_kind_of_work_shows_that_it_is_alive(repo, ids, monkeypatch, tmp_path, kind):
     monkeypatch.setattr(jobs, "BEAT_S", 0.01)
     renewed = []
 
@@ -189,6 +208,10 @@ def test_every_kind_of_work_shows_that_it_is_alive(repo, ids, monkeypatch, kind)
         options = Options(seed_text=SEED, use_llm=False)
         suite_id = create_suite_shell(repo, ids.app, None, options)
         asyncio.run(fill_suite(repo, suite_id, options, adapter_factory=lambda app: Slow()))
+    elif kind == "profile":
+        assert repo.start_draft(ids.app)
+        asyncio.run(learn(repo, repo.get_app(ids.app), None, 5, 4, client=llm(tmp_path, Drafter()),
+                          adapter_factory=lambda app: Slow()))
     else:
         run_id = asyncio.run(run_suite(ids.version, ids.suite, repo=repo, adapter_factory=lambda
                                        app: Slow() if kind == "run" else Echo()))
