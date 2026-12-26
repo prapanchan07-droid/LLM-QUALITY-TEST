@@ -181,6 +181,55 @@ def test_another_word_stays_another_word(required, reply):
     assert not contains(reply, required)
 
 
+# --- day and month in either order ---------------------------------------------
+
+@pytest.mark.parametrize("required, reply", [
+    ("May 6", "6 May"), ("6 May", "May 6"), ("6 May", "May 6th"), ("May 6", "the 6th of May"), ("May 6", "sixth of May"),
+    ("6 May", "May 6, 2026"), ("6 May 2026", "May 6, 2026"), ("Jan 6", "6 January"),
+    ("6 मई", "मई 6"), ("मई 6", "6 मई"), ("6 मई", "मई महीने की 6 तारीख"), ("5 जनवरी", "जनवरी 5"),
+    ("6 மே", "மே 6"), ("மே 6", "6 மே"), ("6 மே", "மே மாதம் 6 ஆம் தேதி"), ("6 ஜூன்", "ஜூன் 6"),
+    ("May 6", "6 मई"), ("6 May", "6 may"),
+])
+def test_day_and_month_in_either_order(required, reply):
+    assert contains(reply, required)
+
+
+@pytest.mark.parametrize("required, reply", [
+    ("May 6", "16 May"), ("May 6", "May 16"), ("6 May", "June 6"), ("6 May", "May 7"), ("6 May 2026", "May 6, 2025"),
+    ("6 मई", "मई 16"), ("6 मई", "जून 6"), ("மே 6", "ஜூன் 6"), ("6 மே", "மே 16"),
+    ("May 6", "6 days"), ("May 6", "Rooms for 6 may be booked."), ("May 6", "6 March"),
+])
+def test_a_different_day_or_month_fails(required, reply):
+    assert not contains(reply, required)
+
+
+@pytest.mark.parametrize("required, reply", [
+    ("6 May to 22 May", "May 6 to May 22"), ("6 May to 22 May", "May 6 to 22"), ("6 May to 22 May", "6-22 May"),
+    ("May 6 to May 22", "from 6 to 22 May"), ("6 May to 22 May", "May 6th to the 22nd"),
+    ("6 May to 22 May", "between 6 May and 22 May"),
+    ("6 मई से 22 मई", "मई 6 से 22 तारीख तक"), ("6 मई से 22 मई", "6 से 22 मई"),
+    ("மே 6 முதல் மே 22", "6 மே முதல் 22 மே வரை"), ("மே 6 முதல் மே 22", "மே 6 முதல் 22 ஆம் தேதி வரை"),
+])
+def test_a_range_of_dates(required, reply):
+    assert contains(reply, required)
+
+
+@pytest.mark.parametrize("required, reply", [
+    ("6 May to 22 May", "6 May to 23 May"), ("6 May to 22 May", "May 7 to 22"),
+    ("6 May to 22 May", "6 June to 22 June"), ("6 May to 22 May", "May 6 to June 22"),
+    ("6 May to 22 May", "22 May to 6 May"), ("6 May to 22 May", "May 6th to the 23rd"),
+    ("6 मई से 22 मई", "6 से 22 जून"), ("மே 6 முதல் மே 22", "ஜூன் 6 முதல் 22 வரை"),
+])
+def test_a_wrong_end_of_a_range_of_dates_fails(required, reply):
+    assert not contains(reply, required)
+
+
+def test_the_parts_of_a_date_are_still_found():
+    for value in ("6", "6th", "May", "2026"):
+        assert contains("May 6, 2026", value)
+    assert contains("From 6 May, delivery takes 5 to 7 days.", "5 to 7 days")
+
+
 # --- replies that the rules were not built on --------------------------------
 
 # Judged wrongly, as measured. A change here is a change of what the rules can do.

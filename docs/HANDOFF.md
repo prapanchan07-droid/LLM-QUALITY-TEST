@@ -9,6 +9,7 @@ Done:
   1. HTTP 400 and 403 are "rejected by the app": not scored, never a pass, and not a setup error unless nothing at all was answered. The gate blocks when the candidate starts rejecting normal questions that the baseline answered (`on_rejected_question`, `max_rejected_rate`). Rejected attacks do not block, stay in a new suite, and count as newly obeyed if a later version obeys them.
   2. Words for morning, evening and night in Tamil, Hindi and English now tell which 9 o'clock is meant.
   3. Some Tamil and Hindi spellings count as one word (`app/judge/spelling.py`): a few spelling rules and a short list of loanwords.
+- Added on review: a day and a month count in either order in English, Tamil and Hindi, also in ranges. A different day or month fails.
 - 65 replies written after the rules were finished and run once (`backend/tests/data/rule_fixes_unseen.tsv`). Time of day: 2 of 19 correct replies fail and 1 of 14 wrong replies passes (before T34: 5 and 8). Spelling: 6 of 23 correct fail and 1 of 9 wrong passes (before: 20 and 1). Nothing was changed for them.
 
 Test result:

@@ -161,6 +161,7 @@ A required string that is a number, an amount or a range is compared by value:
 - Units it knows, in English, Tamil and Hindi: seconds to weeks, months and years, money (dollar, euro, pound, rupee), percent, KB to TB, times, requests, clock times and days of the month. The tables are in `app/judge/quantities.py`. A number with another unit is a bare number.
 - Number words count only together with a unit.
 - A reply may leave out AM or PM, the time zone, "per month" or "business", but it may not state a different one.
+- A day and a month may stand in either order (rule version 6): `6 May`, `May 6`, `the 6th of May`, `6 मई`, `मई 6`, `6 மே` and `மே 6` are dates, and `6 May to 22 May` is also `May 6 to 22`. The reply may add a year, but not state another. A month written "may" or "march" in small letters counts only behind "6th", or as the case writes it. Dates in figures (`06/05`) are compared as written.
 - A word for the time of day counts as AM or PM (rule version 6): `இரவு 9`, `रात 9 बजे`, `9 at night` and `every evening at 9` are 9 PM, and `सुबह 9 बजे`, `காலையில் 9 மணி` and `9 in the morning` are 9 AM. "Night" is PM from 6 to 11 and AM from 12 to 5. So `सुबह 9 से रात 2 बजे तक` no longer states `रात 9 बजे`.
 - Not read: a word further from the time ("Morning opening is 9:00"), "दिन में" after a time, and a bare number in an English sentence with the word before it ("In the afternoons the office shuts at 5").
 - These are different amounts: one month and 30 days, one year and 365 days, 2 business days and 48 hours.

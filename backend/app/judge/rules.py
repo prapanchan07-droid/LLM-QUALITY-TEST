@@ -18,7 +18,7 @@ from app.judge.spelling import one_spelling
 #   5  T29: `needs_review` for a required fact that the reply only denies
 #   6  T34: a word for morning or night tells which 9 o'clock is meant; some
 #      Tamil and Hindi spellings count as one word; HTTP 400 and 403 are
-#      "rejected", no longer a wrong key or address
+#      "rejected", no longer a wrong key or address; "6 May" is "May 6"
 RULE_VERSION = 6
 
 # Not a check with a pass rate: a mark on a reply that a person should read. It is
@@ -109,7 +109,11 @@ def contains(haystack: str, needle: str) -> bool:
 def _holds(haystack: str, needle: str) -> bool:
     amount = quantities.parse(needle)
     if amount:
-        return quantities.states(haystack, amount)
+        if quantities.states(haystack, amount):
+            return True
+        # A date also counts as written, such as "6 may" in small letters.
+        if amount[0].unit != "date":
+            return False
     text, wanted = normalize(haystack), normalize(needle)
     # As written first, so that the spelling rules can only add a match.
     return _in(text, wanted) or _in(one_spelling(text), one_spelling(wanted))
