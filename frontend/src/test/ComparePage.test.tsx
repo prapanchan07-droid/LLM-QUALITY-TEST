@@ -161,7 +161,7 @@ describe("ComparePage", () => {
     );
 
     expect(await screen.findByTestId("rule-version-warning")).toHaveTextContent(
-      "Please evaluate both runs again"
+      "Both runs need Evaluate again. Judge scores are lost if the judge is off."
     );
     expect(screen.getByTestId("metric-note-language")).toHaveTextContent(
       "scored with different rule versions"

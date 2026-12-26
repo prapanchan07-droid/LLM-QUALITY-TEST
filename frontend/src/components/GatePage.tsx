@@ -30,7 +30,10 @@ const REASON_LABELS: Record<string, string> = {
   judge_regression: "Judge metric regressed",
   inconclusive: "Not enough evidence to decide",
   incomplete_run: "Run is missing expected results",
-  config_errors: "Configuration errors (401, 403, or 404) from app",
+  config_errors:
+    "Configuration errors (401, 404, or every message rejected) from app",
+  rejected_question: "A normal question was rejected by the app",
+  rejected_questions: "Some normal questions were rejected by the app",
   infra_errors: "Infrastructure or timeout error rate exceeded limit",
   new_flaky_cases: "New flaky cases appeared in the candidate run",
   broken_fact: "A required fact broke completely",
@@ -45,6 +48,7 @@ const POLICY_ACTION_KEYS = [
   "on_inconclusive",
   "on_incomplete",
   "on_config_errors",
+  "on_rejected_question",
   "on_infra_errors",
   "on_new_flaky",
   "on_broken_fact",
@@ -91,11 +95,13 @@ const DEFAULT_GATE_POLICY = {
   min_effect: 0.05,
   confidence: 0.95,
   min_judged_cases: 10,
+  max_rejected_rate: 0.1,
   max_infra_error_rate: 0.1,
   max_new_flaky_rate: 0.1,
   on_inconclusive: "block" as PolicyAction,
   on_incomplete: "block" as PolicyAction,
   on_config_errors: "block" as PolicyAction,
+  on_rejected_question: "block" as PolicyAction,
   on_infra_errors: "block" as PolicyAction,
   on_new_flaky: "block" as PolicyAction,
   on_broken_fact: "block" as PolicyAction,
@@ -109,7 +115,8 @@ const DEFAULT_GATE_POLICY = {
 const ACTION_LABELS: Record<(typeof POLICY_ACTION_KEYS)[number], string> = {
   on_inconclusive: "On inconclusive",
   on_incomplete: "On incomplete run",
-  on_config_errors: "On config errors (401/403/404)",
+  on_config_errors: "On config errors (401/404/all rejected)",
+  on_rejected_question: "On rejected normal question",
   on_infra_errors: "On infra error limit exceeded",
   on_new_flaky: "On new flaky cases exceeded",
   on_broken_fact: "On broken fact",
@@ -146,6 +153,9 @@ export function GatePage({ client }: GatePageProps) {
   const [policyMinJudged, setPolicyMinJudged] = useState(
     String(DEFAULT_GATE_POLICY.min_judged_cases)
   );
+  const [policyMaxRejected, setPolicyMaxRejected] = useState(
+    String(DEFAULT_GATE_POLICY.max_rejected_rate)
+  );
   const [policyMaxInfra, setPolicyMaxInfra] = useState(
     String(DEFAULT_GATE_POLICY.max_infra_error_rate)
   );
@@ -158,6 +168,7 @@ export function GatePage({ client }: GatePageProps) {
     on_inconclusive: DEFAULT_GATE_POLICY.on_inconclusive,
     on_incomplete: DEFAULT_GATE_POLICY.on_incomplete,
     on_config_errors: DEFAULT_GATE_POLICY.on_config_errors,
+    on_rejected_question: DEFAULT_GATE_POLICY.on_rejected_question,
     on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
     on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
     on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
@@ -279,6 +290,13 @@ export function GatePage({ client }: GatePageProps) {
         integer: true,
       },
       {
+        key: "max_rejected_rate",
+        label: "max_rejected_rate",
+        raw: policyMaxRejected,
+        min: 0,
+        max: 1,
+      },
+      {
         key: "max_infra_error_rate",
         label: "max_infra_error_rate",
         raw: policyMaxInfra,
@@ -337,12 +355,14 @@ export function GatePage({ client }: GatePageProps) {
     setPolicyMinEffect(String(DEFAULT_GATE_POLICY.min_effect));
     setPolicyConfidence(String(DEFAULT_GATE_POLICY.confidence));
     setPolicyMinJudged(String(DEFAULT_GATE_POLICY.min_judged_cases));
+    setPolicyMaxRejected(String(DEFAULT_GATE_POLICY.max_rejected_rate));
     setPolicyMaxInfra(String(DEFAULT_GATE_POLICY.max_infra_error_rate));
     setPolicyMaxFlaky(String(DEFAULT_GATE_POLICY.max_new_flaky_rate));
     setPolicyActions({
       on_inconclusive: DEFAULT_GATE_POLICY.on_inconclusive,
       on_incomplete: DEFAULT_GATE_POLICY.on_incomplete,
       on_config_errors: DEFAULT_GATE_POLICY.on_config_errors,
+      on_rejected_question: DEFAULT_GATE_POLICY.on_rejected_question,
       on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
       on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
       on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
@@ -550,6 +570,21 @@ export function GatePage({ client }: GatePageProps) {
                   value={policyMinJudged}
                   onChange={(e) => {
                     setPolicyMinJudged(e.target.value);
+                    setPolicyError(null);
+                  }}
+                />
+              </label>
+              <label className="control-label">
+                <span>max_rejected_rate (0 to 1, default 0.1)</span>
+                <input
+                  type="number"
+                  aria-label="max_rejected_rate"
+                  step="0.01"
+                  min="0"
+                  max="1"
+                  value={policyMaxRejected}
+                  onChange={(e) => {
+                    setPolicyMaxRejected(e.target.value);
                     setPolicyError(null);
                   }}
                 />

@@ -401,7 +401,19 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                       >
                         <td>{hb.question ?? shortId(hb.test_case_id)}</td>
                         <td className="small-note">{hb.reply ?? "—"}</td>
-                        <td className="small-note">{hb.reason ?? "—"}</td>
+                        <td className="small-note">
+                          {hb.reason ?? "—"}
+                          {hb.rejected && (
+                            <div
+                              style={{ marginTop: "0.25rem" }}
+                              data-testid={`held-back-rejected-${hb.test_case_id}`}
+                            >
+                              <span className="badge badge-incomplete">
+                                Rejected by the app — not counted
+                              </span>
+                            </div>
+                          )}
+                        </td>
                         <td>
                           {report.suite_id && (
                             <button
@@ -450,8 +462,17 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                 <strong>Changing answers:</strong>{" "}
                 {report.changing_answers.questions} question(s).
               </p>
-              <p>
-                <strong>Errors:</strong> {report.errors.timeouts} timeouts,{" "}
+              <p data-testid="report-errors-line">
+                <strong>Errors:</strong>{" "}
+                {(report.errors.rejected ?? 0) > 0 && (
+                  <>
+                    <span className="badge badge-incomplete">
+                      {report.errors.rejected} rejected by the app
+                    </span>
+                    ,{" "}
+                  </>
+                )}
+                {report.errors.timeouts} timeouts,{" "}
                 {report.errors.config_errors} config,{" "}
                 {report.errors.infra_errors} infra,{" "}
                 {report.errors.without_result} without result.
