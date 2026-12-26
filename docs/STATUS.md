@@ -63,4 +63,5 @@ Status values: todo, in progress, review, done.
 | T27 | done | Antigravity | t27-judge-consent (merged, PR #57) | 2026-12-25 |
 | T29 | done | Claude Code | t29-negation (merged, PR #59) | 2026-12-26 |
 | T29b | review | Antigravity | t29b-frontend-requests | 2026-12-26 |
-| T30 | review | Claude Code | t30-broken-language | 2026-12-26 |
+| T30 | done | Claude Code | t30-broken-language (merged, PR #61) | 2026-12-26 |
+| T30b | review | Antigravity | t30b-gate-language-setting | 2026-12-26 |

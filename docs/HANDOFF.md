@@ -2,6 +2,25 @@
 
 Newest first.
 
+## 2026-12-26 11:53, Antigravity, T30b
+
+Done:
+- Added `on_broken_language` (`"On broken language"`, default `"block"`) next to `on_broken_fact` in `frontend/src/components/GatePage.tsx`, plus the `broken_language` plain-language reason label.
+- Updated `frontend/src/test/DashboardGapsT25.test.tsx` to verify `on_broken_language` sends only when changed from `"block"`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t30b-gate-language-setting` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #61 (`T30`, merged as `39265a2`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 11:37, Claude Code, T30
 
 Done: the gate rule `broken_language` (question 23): a question that was always answered in its language and never is now blocks, with the question and one reply. On by default. `on_broken_language` takes `block`, `warn` or `pass`. T29 flipped to done (PR #59).

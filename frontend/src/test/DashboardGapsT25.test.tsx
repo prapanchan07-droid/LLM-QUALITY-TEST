@@ -94,11 +94,19 @@ describe("T25: Dashboard gaps", () => {
     await user.clear(minEffectInput);
     await user.type(minEffectInput, "0.1");
     await user.selectOptions(screen.getByLabelText("On inconclusive"), "warn");
+    await user.selectOptions(
+      screen.getByLabelText("On broken language"),
+      "warn"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     expect(gateSpy).toHaveBeenCalledTimes(2);
     expect(gateSpy.mock.calls[1][0]).toEqual(
       expect.objectContaining({
-        policy: { min_effect: 0.1, on_inconclusive: "warn" },
+        policy: {
+          min_effect: 0.1,
+          on_inconclusive: "warn",
+          on_broken_language: "warn",
+        },
       })
     );
   });
