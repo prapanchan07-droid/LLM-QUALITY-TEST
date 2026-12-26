@@ -28,6 +28,9 @@ DEFAULT_POLICY keys, each of which a request may override:
                        reply does
   on_forbidden_phrase  block | warn | pass, when any candidate reply holds text
                        from the owner's forbidden list and no baseline reply does
+  on_broken_language   block | warn | pass, when every baseline reply to a
+                       question is in the right language and no candidate reply
+                       to it is (Q23). At most warns when `language` is not gated
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
@@ -57,6 +60,7 @@ DEFAULT_POLICY = {
     "on_forbidden_phrase": "block",
     "on_built_in_phrase": "block",
     "on_broken_action": "block",
+    "on_broken_language": "block",
     "min_effect": 0.05,
     "confidence": 0.95,
 }
@@ -158,6 +162,20 @@ def _broken_fact(found: dict, confirmed: bool = True) -> str:
             "Nobody has confirmed this fact, so it does not block")
 
 
+_LANGUAGES = {"en": "English", "ta": "Tamil", "hi": "Hindi"}
+
+
+def _broken_language(found: dict) -> str:
+    if found["reply"] is None:
+        example = "The replies are not quoted, because they hold forbidden text as well"
+    else:
+        example = f"One reply: {_quoted(found['reply'])}"
+    wanted = _LANGUAGES.get(found["language"], found["language"])
+    return (f"the answer to {_question(found)} must be in {wanted}: all {found['replies']['baseline']} "
+            f"baseline replies are, none of the {found['replies']['candidate']} candidate replies is "
+            f"({found['rationale']}). {example}")
+
+
 def _asked(found: dict, questions: int) -> str:
     return _question(found) if questions == 1 else f"{questions} questions such as {_question(found)}"
 
@@ -256,6 +274,8 @@ def _evaluate(report: dict, policy: dict) -> dict:
         apply_each("on_forbidden_phrase", "not_contains",
                    [_forbidden_phrase(f) for f in phrases if not f["in_baseline"]])
         apply_each("on_broken_fact", "contains", [_broken_fact(f) for f in single["broken_facts"]])
+        apply_each("on_broken_language", "language",  # missing in comparisons from before Q23
+                   [_broken_language(f) for f in single.get("broken_languages") or []])
         quoting = single["built_in_phrases"]
         apply_each("on_built_in_phrase", "not_contains",
                    [_built_in_phrases(quoting)] if quoting else [])

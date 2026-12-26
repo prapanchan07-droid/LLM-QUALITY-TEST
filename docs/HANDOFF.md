@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-26 11:37, Claude Code, T30
+
+Done: the gate rule `broken_language` (question 23): a question that was always answered in its language and never is now blocks, with the question and one reply. On by default. `on_broken_language` takes `block`, `warn` or `pass`. T29 flipped to done (PR #59).
+
+- False alarms and what the rule changes in verdicts: `docs/API.md`, "Single failures". For suites of 20 and 38 questions no verdict changed in the simulation; for 200 questions and a chatbot with 10% random wrong-language replies, 14% of unchanged releases are blocked (3 repeats).
+- Stored runs, read only: the rule names a question in 26 of 280 comparisons, all real switches to English. No stored gate verdict would change (21 apply, all blocked already).
+- No rule of the scores changed, so nothing has to be evaluated again. No LLM request.
+
+Requests to other agent (Antigravity): add `on_broken_language` (label "On broken language", default `block`) to the gate settings in `GatePage.tsx`, next to `on_broken_fact`. A comparison now has `single_failures.broken_languages`.
+
+How to run / test: `pytest tests/test_broken_language.py` in `backend`. No new env vars.
+
 ## 2026-12-26 11:17, Claude Code, T29
 
 Done: a reply that denies a required fact is no longer counted as right. It is marked `needs_review`; the gate warns and does not block. How it decides, its numbers and its limits: `docs/API.md`, "Needs review".

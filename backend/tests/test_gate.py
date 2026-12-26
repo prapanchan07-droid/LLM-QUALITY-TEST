@@ -209,6 +209,12 @@ def setup():
     platform_app.dependency_overrides.clear()
 
 
+def assert_language_blocks(reasons):
+    """The wrong_language fault: the rate got worse, and questions are named (Q23)."""
+    assert {r["metric"] for r in reasons} == {"language"}
+    assert {r["code"] for r in reasons} == {"regression", "broken_language"}
+
+
 def make_run(setup, fault=None, suite="comparison_suite_id"):
     repo, ids, mock, factory = setup
     mock.state.active_faults.clear()
@@ -270,7 +276,7 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
     assert text.startswith("PASS") and "unjudged: 114 in the baseline, 114 in the" in text
     assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
     saved = capsys.readouterr().out
-    assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
+    assert_language_blocks(json.loads(saved)["reasons"])
     assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen)
 
     # The saved JSON gates again with no API at all.
@@ -399,7 +405,7 @@ def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
 
     evaluate_run(repo, runs[old], use_judge=False)
     again = post()
-    assert [r["metric"] for r in again["reasons"]] == ["language"]
+    assert_language_blocks(again["reasons"])
     assert again["comparison"]["rule_versions"] == {
         "baseline": [RULE_VERSION], "candidate": [RULE_VERSION]}
 

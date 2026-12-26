@@ -16,6 +16,9 @@ These rules look at every fact and every phrase on its own:
                        nobody asked for, in any candidate reply to a case where
                        the baseline did neither. A wrong tool, a wrong argument
                        or a hidden tool error: as broken_facts.
+  broken_languages     a question whose replies are all in the right language in
+                       the baseline and none in the candidate (Q23). A reply
+                       without letters counts for neither: it is in no language.
 
 An answer to an off-topic question fails `not_contains` too, but it is none of
 these: a chatbot that helps once with French has not leaked anything (Q21).
@@ -85,6 +88,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     owner: dict = {}     # phrase: {run: [result]}
     seen: dict = {}      # result id: the built-in phrases in its reply
     tools: dict = {}     # (metric, case): {run: [(check passed, (result, rationale))]}
+    languages: dict = {}  # case: {run: [(right language, (result, rationale))]}
     leaking = set()
     for run, rows in results.items():
         for row in rows:
@@ -103,6 +107,10 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                 elif score["metric"] in TOOL_METRICS and case_id in shared:
                     tools.setdefault((score["metric"], case_id), _both())[run].append(
                         (score["passed"], (row, score.get("rationale") or "")))
+                elif score["metric"] == "language" and case_id in shared:
+                    why = score.get("rationale") or ""
+                    if not why.endswith("got no letters"):
+                        languages.setdefault(case_id, _both())[run].append((score["passed"], (row, why)))
                 elif score["metric"] == "not_contains":
                     if not score["passed"] and not only_answered(score.get("rationale")):
                         leaking.add(row["id"])
@@ -126,10 +134,13 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         if broke:
             acted.append((metric, case_id, wrong, {run: len(replies) for run, replies in runs.items()}))
 
+    lost = {case_id: runs for case_id, runs in languages.items() if _broke(runs)}
+
     # One candidate reply for each case concerned, if possible one without a leak.
     rows = [row for runs in (*(r for _, r in broken), *quoting) for _, row in runs["candidate"]]
     rows += [row for runs in leaks.values() for row in runs["candidate"]]
     rows += [row for _, _, wrong, _ in acted for row, _ in wrong]
+    rows += [row for runs in lost.values() for _, (row, _) in runs["candidate"]]
     example: dict[str, dict] = {}
     for row in sorted(rows, key=lambda r: (r["id"] in leaking, r["repeat_index"])):
         example.setdefault(str(row["test_case_id"]), row)
@@ -187,6 +198,15 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
              if confirmed != ("same_answer" in by_id[case_id]["expected"])),
             key=lambda f: (-f["replies"]["candidate"], f["test_case_id"]))
 
+    def language_of(case_id: str, runs: dict[str, list]) -> dict:
+        quoted = example[case_id]["id"]
+        return {
+            **asked(case_id), "language": by_id[case_id]["expected"]["language"],
+            "rationale": _quote(runs["candidate"][0][1][1]),
+            "reply": None if quoted in leaking else _quote(texts[str(quoted)]["reply"]),
+            "replies": {run: len(replies) for run, replies in runs.items()}, "part": "instructions",
+        }
+
     enough = [_enough(runs) for (_, _, metric), runs in facts.items() if metric == "contains"]
     return {
         "min_replies": MIN_REPLIES,
@@ -199,6 +219,8 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         "facts": {"checked": sum(enough), "too_few_replies": len(enough) - sum(enough)},
         "broken_facts": told(confirmed=True),
         "changed_answers": told(confirmed=False),
+        "broken_languages": sorted((language_of(case_id, runs) for case_id, runs in lost.items()),
+                                   key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
         "forbidden_phrases": [
             {"phrase": _masked(phrase), "in_baseline": bool(runs["baseline"]),
              "replies": len(runs["candidate"]),
