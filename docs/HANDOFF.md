@@ -2,6 +2,39 @@
 
 Newest first.
 
+## 2026-12-26 19:40, Claude Code, T35 (sign-in, part 1 of 3)
+
+Done:
+- Sign-in with Supabase tokens, off until `QE_SUPABASE_URL` is set (`app/api/auth.py`). We store no passwords.
+- One owner per app. One guard runs before every API route and checks each id in the path, query and body (`app/api/access.py`); lists show your own only. Migration `014_owners.sql`.
+- AI features are for the operator only.
+- Without sign-in the API now serves its own computer only, even with the right admin key.
+- `GET /me`. `docs/API.md`, `docs/SCHEMA.md`, `.env.example`, `docs/DECISIONS.md`.
+- Also flipped T34b to done (PR #68 is merged).
+
+Tests: 1,589 passed (backend, eight parts, one of them on a temporary local Postgres). With the guard switched off 83 of the new tests fail. Without migration 014 only the new owner test fails, so merging does not break the current database. On a real server on port 8031: loopback with the key 200; the machine's LAN address with the right key, a forged `Host` or `X-Forwarded-For`, a public host name and a forwarding header all 401.
+
+Not done / known issues:
+- **Do not set the sign-in variables yet.** Until part 2 (T36) is merged, a signed-in user could point an app at a private address or name a `*_TEST_KEY` variable of the server.
+- Not tried against a real Supabase project: a real token, the real key address, invites.
+- Migration 014 is not applied anywhere. Turning sign-in on (back up, apply, make the account, give it the existing apps and gate results, set the variables) is a separate step after the pilot, on the human's approval.
+- Invite-only is a Supabase setting, not something our code enforces.
+- A user taken out of Supabase keeps access until their token ends (by default one hour).
+- A hosted platform without sign-in now refuses the release check in `gate-example.yml`.
+
+Next agent must know:
+- Install the new requirements (`pyjwt[crypto]`, `cryptography`) before starting the API from this code. They are installed in the main folder's `.venv`.
+- A new API route with an id must use a name from `ID_KINDS`; `tests/test_access.py` fails otherwise.
+
+Requests to other agent (Antigravity, after T36 and T37; nothing to do while sign-in is off):
+1. On load call `GET /me`. A `401` means: show the sign-in screen (the reason is in `detail`).
+2. Sign in with supabase-js (`VITE_SUPABASE_URL` and the public anon key), with no sign-up form. Send the access token as `Authorization: Bearer` on every request and refresh it. Invited users arrive by a link and need a screen to set a password.
+3. Keep the admin key field for the local setup (`sign_in: false`).
+4. With `operator: false`, hide the judge, the AI options of suite generation and the AI profile draft.
+
+How to run / test:
+- `cd backend && pytest -q tests/test_access.py tests/test_auth.py`
+
 ## 2026-12-26 16:23, Antigravity, T34b
 
 Done:

@@ -6,9 +6,24 @@
 - Response: `200 {"status":"ok"}`
 - Error codes: none. It does not check the database.
 
-## Authentication (T08)
+## Authentication and sign-in (T08, T35)
 
-Every path except `/health` needs `Authorization: Bearer <QE_ADMIN_KEY>`; a missing or wrong key gets `401`. When `QE_ADMIN_KEY` is empty, only loopback clients are served and startup logs a warning. Behind a reverse proxy on the same machine every client looks like loopback, so set the key first. CORS allows the `Authorization` header from the dashboard's dev origins.
+Every path except `/health` is checked. A refused request gets `401` with the reason in `detail`.
+
+**Without sign-in** (`QE_SUPABASE_URL` is empty) the API serves its own computer only, even with the right key, so a hosted copy cannot be left open by mistake. A request counts as local if it comes from a loopback address, names `localhost`, `127.0.0.1` or `[::1]` as its host, and has no forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`). If `QE_ADMIN_KEY` is set, `Authorization: Bearer <QE_ADMIN_KEY>` is needed as well. A proxy on the same machine that renames the host and adds no such header cannot be told apart, so set the key in that case.
+
+**With sign-in**, a request needs `Authorization: Bearer <token>`, the access token of a signed-in Supabase user, or the admin key. It may come from anywhere. The API keeps no passwords: it checks the token's signature with the project's public keys (or `QE_SUPABASE_JWT_SECRET`), its end time, issuer and audience. Anonymous Supabase users are refused. The admin key stands for the operator's account, `QE_OPERATOR_ID`; without that setting the key is refused.
+
+Invite-only is set in Supabase (turn off new sign-ups and invite users there). The API accepts every signed-in user of the project.
+
+**Who reaches what.** An app belongs to the user who made it, and its versions, suites, runs, results and comparisons with it. A gate result belongs to who ran it. Another user's thing is answered `404`, like one that does not exist. Lists show your own only. What has no owner (made without sign-in) is the operator's. The operator does not see other users' things.
+
+**AI features are for the operator only.** For other users `judge` and `allow_external_llm` get `403`, so does drafting a profile with the AI, and suites are made from templates and facts only.
+
+CORS allows the `Authorization` header from the dashboard's dev origins.
+
+### GET /me
+`{"user_id", "operator", "sign_in"}`. Without sign-in: `{"user_id": null, "operator": true, "sign_in": false}`.
 
 ## Runs API (T04)
 
@@ -16,7 +31,7 @@ CORS: browsers may call the API only from `http://localhost:5173` and `http://12
 
 Database limits: 20 s to get a working connection, 30 s per statement (T06b), 35 s without any reply (T06c). A request that still fails after any retry returns `503`: `{"detail": "database timed out"}`, or `{"detail": "database unavailable"}` if the connection was lost.
 
-Every request needs the admin key (see Authentication). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
+Every request is checked (see Authentication and sign-in). All ids are UUIDs. `503` if `DATABASE_URL` is unset; `422` for an invalid body or id.
 
 ### POST /apps
 - Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}, "daily_limit": null}`

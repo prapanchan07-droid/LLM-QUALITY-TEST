@@ -70,4 +70,5 @@ Status values: todo, in progress, review, done.
 | T33 | done | Claude Code | t33-attack-sets (merged, PR #65) | 2026-12-26 |
 | T33b | done | Antigravity | t33b-public-attacks-ui (merged, PR #66) | 2026-12-26 |
 | T34 | done | Claude Code | t34-rule-fixes (merged, PR #67) | 2026-12-26 |
-| T34b | review | Antigravity | t34b-dashboard-rejected | 2026-12-26 |
+| T34b | done | Antigravity | t34b-dashboard-rejected (merged, PR #68) | 2026-12-26 |
+| T35 | review | Claude Code | t35-sign-in | 2026-12-26 |
