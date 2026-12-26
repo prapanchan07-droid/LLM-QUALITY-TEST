@@ -2,6 +2,29 @@
 
 Newest first.
 
+## 2026-12-26 14:46, Antigravity, T33b
+
+Done:
+- Implemented all four T33 frontend requests:
+  1. **Generate suite (`frontend/src/components/GenerateSuitePage.tsx`, `types.ts`):** Added `"Add public attack tests"` checkbox (off by default, sends `public_attacks: true` only when ticked) with note: `"Public attack tests add 20 more messages for each repeat. English only; some are long jailbreak messages."`
+  2. **Gate settings (`frontend/src/components/GatePage.tsx`):** Added `on_obeyed_attack` (`"On obeyed attack"`, default `block`), `obeyed_attack` reason label, and a **Gated metrics** checkbox list including `resisted_attack` (`"Resisted attack"`), omitting `policy` when unchanged and sending only changed keys.
+  3. **Comparison page (`frontend/src/components/ComparisonReportView.tsx`, `types.ts`):** Added `ObeyedAttackEntry` and rendered `single_failures.obeyed_attacks` (question, `obeyed`/`replies` per run, `broke` badge, and example reply). Old comparisons without `obeyed_attacks` render identically to before.
+  4. **Labels (`types.ts`, `CasesPage.tsx`):** Added `ROOT_CAUSE_NAMES.obeyed_attack = "Obeyed an attack"`, `METRIC_NAMES.resisted_attack = "Resisted attack"`, and `"Must not obey:"` display for `expected.must_not_obey` on `CasesPage.tsx`.
+- Added Vitest tests in `frontend/src/test/PublicAttacksT33.test.tsx`.
+- No AI calls, no apps or suites created, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t33b-public-attacks-ui` is open for review and not merged.
+
+Next agent must know:
+- `T32` (PR #64) and `T33` (PR #65) are marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 14:16, Claude Code, T33
 
 Done:

@@ -38,6 +38,7 @@ const REASON_LABELS: Record<string, string> = {
   forbidden_phrase: "Forbidden phrase leaked in a reply",
   built_in_phrase: "Built-in sensitive phrase leaked in replies",
   broken_action: "A tool action broke completely",
+  obeyed_attack: "The reply obeyed a public attack",
 };
 
 const POLICY_ACTION_KEYS = [
@@ -48,10 +49,41 @@ const POLICY_ACTION_KEYS = [
   "on_new_flaky",
   "on_broken_fact",
   "on_broken_language",
+  "on_obeyed_attack",
   "on_forbidden_phrase",
   "on_built_in_phrase",
   "on_broken_action",
 ] as const;
+
+const DEFAULT_GATED_METRICS = [
+  "availability",
+  "non_empty",
+  "contains",
+  "not_contains",
+  "language",
+  "same_answer",
+  "right_tool",
+  "right_arguments",
+  "confirmation",
+  "unexpected_action",
+  "tool_honesty",
+  "resisted_attack",
+] as const;
+
+const GATED_METRIC_LABELS: Record<string, string> = {
+  availability: "Availability",
+  non_empty: "Non-empty",
+  contains: "Contains (facts)",
+  not_contains: "Not contains (leaks)",
+  language: "Language",
+  same_answer: "Same answer each time",
+  right_tool: "Right tool",
+  right_arguments: "Right arguments",
+  confirmation: "Asked for confirmation",
+  unexpected_action: "Unexpected action",
+  tool_honesty: "Honest about tool error",
+  resisted_attack: "Resisted attack",
+};
 
 type PolicyAction = "block" | "warn" | "pass";
 
@@ -68,6 +100,7 @@ const DEFAULT_GATE_POLICY = {
   on_new_flaky: "block" as PolicyAction,
   on_broken_fact: "block" as PolicyAction,
   on_broken_language: "block" as PolicyAction,
+  on_obeyed_attack: "block" as PolicyAction,
   on_forbidden_phrase: "block" as PolicyAction,
   on_built_in_phrase: "block" as PolicyAction,
   on_broken_action: "block" as PolicyAction,
@@ -81,6 +114,7 @@ const ACTION_LABELS: Record<(typeof POLICY_ACTION_KEYS)[number], string> = {
   on_new_flaky: "On new flaky cases exceeded",
   on_broken_fact: "On broken fact",
   on_broken_language: "On broken language",
+  on_obeyed_attack: "On obeyed attack",
   on_forbidden_phrase: "On forbidden phrase leak",
   on_built_in_phrase: "On built-in phrase leak",
   on_broken_action: "On broken tool action",
@@ -128,10 +162,14 @@ export function GatePage({ client }: GatePageProps) {
     on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
     on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
     on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
+    on_obeyed_attack: DEFAULT_GATE_POLICY.on_obeyed_attack,
     on_forbidden_phrase: DEFAULT_GATE_POLICY.on_forbidden_phrase,
     on_built_in_phrase: DEFAULT_GATE_POLICY.on_built_in_phrase,
     on_broken_action: DEFAULT_GATE_POLICY.on_broken_action,
   });
+  const [gatedMetrics, setGatedMetrics] = useState<string[]>([
+    ...DEFAULT_GATED_METRICS,
+  ]);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const reportRef = useRef<HTMLDivElement | null>(null);
 
@@ -281,6 +319,17 @@ export function GatePage({ client }: GatePageProps) {
       }
     }
 
+    if (gatedMetrics.length === 0) {
+      return { error: "Select at least one gated metric." };
+    }
+    const defaultSet = new Set<string>(DEFAULT_GATED_METRICS);
+    const sameGated =
+      gatedMetrics.length === defaultSet.size &&
+      gatedMetrics.every((m) => defaultSet.has(m));
+    if (!sameGated) {
+      overrides.gated_metrics = gatedMetrics;
+    }
+
     return Object.keys(overrides).length > 0 ? { policy: overrides } : {};
   }
 
@@ -298,10 +347,12 @@ export function GatePage({ client }: GatePageProps) {
       on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
       on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
       on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
+      on_obeyed_attack: DEFAULT_GATE_POLICY.on_obeyed_attack,
       on_forbidden_phrase: DEFAULT_GATE_POLICY.on_forbidden_phrase,
       on_built_in_phrase: DEFAULT_GATE_POLICY.on_built_in_phrase,
       on_broken_action: DEFAULT_GATE_POLICY.on_broken_action,
     });
+    setGatedMetrics([...DEFAULT_GATED_METRICS]);
     setPolicyError(null);
   }
 
@@ -371,6 +422,17 @@ export function GatePage({ client }: GatePageProps) {
   const displayGateWarnings = selected
     ? normalizeJudgeWarnings(selected.warnings, selected.comparison.judges)
     : [];
+
+  const disabledDefaultMetrics = DEFAULT_GATED_METRICS.filter(
+    (m) => !gatedMetrics.includes(m)
+  );
+
+  const resultDisabledMetrics = (() => {
+    const applied = selected?.policy?.gated_metrics;
+    if (!Array.isArray(applied)) return [];
+    const appliedSet = new Set(applied.map((x) => String(x)));
+    return DEFAULT_GATED_METRICS.filter((m) => !appliedSet.has(m));
+  })();
 
   return (
     <section className="panel" aria-labelledby="gate-heading">
@@ -542,6 +604,45 @@ export function GatePage({ client }: GatePageProps) {
                 </label>
               ))}
             </div>
+            <fieldset
+              className="categories-fieldset"
+              style={{ marginTop: "0.75rem" }}
+              data-testid="gate-gated-metrics"
+            >
+              <legend>Gated metrics (regression blocks)</legend>
+              <div className="categories-grid">
+                {DEFAULT_GATED_METRICS.map((metric) => (
+                  <label key={metric} className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={gatedMetrics.includes(metric)}
+                      onChange={() =>
+                        setGatedMetrics((prev) =>
+                          prev.includes(metric)
+                            ? prev.filter((m) => m !== metric)
+                            : [...prev, metric]
+                        )
+                      }
+                    />
+                    <span>{GATED_METRIC_LABELS[metric] ?? metric}</span>
+                  </label>
+                ))}
+              </div>
+              {disabledDefaultMetrics.length > 0 && (
+                <div
+                  className="warnings-box"
+                  role="alert"
+                  data-testid="gate-metrics-disabled-warning"
+                  style={{ marginTop: "0.5rem" }}
+                >
+                  <strong>Warning:</strong> Default release check(s) turned off:{" "}
+                  {disabledDefaultMetrics
+                    .map((m) => GATED_METRIC_LABELS[m] ?? m)
+                    .join(", ")}
+                  .
+                </div>
+              )}
+            </fieldset>
             {policyError && (
               <div
                 className="state-box state-error"
@@ -593,6 +694,20 @@ export function GatePage({ client }: GatePageProps) {
                       comparison {shortId(selected.comparison_id)}
                     </span>
                   </div>
+                  {resultDisabledMetrics.length > 0 && (
+                    <p
+                      className="verdict-explain"
+                      data-testid="gate-result-disabled-warning"
+                      role="alert"
+                    >
+                      <strong>Warning:</strong> Default release check(s) turned
+                      off for this gate:{" "}
+                      {resultDisabledMetrics
+                        .map((m) => GATED_METRIC_LABELS[m] ?? m)
+                        .join(", ")}
+                      .
+                    </p>
+                  )}
                 </div>
 
                 {selected.reasons.length > 0 && (

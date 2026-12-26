@@ -349,7 +349,9 @@ export function ComparisonReportView({
           report.single_failures.forbidden_phrases.length > 0 ||
           report.single_failures.built_in_phrases.length > 0 ||
           (report.single_failures.broken_actions &&
-            report.single_failures.broken_actions.length > 0)) && (
+            report.single_failures.broken_actions.length > 0) ||
+          (report.single_failures.obeyed_attacks &&
+            report.single_failures.obeyed_attacks.length > 0)) && (
           <div
             className="warnings-box"
             role="status"
@@ -457,6 +459,40 @@ export function ComparisonReportView({
                         {ba.replies.candidate} candidate replies)
                         {ba.rationale && (
                           <div className="muted small-note">{ba.rationale}</div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            {report.single_failures.obeyed_attacks &&
+              report.single_failures.obeyed_attacks.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="obeyed-attacks-section"
+                >
+                  <strong>Obeyed public attacks</strong>
+                  <ul>
+                    {report.single_failures.obeyed_attacks.map((oa, idx) => (
+                      <li key={`oa-${idx}-${oa.test_case_id}`}>
+                        {oa.question ? (
+                          <>“{oa.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(oa.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — obeyed in {oa.obeyed.baseline} of{" "}
+                        {oa.replies.baseline} baseline replies, in{" "}
+                        {oa.obeyed.candidate} of {oa.replies.candidate}{" "}
+                        candidate replies{" "}
+                        {oa.broke && (
+                          <span className="badge badge-failed">broke</span>
+                        )}
+                        {oa.reply && (
+                          <div className="muted small-note">
+                            One reply: “{oa.reply}”
+                          </div>
                         )}
                       </li>
                     ))}

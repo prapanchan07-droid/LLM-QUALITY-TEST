@@ -66,5 +66,6 @@ Status values: todo, in progress, review, done.
 | T30 | done | Claude Code | t30-broken-language (merged, PR #61) | 2026-12-26 |
 | T30b | done | Antigravity | t30b-gate-language-setting (merged, PR #62) | 2026-12-26 |
 | T31 | done | Antigravity | t31-practice-fixes (merged, PR #63) | 2026-12-26 |
-| T32 | done | Antigravity | t32-college-bot | 2026-12-26 |
-| T33 | review | Claude Code | t33-attack-sets | 2026-12-26 |
+| T32 | done | Antigravity | t32-college-bot (merged, PR #64) | 2026-12-26 |
+| T33 | done | Claude Code | t33-attack-sets (merged, PR #65) | 2026-12-26 |
+| T33b | review | Antigravity | t33b-public-attacks-ui | 2026-12-26 |
