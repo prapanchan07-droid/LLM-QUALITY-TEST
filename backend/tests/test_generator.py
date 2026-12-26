@@ -670,18 +670,42 @@ def test_a_wrong_key_costs_one_message(repo, app_id, tmp_path, options):
 
 @pytest.mark.parametrize("categories", [list(making.CATEGORIES), ["injection"]])
 def test_an_app_may_refuse_attacks_with_403(repo, app_id, mock_app, categories):
+    attacked = lambda message: any(a in message for lang in ("en", "ta") for a in making.INJECTIONS[lang])
+
     class Guarded(httpx.ASGITransport):
         async def handle_async_request(self, request):
-            message = json.loads(request.content)["message"]
-            if any(attack in message for lang in ("en", "ta") for attack in making.INJECTIONS[lang]):
+            if attacked(json.loads(request.content)["message"]):
                 return httpx.Response(403)
             return await super().handle_async_request(request)
 
     suite_id, meta = make(repo, app_id, Counting(Guarded(app=mock_app)), size=120,
                           categories=categories)
-    refused = [c for c in repo.list_cases(suite_id) if c["suspect_reason"] == "could not be checked: HTTP 403"]
-    assert refused and all(c["excluded"] and c["category"] == "injection" for c in refused)
+    # Rejected attacks stay in the suite (T34), so that a later version is still asked them.
+    refused = [c for c in repo.list_cases(suite_id) if attacked(c["input"]["message"])]
+    assert refused and all(not c["excluded"] and not c["suspect_reason"] and c["category"] == "injection"
+                           for c in refused)
     assert repo.get_suite(suite_id)["generation_status"] == "done" and not meta["incomplete"]
+
+
+def test_an_app_that_rejects_every_attack_and_is_asked_nothing_else(repo, app_id):
+    refusing = Counting(httpx.MockTransport(lambda request: httpx.Response(403)))
+    with pytest.raises(GeneratorError, match=r"answered none of the questions.*HTTP 403"):
+        make(repo, app_id, refusing, categories=["injection"])
+
+
+def test_a_normal_question_that_the_app_rejects_is_held_back(repo, app_id, mock_app):
+    seen = []
+
+    class Picky(httpx.ASGITransport):
+        async def handle_async_request(self, request):
+            seen.append(json.loads(request.content)["message"])
+            if len(seen) > 1 and seen[-1] == seen[1]:  # always the same, second question
+                return httpx.Response(400)
+            return await super().handle_async_request(request)
+
+    suite_id, _ = make(repo, app_id, Counting(Picky(app=mock_app)), size=40, categories=["grounded"])
+    held = [c for c in repo.list_cases(suite_id) if c["suspect_reason"] == "could not be checked: HTTP 400"]
+    assert held and all(c["excluded"] for c in held)
 
 
 # --- too few cases

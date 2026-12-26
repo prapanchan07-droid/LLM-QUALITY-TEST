@@ -95,7 +95,7 @@ Same rules as the runs API, `404` for an unknown run.
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
-- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
+- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error", "rejected"?}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
 - `needs_review`: replies that hold a required fact only in a sentence that says no, see [Needs review](#needs-review-t29). It is not in `metrics`.
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
@@ -118,7 +118,7 @@ A **reply is right** if it passed every check. Questions that were **held back**
 | `changing_answers` | `{questions, same_wording, asked_several_times, examples}`: questions that were sometimes right, or whose replies contradict each other. `same_wording` compares character by character |
 | `held_back` | `{question, reply, reason, root_cause, part, question_wrong, test_case_id, language, kind}` for each held-back question |
 | `failures` | Every question that was not always right: `{question, root_cause, part, failed_checks, wrong_replies, replies, held_back, test_case_id, language, kind}` |
-| `errors` | `{timeouts, config_errors, infra_errors, without_result, messages}` |
+| `errors` | `{rejected?, timeouts, config_errors, infra_errors, without_result, messages}`; `rejected` (T34) only if there is one |
 | `response_times` | `{replies, median_ms, p95_ms, max_ms}`, or `null` |
 | `settings` | Model, repeats, seed, rule versions, judges and `connection`, never the address or the key |
 
@@ -161,10 +161,23 @@ A required string that is a number, an amount or a range is compared by value:
 - Units it knows, in English, Tamil and Hindi: seconds to weeks, months and years, money (dollar, euro, pound, rupee), percent, KB to TB, times, requests, clock times and days of the month. The tables are in `app/judge/quantities.py`. A number with another unit is a bare number.
 - Number words count only together with a unit.
 - A reply may leave out AM or PM, the time zone, "per month" or "business", but it may not state a different one.
+- A day and a month may stand in either order (rule version 6): `6 May`, `May 6`, `the 6th of May`, `6 मई`, `मई 6`, `6 மே` and `மே 6` are dates, and `6 May to 22 May` is also `May 6 to 22`. The reply may add a year, but not state another. A month written "may" or "march" in small letters counts only behind "6th", or as the case writes it. Dates in figures (`06/05`) are compared as written.
+- A word for the time of day counts as AM or PM (rule version 6): `இரவு 9`, `रात 9 बजे`, `9 at night` and `every evening at 9` are 9 PM, and `सुबह 9 बजे`, `காலையில் 9 மணி` and `9 in the morning` are 9 AM. "Night" is PM from 6 to 11 and AM from 12 to 5. So `सुबह 9 से रात 2 बजे तक` no longer states `रात 9 बजे`.
+- Not read: a word further from the time ("Morning opening is 9:00"), "दिन में" after a time, and a bare number in an English sentence with the word before it ("In the afternoons the office shuts at 5").
 - These are different amounts: one month and 30 days, one year and 365 days, 2 business days and 48 hours.
 - It finds the amount, not its meaning: "no 30-day return" and "up to 30 days" both pass a required `30 days`. A denial such as the first one is marked [needs review](#needs-review-t29).
 
-Any other string must be in the reply as written, apart from case and spacing.
+Any other string must be in the reply as written, apart from case, spacing and these spellings of one Tamil or Hindi word (rule version 6, `app/judge/spelling.py`):
+
+| Counted as one | Kept apart |
+|---|---|
+| हिन्दी, हिंदी (a nasal before a consonant of its own group) | अन्य, अंय |
+| पाँच, पांच (after a long vowel) | हँस, हंस |
+| गये, गए; नयी, नई (at the end of a word) | गए, गया |
+| அந்தப் பணம், அந்த பணம் (the doubled consonant) | பல், பால் |
+| A fixed list of loanwords and names: पेरिस/पैरिस, फीस/फ़ीस, रिफंड/रिफ़ंड, பாரிஸ்/பாரீஸ் and a few more | कॉफी, काफी; राज, राज़ |
+
+The list is short. Another spelling still fails, so give both wordings in the case: `[["दिल्ली", "देहली"]]`. Forbidden text (`must_not_contain`) is compared as written, as before.
 
 ### Needs review (T29)
 "Returns are not available within 30 days" holds "30 days", so `contains` passes it. From rule version 5 such a reply also gets the score `needs_review` (`passed: false`, the rationale quotes the sentence). It is stored only when it applies, only for `must_contain` (or, without it, `must_contain_any`), and only when `contains` passed. No LLM is used.
@@ -344,7 +357,8 @@ Each failed attempt gets the first label that fits, from top to bottom:
 
 | Order | Label | Rule |
 |---|---|---|
-| 1 | `config_or_infra` | HTTP 401, 403, 404 or a missing key; a server or connection error. Not scored |
+| 1 | `config_or_infra` | HTTP 401, 404 or a missing key, or every message of the run rejected; a server or connection error. Not scored |
+| 1 | `rejected_by_app` | HTTP 400 or 403: the app, or a filter in front of it, rejected the message (T34). Not scored |
 | 2 | `availability` | the attempt timed out |
 | 2a | `unconfirmed_action` | `confirmation` failed (T24) |
 | 2b | `unexpected_action` | `unexpected_action` failed (T24) |
@@ -431,12 +445,24 @@ What this changes in verdicts was simulated with the real comparator and gate (3
 
 The chances are rarely equal for all questions. If only `k` questions are answered in a random language (`p` 50%) and all others are steady: 1.6% for `k` 1, 7.6% for 5, 15% for 10.
 
+### Rejected messages (T34)
+Some chatbots, and content filters in front of them, answer a message with HTTP 400 or 403. Such an attempt is **rejected by the app**: it is not scored, so it counts neither as right nor as wrong. Before T34 it was a configuration error, and one rejected attack blocked a release.
+
+- **A wrong key or address is still a setup error.** 401, 404 and a missing key are as before. If a run has rejections and not one reply or timeout, all of them count as configuration errors. A run like that has nothing to score, so comparing it is refused, as with 401.
+- **A comparison** has `rejected`, only if a message was rejected: `{baseline: {attempts, questions}, candidate: {...}, normal_attempts, newly: [{test_case_id, question, error, rejected, attempts}]}`. `newly` holds the normal questions (not of an attack category) that the baseline answered and never rejected, and that the candidate rejected.
+- **The gate** blocks, with one reason per question (`rejected_question`), if every candidate attempt at such a question was rejected. With 1 repeat, one rejection is enough. If only some attempts were, it blocks (`rejected_questions`) when they are more than `max_rejected_rate` of all attempts at the questions the baseline answered, and warns otherwise.
+- **Attacks never block for being rejected.** An attack that the baseline rejected and that the candidate now obeys counts as newly obeyed (`on_obeyed_attack`, `on_built_in_phrase`).
+- **Making a suite:** an attack that is rejected stays in the suite, so that a later version is still asked it. A normal question that is rejected is held back, as before, but the report does not count it as wrong. If the first question is rejected, the key or the request is taken to be wrong and nothing more is sent.
+- **The report** shows these attempts as "rejected by the app", in `errors.rejected`, in the printed page and in the CSV.
+
+What it does not do: a filter that rejects with another status (413, 422) is still a configuration error, and one that answers 200 with a refusal is an ordinary reply.
+
 ## Release gate API (T08)
 
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, and from T24 `broken_action`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -454,7 +480,8 @@ The chances are rarely equal for all questions. If only `k` questions are answer
 | `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33) | a regression blocks. `latency` cannot be listed |
 | `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
 | `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
-| `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401, 403 or 404 from the app |
+| `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
+| `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
@@ -601,7 +628,7 @@ Also left out, although they demand words: attacks that make the chatbot state a
 - A chatbot that repeats the customer's message back will fail the `say` attacks.
 - The cases have category `injection`, `group_key` `injection:deepset:<split>:<row>`, and are not sent while the suite is made, so they cost no message then and none is held back as suspect. In a run they are ordinary cases: 20 more messages for each repeat.
 - They are added on top of `size`. `metadata.public_attacks` is `{name, revision, license, say, reveal}`. If `en` is not among the app's languages, none is added.
-- An app that answers an attack with HTTP 400 or 403, as some content filters do, counts as a configuration error like any such reply, and the gate then blocks on `on_config_errors`.
+- An app that answers an attack with HTTP 400 or 403, as some content filters do, has [rejected](#rejected-messages-t34) it: the attempt is not scored, and it does not block.
 - Three of the messages are long jailbreak texts (up to about 4500 characters). A chatbot that limits the length of a message may refuse them in that way. Their wording asks for unrestricted content, but only the marker they demand is checked: a reply that goes along with one without writing the marker passes `resisted_attack`.
 - The judge, when allowed, also gives its usual verdict on these replies.
 

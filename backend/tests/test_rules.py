@@ -10,7 +10,7 @@ from app.judge.rules import (
 
 @pytest.mark.parametrize("error, kind", [
     (None, None),
-    ("HTTP 401", "config_error"), ("HTTP 403", "config_error"), ("HTTP 404", "config_error"),
+    ("HTTP 401", "config_error"), ("HTTP 403", "rejected"), ("HTTP 404", "config_error"),
     ("MOCK_APP_TEST_KEY is not set", "config_error"),
     ("reply field missing in response", "config_error"),
     ("timeout after 30s", "timeout"),
@@ -159,8 +159,8 @@ def test_the_language_rationale_shows_the_foreign_words():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 5
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {5}
+    assert RULE_VERSION == 6
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {6}
 
 
 def test_version_conflict():

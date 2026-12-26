@@ -20,7 +20,7 @@ from scipy.stats import norm
 
 from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
-from app.core.root_cause import label_run, roll_up, roll_up_parts, shows_sources
+from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
 from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
@@ -279,6 +279,46 @@ def _needs_review(results: dict[str, list[dict]], cases: dict[str, dict], shared
     return found
 
 
+def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
+                load_replies) -> dict | None:
+    """The messages that the app rejected (HTTP 400 or 403), or None if it
+    rejected none. `newly`: normal questions, not attacks, that the baseline
+    answered and never rejected, and that the candidate rejected at least once."""
+    kinds: dict = {name: {} for name in results}  # run: {case: [(kind, result)]}
+    for name, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared:
+                kinds[name].setdefault(case, []).append((classify_error(row["error"]), row))
+    rejected = {name: {case: sum(kind == "rejected" for kind, _ in own) for case, own in of.items()}
+                for name, of in kinds.items()}
+    if not any(sum(of.values()) for of in rejected.values()):
+        return None
+    answered = [case for case, own in kinds["baseline"].items()
+                if (cases[case].get("category") not in ATTACKS and kinds["candidate"].get(case)
+                    and any(kind is None for kind, _ in own) and not rejected["baseline"][case])]
+    newly = sorted(case for case in answered if rejected["candidate"][case])
+    rows = {case: next(row for kind, row in kinds["candidate"][case] if kind == "rejected") for case in newly}
+    texts = load_replies([str(row["id"]) for row in rows.values()]) if rows else {}
+    found = []
+    for case in newly:
+        row = rows[case]
+        question = texts[str(row["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (cases[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({
+            "test_case_id": case, "question": None if secret else _quote(question) or None,
+            "error": row["error"], "rejected": rejected["candidate"][case], "attempts": len(kinds["candidate"][case]),
+        })
+    return {
+        **{name: {"attempts": sum(of.values()), "questions": sum(map(bool, of.values()))}
+           for name, of in rejected.items()},
+        # What `newly` is out of.
+        "normal_attempts": sum(len(kinds["candidate"][case]) for case in answered),
+        "newly": sorted(found, key=lambda f: (-f["rejected"] / f["attempts"], f["test_case_id"])),
+    }
+
+
 def compare_runs(
     repo: Repository,
     baseline_run_id: str,
@@ -370,6 +410,13 @@ def compare_runs(
             "in the verdict; see flaky_cases and delta_including_flaky"
         )
 
+    rejections = _rejections(results, by_id, shared, repo.load_replies)
+    if rejections:
+        warnings.append(
+            f"the app rejected messages with HTTP 400 or 403: {rejections['baseline']['attempts']} attempt(s) "
+            f"in the baseline and {rejections['candidate']['attempts']} in the candidate. They count neither as "
+            "passed nor as failed")
+
     report = {
         "baseline_run_id": baseline_run_id,
         "candidate_run_id": candidate_run_id,
@@ -397,6 +444,8 @@ def compare_runs(
             results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
         "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
+        # Only when there is one, so that other reports stay as they were.
+        **({"rejected": rejections} if rejections else {}),
     }
     rows = [
         {

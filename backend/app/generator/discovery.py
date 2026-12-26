@@ -88,7 +88,7 @@ async def discover(send: Callable[[dict], Awaitable[AdapterResponse]], most: int
     replies = [await talk.ask(OPENERS[0])]  # alone: with a wrong key, nothing else is sent
     if talk.stopped:
         raise NotSent(talk.stopped)
-    if classify_error(talk.error) == "config_error":
+    if classify_error(talk.error) in ("config_error", "rejected"):
         raise not_accepted(talk.error)
     replies.append(await talk.ask(OPENERS[1]))
     if not any(replies):

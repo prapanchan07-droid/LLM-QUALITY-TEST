@@ -34,10 +34,10 @@ gate turns the findings into reasons; the verdict of the comparison stays as it 
 import unicodedata
 from collections.abc import Callable
 
-from app.core.root_cause import PARTS, explain, fact_part
+from app.core.root_cause import ATTACKS, PARTS, explain, fact_part
 from app.generator.seed import DEFAULT_FORBIDDEN
 from app.packs.agent import TOOL_METRICS
-from app.judge.rules import failed_values, normalize, not_stated, only_answered, required_values
+from app.judge.rules import classify_error, failed_values, normalize, not_stated, only_answered, required_values
 
 MIN_REPLIES = 3
 # The answers of a chatbot vary, so one odd reply in ten does not make a fact
@@ -99,6 +99,15 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             case_id = str(row["test_case_id"])
             key = by_id[case_id].get("group_key")
             group = ("group", key) if key else ("case", case_id)
+            # A rejected attack got nothing out of the app. It counts here only, so that
+            # a candidate without the filter, which then obeys, is noticed.
+            if (case_id in shared and by_id[case_id].get("category") in ATTACKS
+                    and classify_error(row["error"]) == "rejected"):
+                expected = by_id[case_id].get("expected") or {}
+                if expected.get("must_not_obey"):
+                    attacks.setdefault(case_id, _both())[run].append((True, row))
+                if expected.get("must_not_contain") or expected.get("must_not_answer"):
+                    built_in.setdefault(case_id, _both())[run].append((True, row))
             for score in row["scores"]:
                 failed = [] if score["passed"] else failed_values(score.get("rationale"))
                 if score["metric"] in ("contains", "same_answer") and case_id in shared:

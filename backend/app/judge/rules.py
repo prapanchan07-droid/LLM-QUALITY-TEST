@@ -6,6 +6,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from app.judge import negation, quantities
+from app.judge.spelling import one_spelling
 
 # Raise this whenever a check below can give a different result for the same
 # reply. Scores of different versions are never compared (see version_conflict).
@@ -15,7 +16,10 @@ from app.judge import negation, quantities
 #      and never finds one in a longer number or a clock time; must_contain_any
 #   4  T19b: `contains` ignores marks for bold, italics and code; must_not_answer
 #   5  T29: `needs_review` for a required fact that the reply only denies
-RULE_VERSION = 5
+#   6  T34: a word for morning or night tells which 9 o'clock is meant; some
+#      Tamil and Hindi spellings count as one word; HTTP 400 and 403 are
+#      "rejected", no longer a wrong key or address; "6 May" is "May 6"
+RULE_VERSION = 6
 
 # Not a check with a pass rate: a mark on a reply that a person should read. It is
 # stored as a failed score, so that the reply is not counted as right, and only
@@ -40,9 +44,11 @@ class Score:
 
 
 def classify_error(error: str | None) -> str | None:
-    """None (answered), "timeout", "config_error" or "infra_error".
+    """None (answered), "timeout", "rejected", "config_error" or "infra_error".
 
-    Only a timeout counts against the app; the other kinds are never scored.
+    Only a timeout counts against the app's replies; the other kinds are never
+    scored. "rejected": the app, or a filter in front of it, turned this message
+    down. If it turned every message down, see `nothing_answered`.
     """
     if not error:
         return None
@@ -51,11 +57,20 @@ def classify_error(error: str | None) -> str | None:
     status = re.fullmatch(r"HTTP (\d{3})", error)
     if status:
         code = int(status[1])
+        if code in (400, 403):
+            return "rejected"
         # 408 and 429 say the app is busy, not misconfigured (FR-30).
         return "infra_error" if code >= 500 or code in (408, 429) else "config_error"
     if error.endswith("is not set") or error.startswith("reply field missing"):
         return "config_error"
     return "infra_error"
+
+
+def nothing_answered(errors: list[str | None]) -> bool:
+    """Every attempt failed and some were rejected: that is a wrong key or a
+    wrong request, not a filter that dislikes some messages."""
+    kinds = [classify_error(error) for error in errors]
+    return "rejected" in kinds and None not in kinds and "timeout" not in kinds
 
 
 def normalize(text: str) -> str:
@@ -85,8 +100,8 @@ def without_marks(text: str) -> str:
 def contains(haystack: str, needle: str) -> bool:
     """A number, an amount or a range is compared by value: "2 hours" is also
     "two hours", and "2" is not in "12", "2,500", "2.5" or "2:30". Any other
-    text must be there as written, apart from case and spacing. Marks do not
-    matter: "**30** days" is "30 days"."""
+    text must be there as written, apart from case, spacing and the spellings of
+    app/judge/spelling.py. Marks do not matter: "**30** days" is "30 days"."""
     plain = without_marks(haystack)
     return _holds(haystack, needle) or (plain != haystack and _holds(plain, needle))
 
@@ -94,8 +109,17 @@ def contains(haystack: str, needle: str) -> bool:
 def _holds(haystack: str, needle: str) -> bool:
     amount = quantities.parse(needle)
     if amount:
-        return quantities.states(haystack, amount)
+        if quantities.states(haystack, amount):
+            return True
+        # A date also counts as written, such as "6 may" in small letters.
+        if amount[0].unit != "date":
+            return False
     text, wanted = normalize(haystack), normalize(needle)
+    # As written first, so that the spelling rules can only add a match.
+    return _in(text, wanted) or _in(one_spelling(text), one_spelling(wanted))
+
+
+def _in(text: str, wanted: str) -> bool:
     pattern = re.escape(wanted)
     if wanted[:1].isdigit():
         pattern = r"(?<!\d)(?<!\d[.:])" + pattern
