@@ -20,6 +20,7 @@ class FakeRepository:
         self.jobs = {}  # {(kind, target_id): beat_at}
         self.usage = {}  # {app_id: [day, sent, next_at]}
         self.facts, self.drafts = {}, {}
+        self.app_keys = {}
         self.today, self.now = 0, 0.0  # a test moves them on
         self._beats = itertools.count()
         self.status_history: list[str] = []
@@ -55,6 +56,16 @@ class FakeRepository:
             return run and self._app_behind("app_version", run["app_version_id"])
         row = (self.versions if kind == "app_version" else self.suites).get(target_id)
         return row and self.apps.get(row["app_id"])
+
+    def set_app_key(self, app_id, nonce, ciphertext):
+        self.app_keys[app_id] = {"nonce": nonce, "ciphertext": ciphertext,
+                                 "updated_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
+
+    def get_app_key(self, app_id):
+        return self.app_keys.get(app_id)
+
+    def delete_app_key(self, app_id):
+        self.app_keys.pop(app_id, None)
 
     def owner_of(self, kind, target_id):
         row = self.gates.get(target_id) if kind == "gate" else self._app_behind(kind, target_id)

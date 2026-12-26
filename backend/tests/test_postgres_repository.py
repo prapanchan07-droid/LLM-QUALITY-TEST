@@ -1071,3 +1071,21 @@ def test_owners_and_what_a_list_shows(repo):
         assert made[None][kind] in operator and not operator & {made[anna][kind], made[ben][kind]}, kind
         assert {m[kind] for m in made.values()} <= ids(None), kind
     assert {r["id"] for r in repo.list_runs(made[anna]["suite"], scope=Scope(ben, False))} == set()
+
+
+def test_the_key_of_an_app(repo):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", None, {})
+    assert repo.get_app_key(app) is None
+    repo.set_app_key(app, b"n" * 12, b"first")
+    repo.set_app_key(app, b"m" * 12, bytes(range(256)))
+    stored = repo.get_app_key(app)
+    assert (bytes(stored["nonce"]), bytes(stored["ciphertext"])) == (b"m" * 12, bytes(range(256)))
+    assert stored["updated_at"] and "ciphertext" not in repo.get_app(app)
+    with db.connection() as conn:
+        assert conn.execute("select relrowsecurity from pg_class where relname = 'app_keys'").fetchone()[0]
+    repo.delete_app_key(app)
+    assert repo.get_app_key(app) is None
+    repo.set_app_key(app, b"n" * 12, b"again")
+    with db.connection() as conn:
+        conn.execute("delete from apps where id = %s", (app,))
+    assert repo.get_app_key(app) is None

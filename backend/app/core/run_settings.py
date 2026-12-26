@@ -14,7 +14,6 @@ from os.path import commonprefix
 from typing import Any
 
 from app.adapters.http_chat import REDACTED, scrub
-from app.adapters.keys import app_key
 from app.adapters.settings import connection
 
 # How fast to send, and an address: not a part of what the app is asked, so a
@@ -33,11 +32,11 @@ def _fingerprint(address: str) -> str:
     return hashlib.sha256(address.encode()).hexdigest()[:12]
 
 
-def snapshot(app: dict) -> dict:
-    """What to store with a run that starts now, defaults included."""
+def snapshot(app: dict, key: str | None) -> dict:
+    """What to store with a run that starts now, defaults included. `key`: the
+    app's, so that it is not stored with them."""
     own = connection(app).model_dump(mode="json", exclude={"health_url"})
-    key = app_key(app) or ""
-    return {ADDRESS: _fingerprint(app["endpoint_url"]), **scrub(own, key)}
+    return {ADDRESS: _fingerprint(app["endpoint_url"]), **scrub(own, key or "")}
 
 
 def without_address(stored: dict | None) -> dict | None:

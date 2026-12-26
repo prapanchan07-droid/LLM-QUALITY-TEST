@@ -24,6 +24,7 @@ from app.adapters.keys import app_key, restricted
 from app.core.run_settings import snapshot
 from app.core.runner import build_adapter
 from app.judge.rules import classify_error
+from fake_repo import FakeRepository
 from test_access import ANNA, OWNER, as_admin, as_user, repo, sign_in, things  # noqa: F401
 
 SECRET = "server-test-key-abcdefgh-123456"
@@ -232,16 +233,17 @@ def app_of(owner):
 
 
 def test_only_the_operators_apps_read_a_variable(sign_in):
+    repo_ = FakeRepository()
     for owner in (None, OWNER):
-        assert not restricted(app_of(owner)) and app_key(app_of(owner)) == SECRET
+        assert not restricted(app_of(owner)) and app_key(repo_, app_of(owner)) == SECRET
         assert not build_adapter(app_of(owner)).public_only
     theirs = app_of(ANNA)
-    assert restricted(theirs) and app_key(theirs) is None
+    assert restricted(theirs) and app_key(repo_, theirs) is None
     one = build_adapter(theirs)
     assert one.public_only and one.auth_env_var is None and one.read_key() is None
     response = asyncio.run(one.send({"message": "hello"}))
     assert classify_error(response.error) == "config_error" and SECRET not in response.error
-    assert SECRET not in json.dumps(snapshot(theirs))
+    assert SECRET not in json.dumps(snapshot(theirs, app_key(repo_, theirs)))
 
 
 def test_without_an_operator_id_every_owned_app_is_restricted(monkeypatch):
