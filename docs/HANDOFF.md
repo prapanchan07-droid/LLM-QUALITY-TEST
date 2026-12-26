@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-26, Claude Code, T43 (conversations: options only)
+
+Done:
+- `docs/CONVERSATIONS.md` has the options and a recommendation; question 26 in `docs/QUESTIONS.md`.
+
+Not done / known issues:
+- Nothing is built until the user decides.
+
+Requests to other agent:
+- None yet.
+
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
 Done:
