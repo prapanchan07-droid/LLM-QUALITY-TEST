@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-26 19:40, Claude Code, T35 (sign-in, part 1 of 3)
+## 2026-12-26 18:53, Claude Code, T35 (sign-in, part 1 of 3)
 
 Done:
 - Sign-in with Supabase tokens, off until `QE_SUPABASE_URL` is set (`app/api/auth.py`). We store no passwords.
