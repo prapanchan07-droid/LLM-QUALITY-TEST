@@ -1156,3 +1156,33 @@ def test_no_more_runs_at_once_than_allowed(repo):
     assert repo.get_run(done)["status"] == "completed"
     repo.set_run_status(third, "failed", "x")
     assert repo.restart_run(done, owner_id=owner, max_active=2)
+
+
+def test_held_out_cases_and_final_checks_are_left_out(repo):
+    app = an_app(repo, 0)
+    version = repo.create_version(app, "v1", None)
+    case = lambda message, held: {"category": "c", "input": {"message": message, "language": "en"},
+                                  "expected": {"held_out": True} if held else {}, "excluded": held}
+    suite = repo.create_suite(app, "s", "generated", [case("seen", False), case("hidden", True),
+                                                      {**case("suspect", False), "excluded": True}])
+    messages = lambda cases: sorted(c["input"]["message"] for c in cases)
+    assert messages(repo.list_cases(suite)) == ["seen", "suspect"]
+    assert messages(repo.list_cases(suite, held_out=True)) == ["hidden"]
+    assert len(repo.list_cases(suite, held_out=None)) == 3
+    for excluded, expected in ((None, ["seen", "suspect"]), (True, ["suspect"]), (False, ["seen"])):
+        total, rows = repo.page_cases(suite, excluded, 10, 0)
+        assert (total, messages(rows)) == (len(expected), expected)
+    (listed,) = repo.list_suites(app)
+    assert (listed["included"], listed["excluded"], listed["held_out"]) == (1, 1, 1)
+    hidden = repo.list_cases(suite, held_out=True)[0]["id"]
+    assert repo.set_question_wrong(suite, hidden, True) is None
+
+    fields = {"app_version_id": version, "suite_id": suite, "status": "completed"}
+    plain = repo.create_run({**fields, "config": {"repeats": 1}})
+    no_config = repo.create_run(fields)
+    final = repo.create_run({**fields, "config": {"repeats": 1, "final_check": {"baseline": None, "policy": {}}}})
+    assert {r["id"] for r in repo.list_runs(suite_id=suite)} == {plain, no_config}
+    assert [r["id"] for r in repo.list_runs(suite_id=suite, final=True)] == [final]
+    assert len(repo.load_runs([plain])["cases"][suite]) == 2
+    assert [c["id"] for c in repo.load_runs([final])["cases"][suite]] == [hidden]
+    assert messages(repo.load_report(plain)["cases"]) == ["seen", "suspect"]

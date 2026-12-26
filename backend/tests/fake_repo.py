@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
 from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyRuns
+from app.core.marks import is_final, is_held_out
 from app.core.root_cause import ON_SOURCES
 
 
@@ -129,7 +130,8 @@ class FakeRepository:
                               "name", "generation_status")
         for suite in suites:
             held = [bool(c.get("excluded")) for c in self.list_cases(suite["id"])]
-            suite.update(included=held.count(False), excluded=held.count(True))
+            suite.update(included=held.count(False), excluded=held.count(True),
+                         held_out=len(self.list_cases(suite["id"], held_out=True)))
         return suites
 
     @staticmethod
@@ -172,8 +174,9 @@ class FakeRepository:
     def find_suite(self, app_id, name):
         return self._find(self.suites, app_id=app_id, name=name)
 
-    def list_cases(self, suite_id):
-        return [c for c in self.cases.values() if c["suite_id"] == suite_id]
+    def list_cases(self, suite_id, held_out=False):
+        return [c for c in self.cases.values() if c["suite_id"] == suite_id
+                and (held_out is None or is_held_out(c) == held_out)]
 
     def create_run(self, fields, owner_id=None, max_active=None):
         self._require_room(owner_id, max_active)
@@ -247,10 +250,10 @@ class FakeRepository:
     def list_results(self, run_id):
         return [r for r in list(self.results.values()) if r["run_id"] == run_id]
 
-    def list_runs(self, suite_id=None, limit=None, scope=None):
+    def list_runs(self, suite_id=None, limit=None, scope=None, final=False):
         runs = [
             r for r in reversed(self.runs.values())
-            if (suite_id is None or r["suite_id"] == suite_id)
+            if (suite_id is None or r["suite_id"] == suite_id) and is_final(r) == final
             and (scope is None or self._shown(scope, self._app_behind("run", r["id"])))
         ]
         return [self._named(r) for r in runs[:limit]]
@@ -272,7 +275,7 @@ class FakeRepository:
             if run is None:
                 continue
             loaded["runs"][run_id] = run
-            loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"])
+            loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"], held_out=is_final(run))
             loaded["results"][run_id] = self._scored(run)
         return loaded
 
@@ -322,7 +325,7 @@ class FakeRepository:
 
     def set_question_wrong(self, suite_id, case_id, wrong):
         case = self.cases.get(case_id)
-        if case is None or case["suite_id"] != suite_id or not case.get("excluded"):
+        if case is None or case["suite_id"] != suite_id or not case.get("excluded") or is_held_out(case):
             return None
         case["question_wrong"] = wrong
         return self._case(case)
