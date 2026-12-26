@@ -1,6 +1,7 @@
 # Template, started by hand only. Copy it and point it at your own deployment.
 # It needs a QE platform API reachable from the runner (not 127.0.0.1) and the
-# repository secret QE_ADMIN_KEY.
+# repository secret QE_ADMIN_KEY. A hosted platform needs sign-in set up (docs/API.md):
+# without it, it serves its own computer only.
 name: Release gate (example)
 
 on:

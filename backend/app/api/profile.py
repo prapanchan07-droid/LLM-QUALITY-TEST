@@ -10,6 +10,8 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.api.access import AI_FOR_OPERATOR
+from app.api.auth import Caller, current_caller
 from app.api.routes import get_adapter_factory, get_repository, require_app
 from app.core.allowance import estimate
 from app.core.repository import Repository
@@ -140,12 +142,15 @@ def post_draft(
     background: BackgroundTasks,
     repo: Repository = Depends(get_repository),
     factory: AdapterFactory = Depends(get_adapter_factory),
+    caller: Caller = Depends(current_caller),
 ) -> dict:
     """The documents are read at once, so a file that cannot be used is a 422. The
     rest happens in the background: GET the profile to see its status."""
     app = require_app(repo, app_id)
     given = body.documents or body.system_prompt.strip() or body.tools
     material = _or_422(_material, body) if given else None
+    if (material is None or material.llm_calls) and not caller.operator:
+        raise HTTPException(403, AI_FOR_OPERATOR)
     if (material is None or material.llm_calls) and not body.allow_external_llm:
         raise HTTPException(422, EXTERNAL_LLM)
     messages = 0 if given else body.max_messages

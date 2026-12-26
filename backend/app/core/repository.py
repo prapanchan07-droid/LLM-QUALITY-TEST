@@ -4,6 +4,7 @@ use an in-memory fake."""
 import functools
 import logging
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -22,6 +23,26 @@ logger = logging.getLogger(__name__)
 
 class DuplicateError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Whose things a list shows."""
+
+    user_id: str
+    unowned: bool  # also those without an owner: the operator's
+
+    def where(self, column: str) -> tuple[str, tuple]:
+        unowned = f" or {column} is null" if self.unowned else ""
+        return f"({column} = %s{unowned})", (self.user_id,)
+
+
+def _scoped(scope: Scope | None, column: str) -> tuple[str, tuple]:
+    """A where clause, or nothing: without sign-in no query names an owner."""
+    if scope is None:
+        return "", ()
+    condition, params = scope.where(column)
+    return f"where {condition} ", params
 
 
 def _retry_dropped(method):
@@ -50,11 +71,12 @@ def _retry_dropped(method):
 
 class Repository(Protocol):
     def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict,
-                   daily_limit: int | None = None) -> str: ...
+                   daily_limit: int | None = None, owner_id: str | None = None) -> str: ...
+    def owner_of(self, kind: str, target_id: str) -> dict | None: ...
     def update_app(self, app_id: str, fields: dict) -> None: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
-    def list_apps(self, limit: int) -> list[dict]: ...
+    def list_apps(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
     def messages_today(self, app_id: str) -> int: ...
     def add_messages(self, app_id: str, count: int) -> None: ...
     def claim_messages(self, app_id: str, wanted: int, default_limit: int | None,
@@ -79,7 +101,8 @@ class Repository(Protocol):
     def add_result(self, fields: dict) -> str: ...
     def stored_attempts(self, run_id: str) -> set[tuple[str, int]]: ...
     def list_results(self, run_id: str) -> list[dict]: ...
-    def list_runs(self, suite_id: str | None = None, limit: int | None = None) -> list[dict]: ...
+    def list_runs(self, suite_id: str | None = None, limit: int | None = None,
+                  scope: Scope | None = None) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
     def load_runs(self, run_ids: list[str]) -> dict: ...
     def load_report(self, run_id: str) -> dict | None: ...
@@ -93,10 +116,11 @@ class Repository(Protocol):
     def list_scores(self, run_id: str) -> list[dict]: ...
     def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
     def get_comparison(self, comparison_id: str) -> dict | None: ...
-    def list_comparisons(self, limit: int) -> list[dict]: ...
-    def create_gate(self, comparison_set: dict, verdict: str, reasons: list) -> dict: ...
+    def list_comparisons(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
+    def create_gate(self, comparison_set: dict, verdict: str, reasons: list,
+                    owner_id: str | None = None) -> dict: ...
     def get_gate(self, gate_id: str) -> dict | None: ...
-    def list_gates(self, limit: int) -> list[dict]: ...
+    def list_gates(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
     def renew_job(self, kind: str, target_id: str) -> None: ...
     def list_jobs(self) -> list[dict]: ...
     def fail_job(self, kind: str, target_id: str, beat_at: datetime, reason: str) -> bool: ...
@@ -245,6 +269,19 @@ def _plain(row: dict | None) -> dict | None:
     return {k: str(v) if isinstance(v, uuid.UUID) else v for k, v in row.items()}
 
 
+# The owner of a thing: that of its app. See app/api/access.py.
+_APP_OF_VERSION = "join app_versions v on v.id = r.app_version_id join apps a on a.id = v.app_id "
+_OWNER = {
+    "app": "select owner_id from apps where id = %s",
+    "app_version": "select a.owner_id from app_versions v join apps a on a.id = v.app_id where v.id = %s",
+    "suite": "select a.owner_id from test_suites s join apps a on a.id = s.app_id where s.id = %s",
+    "run": f"select a.owner_id from runs r {_APP_OF_VERSION}where r.id = %s",
+    "comparison": ("select a.owner_id from comparison_reports c join runs r on r.id = c.run_a_id "
+                   f"{_APP_OF_VERSION}where c.id = %s"),
+    "gate": "select owner_id from gate_verdicts where id = %s",
+}
+
+
 class PostgresRepository:
     @_retry_dropped
     def _all(self, sql: str, params: tuple = ()) -> list[dict]:
@@ -270,11 +307,16 @@ class PostgresRepository:
         except UniqueViolation:
             raise DuplicateError(table) from None
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None):
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None):
         return self._insert("apps", {
             "name": name, "endpoint_url": endpoint_url,
             "auth_env_var": auth_env_var, "profile": profile, "daily_limit": daily_limit,
+            **({"owner_id": owner_id} if owner_id else {}),
         })
+
+    def owner_of(self, kind, target_id):
+        """{"owner_id"}, or None if there is no such thing."""
+        return self._one(_OWNER[kind], (target_id,))
 
     @_retry_dropped
     def update_app(self, app_id, fields):
@@ -325,11 +367,12 @@ class PostgresRepository:
             "select * from apps where name = %s order by created_at limit 1", (name,)
         )
 
-    def list_apps(self, limit):
+    def list_apps(self, limit, scope=None):
         """Newest first. Named columns: nothing about the app's key."""
+        where, params = _scoped(scope, "owner_id")
         return self._all(
-            "select id, name, created_at from apps order by created_at desc, id desc limit %s",
-            (limit,),
+            f"select id, name, created_at from apps {where}order by created_at desc, id desc limit %s",
+            (*params, limit),
         )
 
     def list_versions(self, app_id):
@@ -500,9 +543,15 @@ class PostgresRepository:
             (run_id,),
         )
 
-    def list_runs(self, suite_id=None, limit=None):
+    def list_runs(self, suite_id=None, limit=None, scope=None):
         """Newest first. `limit null` in Postgres means no limit."""
-        where, params = ("where r.suite_id = %s", (suite_id,)) if suite_id else ("", ())
+        conditions, params = [], ()
+        if suite_id:
+            conditions, params = ["r.suite_id = %s"], (suite_id,)
+        if scope:
+            condition, more = scope.where("a.owner_id")
+            conditions, params = [*conditions, condition], (*params, *more)
+        where = f"where {' and '.join(conditions)}" if conditions else ""
         return self._all(
             f"{_RUNS.format(_LISTED)}{where} order by r.created_at desc, r.id desc limit %s",
             (*params, limit),
@@ -697,14 +746,15 @@ class PostgresRepository:
         row = self._one(_ONE_COMPARISON, (comparison_id,))
         return self._comparison(row) if row else None
 
-    def list_comparisons(self, limit):
+    def list_comparisons(self, limit, scope=None):
         """Newest first, without the reports: those are most of the data."""
+        where, params = _scoped(scope, "a.owner_id")
         rows = self._all(
             "select c.id, c.created_at, c.run_a_id as baseline_run_id, "
             f"c.run_b_id as candidate_run_id, c.verdict, {_NAMES} from comparison_reports c"
             + _named("c.run_a_id", "c.run_b_id")
-            + "order by c.created_at desc, c.id desc limit %s",
-            (limit,),
+            + f"{where}order by c.created_at desc, c.id desc limit %s",
+            (*params, limit),
         )
         return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
 
@@ -715,16 +765,17 @@ class PostgresRepository:
             "verdict": row["verdict"], "reasons": row["reasons"], **row["comparison_set"],
         }
 
-    def create_gate(self, comparison_set, verdict, reasons):
-        return self._create_gate(str(uuid.uuid4()), comparison_set, verdict, reasons)
+    def create_gate(self, comparison_set, verdict, reasons, owner_id=None):
+        return self._create_gate(str(uuid.uuid4()), comparison_set, verdict, reasons, owner_id)
 
     @_retry_dropped
-    def _create_gate(self, gate_id, comparison_set, verdict, reasons):
+    def _create_gate(self, gate_id, comparison_set, verdict, reasons, owner_id):
+        row = {"id": gate_id, "comparison_set": Jsonb(comparison_set), "verdict": verdict,
+               "reasons": Jsonb(reasons), **({"owner_id": owner_id} if owner_id else {})}
         with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             stored = cur.execute(
-                "insert into gate_verdicts (id, comparison_set, verdict, reasons) "
-                "values (%s, %s, %s, %s) on conflict (id) do nothing returning *",
-                (gate_id, Jsonb(comparison_set), verdict, Jsonb(reasons)),
+                f"insert into gate_verdicts ({', '.join(row)}) values ({', '.join(['%s'] * len(row))}) "
+                "on conflict (id) do nothing returning *", tuple(row.values()),
             ).fetchone()
             if stored is None:
                 stored = cur.execute(
@@ -736,8 +787,9 @@ class PostgresRepository:
         row = self._one("select * from gate_verdicts where id = %s", (gate_id,))
         return self._gate(row) if row else None
 
-    def list_gates(self, limit):
+    def list_gates(self, limit, scope=None):
         """Newest first, without reasons, policy and warnings."""
+        where, params = _scoped(scope, "g.owner_id")
         ids = {name: f"(g.comparison_set->>'{name}')::uuid"
                for name in ("comparison_id", "baseline_run_id", "candidate_run_id")}
         rows = self._all(
@@ -745,8 +797,8 @@ class PostgresRepository:
             + ", ".join(f"{value} as {name}" for name, value in ids.items())
             + f", {_NAMES} from gate_verdicts g"
             + _named(ids["baseline_run_id"], ids["candidate_run_id"])
-            + "order by g.created_at desc, g.id desc limit %s",
-            (limit,),
+            + f"{where}order by g.created_at desc, g.id desc limit %s",
+            (*params, limit),
         )
         return [{**r, "created_at": r["created_at"].isoformat()} for r in rows]
 

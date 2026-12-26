@@ -37,11 +37,33 @@ class FakeRepository:
             (r for r in list(table.values()) if all(r[k] == v for k, v in match.items())), None
         )
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None):
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None):
         return self._add(self.apps, dict(
             name=name, endpoint_url=endpoint_url, auth_env_var=auth_env_var,
-            profile=profile, daily_limit=daily_limit,
+            profile=profile, daily_limit=daily_limit, owner_id=owner_id,
         ))
+
+    def _app_behind(self, kind, target_id):
+        """The app that a thing belongs to, or None."""
+        if kind == "app":
+            return self.apps.get(target_id)
+        if kind == "comparison":
+            report = self.reports.get(target_id)
+            return report and self._app_behind("run", report["baseline_run_id"])
+        if kind == "run":
+            run = self.runs.get(target_id)
+            return run and self._app_behind("app_version", run["app_version_id"])
+        row = (self.versions if kind == "app_version" else self.suites).get(target_id)
+        return row and self.apps.get(row["app_id"])
+
+    def owner_of(self, kind, target_id):
+        row = self.gates.get(target_id) if kind == "gate" else self._app_behind(kind, target_id)
+        return None if row is None else {"owner_id": row.get("owner_id")}
+
+    @staticmethod
+    def _shown(scope, row):
+        owner = (row or {}).get("owner_id")
+        return scope is None or (scope.unowned if owner is None else owner == scope.user_id)
 
     def update_app(self, app_id, fields):
         app = self.apps[app_id]
@@ -77,8 +99,8 @@ class FakeRepository:
         """Newest first, as the SQL does, with the named fields only."""
         return [{f: r.get(f) for f in ("id", *fields, "created_at")} for r in reversed(list(rows))]
 
-    def list_apps(self, limit):
-        return self._listed(self.apps.values(), "name")[:limit]
+    def list_apps(self, limit, scope=None):
+        return self._listed((a for a in self.apps.values() if self._shown(scope, a)), "name")[:limit]
 
     def list_versions(self, app_id):
         return self._listed((v for v in self.versions.values() if v["app_id"] == app_id),
@@ -197,10 +219,11 @@ class FakeRepository:
     def list_results(self, run_id):
         return [r for r in list(self.results.values()) if r["run_id"] == run_id]
 
-    def list_runs(self, suite_id=None, limit=None):
+    def list_runs(self, suite_id=None, limit=None, scope=None):
         runs = [
             r for r in reversed(self.runs.values())
-            if suite_id is None or r["suite_id"] == suite_id
+            if (suite_id is None or r["suite_id"] == suite_id)
+            and (scope is None or self._shown(scope, self._app_behind("run", r["id"])))
         ]
         return [self._named(r) for r in runs[:limit]]
 
@@ -301,23 +324,26 @@ class FakeRepository:
     def get_comparison(self, comparison_id):
         return self.reports.get(comparison_id)
 
-    def list_comparisons(self, limit):
-        return list(reversed(self.reports.values()))[:limit]
+    def list_comparisons(self, limit, scope=None):
+        return [r for r in reversed(self.reports.values())
+                if scope is None or self._shown(scope, self._app_behind("comparison", r["id"]))][:limit]
 
-    def create_gate(self, comparison_set, verdict, reasons):
+    def create_gate(self, comparison_set, verdict, reasons, owner_id=None):
         created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.gates))
         gate_id = self._add(self.gates, {
             "created_at": created.isoformat(), "verdict": verdict,
-            "reasons": reasons, **comparison_set,
+            "reasons": reasons, "owner_id": owner_id, **comparison_set,
         })
         return self.get_gate(gate_id)
 
     def get_gate(self, gate_id):
-        return self.gates.get(gate_id)
+        gate = self.gates.get(gate_id)
+        return gate and {k: v for k, v in gate.items() if k != "owner_id"}
 
-    def list_gates(self, limit):
-        gates = list(reversed(self.gates.values()))[:limit]
-        return [{**{n: self.reports[g["comparison_id"]][n] for n in NAMES}, **g} for g in gates]
+    def list_gates(self, limit, scope=None):
+        gates = [g for g in reversed(self.gates.values()) if self._shown(scope, g)][:limit]
+        return [{**{n: self.reports[g["comparison_id"]][n] for n in NAMES}, **self.get_gate(g["id"])}
+                for g in gates]
 
     def list_facts(self, app_id):
         return [copy.deepcopy(f) for f in self.facts.values() if f["app_id"] == app_id]

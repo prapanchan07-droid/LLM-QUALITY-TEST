@@ -1,6 +1,7 @@
 """API for apps, versions, runs, scores, comparisons and the release gate.
 
-Authentication is in app/api/auth.py and covers every route."""
+Authentication is in app/api/auth.py and covers every route. With sign-in, app/api/access.py
+checks every id that a request names; the lists here are limited to the caller's own."""
 
 import asyncio
 from uuid import UUID
@@ -12,6 +13,7 @@ from app.adapters.base import NotSent
 from app.adapters.connection_check import result, try_out
 from app.adapters.http_chat import check_auth_env_var, scrub
 from app.adapters.settings import changed, connection
+from app.api.auth import Caller, current_caller
 from app.config import get_secret
 from app.core.allowance import counted, estimate, limits
 from app.core.comparator import (
@@ -101,7 +103,8 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
 
 
 @router.post("/apps", status_code=201)
-def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
+def post_app(body: AppIn, repo: Repository = Depends(get_repository),
+             caller: Caller = Depends(current_caller)) -> dict:
     try:
         profile = new_profile(body.profile)
     except GeneratorError as exc:
@@ -109,17 +112,19 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
     if profile.get("http"):
         profile["http"] = _checked_settings({}, profile["http"], body.auth_env_var)
     app_id = repo.create_app(
-        body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit
+        body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
+        owner_id=caller.user_id,
     )
     return {"id": app_id}
 
 
 @router.get("/apps")
 def get_apps(
-    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
     """Names only: neither the address nor anything about the app's key."""
-    return repo.list_apps(limit)
+    return repo.list_apps(limit, caller.scope)
 
 
 def require_app(repo: Repository, app_id: UUID) -> dict:
@@ -332,9 +337,10 @@ def _counted(counts: dict) -> dict:
 
 @router.get("/runs")
 def get_runs(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    runs = repo.list_runs(limit=limit)
+    runs = repo.list_runs(limit=limit, scope=caller.scope)
     counts = repo.count_results([r["id"] for r in runs])
     return [{**{f: r[f] for f in LIST_FIELDS}, **_counted(counts[r["id"]])} for r in runs]
 
@@ -471,9 +477,11 @@ def post_comparison(
 
 @router.get("/comparisons")
 def get_comparisons(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    return [{f: c[f] for f in COMPARISON_FIELDS} for c in repo.list_comparisons(limit)]
+    rows = repo.list_comparisons(limit, caller.scope)
+    return [{f: c[f] for f in COMPARISON_FIELDS} for c in rows]
 
 
 @router.get("/comparisons/{comparison_id}")
@@ -504,7 +512,8 @@ def _with_comparison(gate: dict, comparison: dict | None) -> dict:
 
 
 @router.post("/gate", status_code=201)
-def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
+def post_gate(body: GateIn, repo: Repository = Depends(get_repository),
+              caller: Caller = Depends(current_caller)) -> dict:
     try:
         policy = make_policy(body.policy)
         report = compare_runs(
@@ -522,15 +531,16 @@ def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
         "candidate_run_id": report["candidate_run_id"],
         "policy": policy,
         "warnings": result["warnings"],
-    }, result["verdict"], result["reasons"])
+    }, result["verdict"], result["reasons"], owner_id=caller.user_id)
     return _with_comparison(gate, report)
 
 
 @router.get("/gate")
 def get_gates(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    return [{f: g[f] for f in GATE_FIELDS} for g in repo.list_gates(limit)]
+    return [{f: g[f] for f in GATE_FIELDS} for g in repo.list_gates(limit, caller.scope)]
 
 
 @router.get("/gate/{gate_id}")
@@ -572,8 +582,11 @@ def post_generate(
     background: BackgroundTasks,
     repo: Repository = Depends(get_repository),
     factory: AdapterFactory = Depends(get_adapter_factory),
+    caller: Caller = Depends(current_caller),
 ) -> dict:
     fields = body.model_dump(exclude={"name"}, exclude_none=True)
+    if not caller.operator:  # templates only: no AI for other users
+        fields.update(use_llm=False, allow_external_llm=False)
     options = Options(**fields)
     if repo.get_app(str(app_id)) is None:
         raise HTTPException(404, "app not found")

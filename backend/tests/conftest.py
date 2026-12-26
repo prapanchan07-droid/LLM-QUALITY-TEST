@@ -9,10 +9,11 @@ _connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
 
 @pytest.fixture(autouse=True)
 def no_admin_key(monkeypatch):
-    """No key, whatever .env says, and TestClient counts as this machine.
-    test_auth.py puts the real loopback check back."""
-    monkeypatch.setenv("QE_ADMIN_KEY", "")
-    monkeypatch.setattr(auth, "is_loopback", lambda host: True)
+    """No key and no sign-in, whatever .env says, and TestClient counts as this
+    machine. test_auth.py puts the real check back."""
+    for name in ("QE_ADMIN_KEY", "QE_SUPABASE_URL", "QE_SUPABASE_JWT_SECRET", "QE_OPERATOR_ID"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(auth, "from_this_computer", lambda host, headers: True)
 
 
 @pytest.fixture(autouse=True)

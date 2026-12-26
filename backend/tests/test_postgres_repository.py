@@ -34,7 +34,7 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.report import build_report, result_rows
-from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
@@ -1036,3 +1036,38 @@ def test_a_report_from_the_database(repo):
     assert repo.set_question_wrong(other, held["test_case_id"], True) is None
     assert build_report(repo.load_report(run))["headline"]["questions"]["total"] == 10
     assert repo.load_report(str(uuid.uuid4())) is None
+
+
+def test_owners_and_what_a_list_shows(repo):
+    anna, ben = str(uuid.uuid4()), str(uuid.uuid4())
+    made = {}
+    for owner in (anna, ben, None):
+        app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {}, owner_id=owner)
+        version = repo.create_version(app, "v1", None)
+        suite = repo.create_suite(app, "suite", "base", [
+            {"category": "c", "input": {"message": "hello", "language": "en"}, "expected": {"non_empty": True}}])
+        run = run_suite_with_mock(repo, version, suite)
+        evaluate_run(repo, run, use_judge=False)
+        report = compare_runs(repo, run, run)
+        gate = repo.create_gate({"comparison_id": report["id"], "baseline_run_id": run,
+                                 "candidate_run_id": run}, "pass", [], owner_id=owner)
+        made[owner] = {"app": app, "app_version": version, "suite": suite, "run": run,
+                       "comparison": report["id"], "gate": gate["id"]}
+        assert "owner_id" not in gate and "owner_id" not in repo.get_gate(gate["id"])
+
+    for owner, ids in made.items():
+        for kind, target in ids.items():
+            assert repo.owner_of(kind, target) == {"owner_id": owner}, kind
+    for kind in made[anna]:
+        assert repo.owner_of(kind, str(uuid.uuid4())) is None
+
+    lists = {"app": repo.list_apps, "comparison": repo.list_comparisons, "gate": repo.list_gates,
+             "run": lambda limit, scope=None: repo.list_runs(limit=limit, scope=scope)}
+    for kind, listed in lists.items():
+        ids = lambda scope: {row["id"] for row in listed(1000, scope=scope)}
+        assert ids(Scope(anna, False)) == {made[anna][kind]}, kind
+        assert ids(Scope(ben, False)) == {made[ben][kind]}, kind
+        operator = ids(Scope(str(uuid.uuid4()), True))
+        assert made[None][kind] in operator and not operator & {made[anna][kind], made[ben][kind]}, kind
+        assert {m[kind] for m in made.values()} <= ids(None), kind
+    assert {r["id"] for r in repo.list_runs(made[anna]["suite"], scope=Scope(ben, False))} == set()

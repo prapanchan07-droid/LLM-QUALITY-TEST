@@ -339,7 +339,7 @@ def test_a_lost_connection_is_a_503_not_a_500():
     from psycopg import OperationalError
 
     class Lost(FakeRepository):
-        def list_apps(self, limit):
+        def list_apps(self, limit, scope=None):
             raise OperationalError(SECRET)
 
     response = client(Lost()).get("/apps")
