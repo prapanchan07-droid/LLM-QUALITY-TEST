@@ -23,6 +23,8 @@ All tables except `jobs`, `app_usage` and `profile_drafts` have `id uuid` (prima
 
 **Owners (014, T35).** `apps` and `gate_verdicts` have `owner_id uuid` (nullable): the id of a Supabase user, without a foreign key. Null means the operator's. An app of another user has no `auth_env_var` (T36). Versions, suites, runs, results and comparisons belong to the owner of their app. The API limits this in its own code, because it connects as the table owner and row level security does not apply to it.
 
+**Keys (015, T37).** `app_keys`: app_id uuid (primary key, -> apps, on delete cascade), nonce bytea, ciphertext bytea, updated_at. The app's key encrypted with AES-256-GCM; the app id is the associated data, and the master key (`QE_MASTER_KEY`) is never in the database. Row level security on, no policies. No `id` or `created_at`.
+
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
 
 `comparison_reports.report.root_causes` (T12a) holds `baseline`, `candidate` and `change` (failed cases per label), `grew_most`, and `cases` with a `root_cause` for every failed case. Labels: `empty_reply`, `leaked_instruction`, `off_topic_answer` (from T19b), `wrong_language`, `missing_fact`, `unsteady_answer` (from T18), `unsupported_claim`, `availability`, `other`, `config_or_infra`. The rules are in `docs/API.md`. They are computed from `scores`, `results.error` and `test_cases.category`, so no migration was needed. Older reports do not have the key; comparing the same runs again adds it.
