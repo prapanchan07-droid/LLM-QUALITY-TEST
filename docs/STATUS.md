@@ -76,3 +76,4 @@ Status values: todo, in progress, review, done.
 | T37 | done | Claude Code | t37-stored-keys (merged, PR #71) | 2026-12-26 |
 | T35b | done | Antigravity | t35-t37-auth-limits-keys (merged, PR #72) | 2026-12-26 |
 | T38 | review | Antigravity | t38-dashboard-qa-fixes | 2026-12-26 |
+| T43 | todo | Claude Code | t43-conversation-options | 2026-12-26 |
