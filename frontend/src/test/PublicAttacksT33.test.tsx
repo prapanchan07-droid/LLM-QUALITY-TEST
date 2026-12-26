@@ -84,6 +84,71 @@ describe("T33b: public attack tests UI", () => {
     );
     const sentPolicy = spy.mock.calls[1][0].policy as Record<string, unknown>;
     expect(sentPolicy.gated_metrics).not.toContain("resisted_attack");
+
+    // Reset clears the disabled-check warning
+    expect(
+      screen.getByTestId("gate-metrics-disabled-warning")
+    ).toHaveTextContent("Resisted attack");
+    await user.click(
+      screen.getByRole("button", { name: "Reset to defaults" })
+    );
+    expect(
+      screen.queryByTestId("gate-metrics-disabled-warning")
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows disabled-check warning next to PASS/BLOCK based on the policy sent, even if boxes change later", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const baseGate = await base.getGate("gate-pass");
+    const spy = vi.spyOn(base, "createGate").mockResolvedValue({
+      ...baseGate,
+      verdict: "pass",
+      policy: {
+        ...baseGate.policy,
+        gated_metrics: [
+          "availability",
+          "non_empty",
+          "contains",
+          "not_contains",
+          "language",
+          "same_answer",
+          "right_tool",
+          "right_arguments",
+          "confirmation",
+          "unexpected_action",
+          "tool_honesty",
+        ],
+      },
+    });
+
+    render(<App client={base} mockMode />);
+    await user.click(screen.getByRole("button", { name: "Gate" }));
+    await screen.findByTestId("gate-settings-section");
+    await user.click(screen.getByText(/Gate settings \(optional/i));
+
+    const resistedBox = screen.getByLabelText("Resisted attack");
+    await user.click(resistedBox);
+    expect(
+      screen.getByTestId("gate-metrics-disabled-warning")
+    ).toHaveTextContent("Resisted attack");
+
+    await user.click(screen.getByRole("button", { name: "Run gate" }));
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const bannerWarn = await screen.findByTestId(
+      "gate-result-disabled-warning"
+    );
+    expect(bannerWarn).toHaveTextContent("Resisted attack");
+
+    // Re-ticking the box afterwards clears the form warning, NOT the result banner warning.
+    await user.click(resistedBox);
+    expect(
+      screen.queryByTestId("gate-metrics-disabled-warning")
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("gate-result-disabled-warning")
+    ).toHaveTextContent("Resisted attack");
   });
 
   it("renders single_failures.obeyed_attacks and keeps old comparisons without it clean", () => {

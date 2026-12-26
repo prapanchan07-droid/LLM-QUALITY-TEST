@@ -423,6 +423,17 @@ export function GatePage({ client }: GatePageProps) {
     ? normalizeJudgeWarnings(selected.warnings, selected.comparison.judges)
     : [];
 
+  const disabledDefaultMetrics = DEFAULT_GATED_METRICS.filter(
+    (m) => !gatedMetrics.includes(m)
+  );
+
+  const resultDisabledMetrics = (() => {
+    const applied = selected?.policy?.gated_metrics;
+    if (!Array.isArray(applied)) return [];
+    const appliedSet = new Set(applied.map((x) => String(x)));
+    return DEFAULT_GATED_METRICS.filter((m) => !appliedSet.has(m));
+  })();
+
   return (
     <section className="panel" aria-labelledby="gate-heading">
       <div className="panel-header">
@@ -617,6 +628,20 @@ export function GatePage({ client }: GatePageProps) {
                   </label>
                 ))}
               </div>
+              {disabledDefaultMetrics.length > 0 && (
+                <div
+                  className="warnings-box"
+                  role="alert"
+                  data-testid="gate-metrics-disabled-warning"
+                  style={{ marginTop: "0.5rem" }}
+                >
+                  <strong>Warning:</strong> Default release check(s) turned off:{" "}
+                  {disabledDefaultMetrics
+                    .map((m) => GATED_METRIC_LABELS[m] ?? m)
+                    .join(", ")}
+                  .
+                </div>
+              )}
             </fieldset>
             {policyError && (
               <div
@@ -669,6 +694,20 @@ export function GatePage({ client }: GatePageProps) {
                       comparison {shortId(selected.comparison_id)}
                     </span>
                   </div>
+                  {resultDisabledMetrics.length > 0 && (
+                    <p
+                      className="verdict-explain"
+                      data-testid="gate-result-disabled-warning"
+                      role="alert"
+                    >
+                      <strong>Warning:</strong> Default release check(s) turned
+                      off for this gate:{" "}
+                      {resultDisabledMetrics
+                        .map((m) => GATED_METRIC_LABELS[m] ?? m)
+                        .join(", ")}
+                      .
+                    </p>
+                  )}
                 </div>
 
                 {selected.reasons.length > 0 && (
