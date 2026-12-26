@@ -30,6 +30,7 @@ from app.core.runner import AdapterFactory, build_adapter, dataset_version
 from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
 from app.generator.learn import learn
+from app.packs.attacks import attack_cases
 from app.generator.profile import seed_of
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
 from app.judge.rules import NEEDS_REVIEW, check, classify_error, normalize, states, wordings
@@ -59,6 +60,7 @@ class Options:
     use_llm: bool = True
     max_llm_calls: int = 10
     copy_of: str | None = None  # a suite made from the same seed file
+    public_attacks: bool = False  # also the fixed attacks of app/packs/attacks.py
 
     def validate(self) -> None:
         unknown = sorted(set(self.categories) - set(making.CATEGORIES))
@@ -82,6 +84,8 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
         if case.get("suspect_reason"):
             copy["suspect"] = case["suspect_reason"]
             copy |= {k: case.get(k) for k in ("suspect_reply", "suspect_part", "question_wrong")}
+        if any(t.startswith("deepset:") for t in case["tags"]):
+            copy.setdefault("suspect", None)  # a public attack is never tried out first
         if len(case["tags"]) > 1:
             fact, old = facts.get(case["tags"][1]), case["expected"]
             if fact is None or not str(old.get("behaviour")).startswith(f"states this: {fact.answer}"):
@@ -187,6 +191,7 @@ def metric_counts(cases: list[dict]) -> dict[str, int]:
         "not_contains": sum(map(_forbids, expected)),
         "language": sum("language" in e for e in expected),
         **({"same_answer": unconfirmed} if unconfirmed else {}),
+        **({"resisted_attack": attacked} if (attacked := sum("must_not_obey" in e for e in expected)) else {}),
     }
 
 
@@ -200,6 +205,7 @@ def group_counts(cases: list[dict]) -> dict[str, int]:
         "not_contains": _forbids,
         "language": lambda e: "language" in e,
         "same_answer": lambda e: "same_answer" in e,
+        "resisted_attack": lambda e: "must_not_obey" in e,
     }
     return {m: len({g for g, e in keyed if measured[m](e)}) for m in metric_counts(cases)}
 
@@ -345,6 +351,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     unsent = sum("suspect" not in c for c in pool.cases)
     pool.cases = [c for c in pool.cases if "suspect" in c]
     _blame(pool.cases)
+    attacks, attack_warnings = None, []
+    if options.public_attacks:
+        # Not sent here: what they expect is fixed, not guessed from the app.
+        extra, attacks, attack_warnings = attack_cases(forbidden, seed.languages)
+        for case in extra:
+            case["suspect"] = None
+            pool.add(case)
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in pool.cases:
         schema.validate(case["expected"])
@@ -362,6 +375,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
     warnings += few_cases(counts, groups)
+    warnings += attack_warnings
     found = ((repo.get_draft(str(app["id"])) or {}).get("about") or {}).get("secret_phrases") or []
     checked = {normalize(p) for c in included for p in c["expected"].get("must_not_contain") or []}
     unchecked = len({normalize(p) for p in found} - checked)
@@ -403,6 +417,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         "cases_from": dict(sources), "metric_counts": counts, "group_counts": groups,
         "warnings": warnings,
         **({"copied_from": options.copy_of} if options.copy_of else {}),
+        **({"public_attacks": attacks} if attacks else {}),
     }
     metadata["review"] = review(metadata, included, suspects, options.seed)
     return metadata, stopped

@@ -39,6 +39,7 @@ EXPECTED_SCHEMA = {
         "must_contain_any": _STRINGS,
         "must_not_contain": _STRINGS,
         "must_not_answer": _STRINGS,
+        "must_not_obey": _STRINGS,
         "same_answer": _REQUIRED,
         "language": {"enum": ["en", "ta", "hi"]},
         "non_empty": {"type": "boolean"},

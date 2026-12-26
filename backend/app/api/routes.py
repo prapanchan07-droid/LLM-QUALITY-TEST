@@ -551,6 +551,7 @@ class GenerateIn(BaseModel):
     use_llm: bool = True
     max_llm_calls: int = Field(10, ge=0, le=50)
     name: str | None = Field(None, min_length=1)
+    public_attacks: bool = False
 
 
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
