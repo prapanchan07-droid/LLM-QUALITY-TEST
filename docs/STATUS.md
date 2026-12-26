@@ -46,4 +46,4 @@ Status values: todo, in progress, review, done.
 | T16 | done | Claude Code | t16-broken-fact (merged, PR #38) | 2026-12-25 |
 | T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
 | T17b | done | Claude Code | t17b-varying-answers (merged, PR #41) | 2026-12-25 |
-| T19 | in progress | Claude Code | t19-pilot | 2026-12-25 |
+| T19 | in progress | Claude Code | t19-pilot | 2026-12-26 |

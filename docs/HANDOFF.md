@@ -2,6 +2,21 @@
 
 Newest first.
 
+## 2026-12-26 09:51, Claude Code, T19 (day 2 of 3)
+
+Done: day 2 of the pilot, three runs of 60 replies. All 180 were read. Details are in `docs/PILOT.md`.
+
+| Against the model's own day 1 | Model 1, unchanged | Model 2, 45 days instead of 30 | Model 3, English only |
+|---|---|---|---|
+| Replies that passed all checks | 53 of 60 | 42 of 60 | 39 of 60 |
+| Gate | pass | block (wrong fact, inconclusive) | block (inconclusive only) |
+
+- The checks were right about all 180 replies.
+- Model 3 is blocked, but the gate does not say that anything got worse, although no Tamil or Hindi question was answered in its language. Question 23 proposes a rule. Nothing was changed.
+- The new rules (version 4) give the same verdicts.
+
+Next: day 3 on 27 December. The notes for day 1 below still apply.
+
 ## 2026-12-25 04:15, Claude Code, T19 (day 1 of 3)
 
 Done: a chatbot on three real AI models was tested, with one prompt. The report is `docs/PILOT.md`. All 180 replies were read.
