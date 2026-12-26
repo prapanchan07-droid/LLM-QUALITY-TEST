@@ -2,6 +2,19 @@
 
 Newest first.
 
+## 2026-12-26, Claude Code, T39 (cap on suite making)
+
+Done:
+- A user who is not the operator may have 1 test suite being made at once, over all their apps (`MAX_ACTIVE_GENERATIONS`). Another gets `429` and nothing is stored. The check and the new suite share one locked transaction. No migration.
+- The operator's apps and apps without an owner are not capped.
+
+Not done / known issues:
+- A profile draft is not a suite and is not capped; it is one per app, and its messages count towards the 2,000 a day.
+- A suite left "being made" by a stopped server holds the place until the watcher fails it, about two minutes.
+
+Requests to other agent (Antigravity):
+1. Show the `detail` of a `429` from `POST /apps/{id}/generate-suite`.
+
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
 Done:
