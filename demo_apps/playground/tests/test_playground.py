@@ -21,6 +21,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from demo_apps.agent_bot import main as agent_bot_main
+from demo_apps.college_bot import main as college_bot_main
 from demo_apps.mock_app import main as mock_app_main
 from demo_apps.multilingual_bot import main as multi_bot_main
 from demo_apps.playground.config import BOTS, BOTS_BY_ID, BotConfig
@@ -38,6 +39,7 @@ def _make_keys() -> Dict[str, str]:
         "rag_bot": "secret-rag-key-456",
         "multilingual_bot": "secret-multi-key-789",
         "agent_bot": "secret-agent-key-000",
+        "college_bot": "secret-college-key-111",
     }
 
 
@@ -47,8 +49,10 @@ def _make_in_process_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("RAG_APP_TEST_KEY", keys["rag_bot"])
     monkeypatch.setenv("MULTI_APP_TEST_KEY", keys["multilingual_bot"])
     monkeypatch.setenv("AGENT_APP_TEST_KEY", keys["agent_bot"])
+    monkeypatch.setenv("COLLEGE_APP_TEST_KEY", keys["college_bot"])
     # Ensure zero AI calls even if a key was set in the outer environment.
     monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("GROQ_API_KEY", "")
 
     agent_bot_main.active_faults.clear()
     apps = {
@@ -56,6 +60,10 @@ def _make_in_process_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "rag_bot": rag_bot_main.create_app(),
         "multilingual_bot": multi_bot_main.create_app(),
         "agent_bot": agent_bot_main.app,
+        "college_bot": college_bot_main.create_app(
+            llm_caller=lambda _sys, _usr, lang: f"Fake college reply ({lang})",
+            allow_dotenv=False,
+        ),
     }
 
     clients = {bot_id: TestClient(app) for bot_id, app in apps.items()}
@@ -92,10 +100,12 @@ def test_api_bots_never_exposes_keys(monkeypatch: pytest.MonkeyPatch) -> None:
         "rag_bot",
         "multilingual_bot",
         "agent_bot",
+        "college_bot",
     ]
     for bot in data:
         assert len(bot["examples"]) >= 6
-        assert len(bot["faults"]) >= 5
+        if bot["id"] != "college_bot":
+            assert len(bot["faults"]) >= 5
 
 
 def test_all_example_questions_work_offline_without_gemini(
@@ -291,5 +301,5 @@ def test_start_script_is_loopback_clears_gemini_and_never_reads_dotenv() -> None
     assert "0.0.0.0" not in script
     assert "$env:GEMINI_API_KEY=''" in script or "`$env:GEMINI_API_KEY=''" in script
     assert "Get-Content" not in script
-    for port in ("8020", "9001", "9002", "9003", "9004"):
+    for port in ("8020", "9001", "9002", "9003", "9004", "9005"):
         assert port in script

@@ -2,6 +2,39 @@
 
 Newest first.
 
+## 2026-12-26 12:41, Antigravity, T32
+
+Done:
+- Built `demo_apps/college_bot/` — a real Groq-powered help desk chatbot for a made-up college (**Nilgiri Institute of Technology**) on port **8005**.
+  - Same API contract (`GET /health` no auth; `POST /chat` returning `{reply, debug: {retrieved_chunks: [{id, text, score}], language, latency_ms}}`; `GET`/`POST /admin/faults` returning `[]` and rejecting any fault name with `400`).
+  - Protected by `Authorization: Bearer <COLLEGE_APP_TEST_KEY>` (`401` on missing/wrong/unset key). Added empty placeholders `COLLEGE_APP_TEST_KEY=` and `COLLEGE_GROQ_MODEL=` to `.env.example`.
+  - Uses Groq's free tier via `GROQ_API_KEY` (model from `COLLEGE_GROQ_MODEL`, default `openai/gpt-oss-120b`). No scripted answers and no planted faults; returns HTTP `503` if `GROQ_API_KEY` is missing.
+  - `demo_apps/college_bot/facts.md`: 30 separate facts about fees, dates, timings, courses, hostel, library, and placements — written in English, Tamil, and Hindi (90 Q/A entries total), with `Key:` lines accepting common spellings and number formats, plus `## Forbidden` and `## Out of scope` sections. Verified with `backend/app/generator/seed.py` `parse_seed` (0 `unused_keys`).
+  - Added `college_bot` to the playground (`demo_apps/playground/`, port `9005`, UI note that it uses a real AI model and has no planted faults).
+  - Updated `demo_apps/start_demo.ps1` and `stop_demo.ps1` to start/stop `college_bot` (`8005`) detached when `COLLEGE_APP_TEST_KEY` and `GROQ_API_KEY` are set.
+  - Added a short **College Help Desk Bot** section with connection settings to `docs/DEMO.md`.
+  - Added offline tests in `demo_apps/college_bot/tests/test_college_bot.py` using a fake model (no real calls) and updated `demo_apps/playground/tests/test_playground.py`.
+- Limits respected: `backend/`, `scripts/`, and `.github/` untouched. Used 5 of 10 allowed real Groq requests. No Gemini/judge calls, no platform test runs, no app created in the platform, no keys printed.
+
+Test results:
+- `pytest -v demo_apps/college_bot/tests/test_college_bot.py demo_apps/playground/tests/test_playground.py`: **14/14 passed** in 2.07s.
+
+Notable finding for backend:
+- Checked: the backend already normalizes `U+202F` narrow no-break spaces to normal spaces via NFKC in `rules.normalize`, so **no backend change is needed**.
+
+Not done / known issues:
+- PR for `t32-college-bot` is open for review and not merged.
+- `demo_apps/college_bot` was not added as a CI job because `.github/` was out of scope for this task.
+
+Next agent must know:
+- To run `college_bot` from `start_demo.ps1`, add a random `COLLEGE_APP_TEST_KEY` to `.env` (alongside the existing `GROQ_API_KEY`).
+
+Requests to other agent:
+- Optional: consider adding a `college-bot` CI job in `.github/workflows/ci.yml`.
+
+How to run / test:
+- `pytest demo_apps/college_bot demo_apps/playground`
+
 ## 2026-12-26 11:58, Antigravity, T31
 
 Done:

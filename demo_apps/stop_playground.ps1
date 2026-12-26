@@ -11,6 +11,7 @@ if (-not (Test-Path $PidFile)) {
 $data = Get-Content $PidFile -Raw | ConvertFrom-Json
 $entries = @(
     @{ Name = "playground";       Pid = $data.playground_pid },
+    @{ Name = "college_bot";      Pid = $data.college_pid },
     @{ Name = "agent_bot";        Pid = $data.agent_pid },
     @{ Name = "multilingual_bot"; Pid = $data.multi_pid },
     @{ Name = "rag_bot";          Pid = $data.rag_pid },
