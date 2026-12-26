@@ -3,15 +3,21 @@
 import asyncio
 import gzip
 import json
+import uuid
 import zlib
 
 import httpx
 import pytest
 
+from app.adapters.base import NotSent
 from app.adapters.connection_check import try_out
 from app.adapters.http_chat import MAX_REPLY_BYTES, TOO_LARGE, HttpChatAdapter
+from app.core.allowance import USER_DAILY_LIMIT, Allowance, limits
 from app.core.evaluator import score_rules
+from app.core.repository import TooManyRuns
+from app.core.runner import create_run
 from app.judge.rules import classify_error, nothing_answered
+from test_access import ANNA, OWNER, as_admin, as_user, repo, sign_in  # noqa: F401
 
 PIECE = 64 * 1024
 
@@ -143,3 +149,92 @@ def test_an_oversized_reply_is_scored_as_a_failure():
     result = {"error": TOO_LARGE, "response": {"text": ""}, "latency_ms": 5}
     assert [(s.metric, s.passed) for s in score_rules(result, case)] == [("availability", False)]
     assert not nothing_answered(["HTTP 403", TOO_LARGE])
+
+
+# What a user who is not the operator may send.
+
+def of_anna(repo, **kwargs):
+    return repo.create_app("app", "https://annas.example.com/chat", None, {}, owner_id=ANNA, **kwargs)
+
+
+def claim(repo, app_id, wanted):
+    """What a job sends, and why the rest is not sent."""
+    async def work():
+        allowance, taken = Allowance(repo, repo.get_app(app_id), sleep=no_wait), 0
+        try:
+            for _ in range(wanted):
+                await allowance.take()
+                taken += 1
+        except NotSent as exc:
+            return taken, str(exc)
+        return taken, None
+
+    return asyncio.run(work())
+
+
+def test_the_limit_of_an_app_that_names_none(sign_in, repo):
+    hers, mine = of_anna(repo), repo.create_app("mine", "https://m.example.com", "QE_API_KEY", {}, owner_id=OWNER)
+    assert limits(repo, repo.get_app(hers))["daily_limit"] == USER_DAILY_LIMIT == 2000
+    assert limits(repo, repo.get_app(mine))["daily_limit"] == 100  # the operator's stays as it was
+
+
+def test_a_stored_limit_above_the_cap_does_not_count(sign_in, repo):
+    app = of_anna(repo, daily_limit=1_000_000)
+    assert limits(repo, repo.get_app(app))["daily_limit"] == USER_DAILY_LIMIT
+    taken, why = claim(repo, app, USER_DAILY_LIMIT + 1)
+    assert taken == USER_DAILY_LIMIT and "All your apps together" in why
+
+
+def test_a_second_app_does_not_give_more(sign_in, repo):
+    first, second = of_anna(repo), of_anna(repo)
+    repo.add_messages(first, USER_DAILY_LIMIT - 3)
+    assert limits(repo, repo.get_app(second))["left_today"] == 3
+    assert claim(repo, second, 10)[0] == 3
+    assert claim(repo, first, 1)[0] == 0
+    assert claim(repo, of_anna(repo), 1)[0] == 0  # nor does a new one
+
+
+def test_the_cap_on_saving(sign_in, repo, monkeypatch):
+    monkeypatch.setattr("app.api.routes.check_public_url", lambda url: None)
+    body = {"name": "x", "endpoint_url": "https://x.example.com/chat", "daily_limit": USER_DAILY_LIMIT + 1}
+    refused = as_user(ANNA).post("/apps", json=body)
+    assert refused.status_code == 422 and "2000" in refused.json()["detail"]
+    app = as_user(ANNA).post("/apps", json={**body, "daily_limit": 2000}).json()["id"]
+    url = f"/apps/{app}/connection"
+    assert as_user(ANNA).post(url, json={"daily_limit": 2001}).status_code == 422
+    assert as_user(ANNA).post(url, json={"daily_limit": 5}).status_code == 200
+    mine = {**body, "auth_env_var": "QE_API_KEY"}
+    assert as_admin().post("/apps", json=mine).status_code == 201
+
+
+def a_suite(repo, app_id):
+    version = repo.create_version(app_id, str(uuid.uuid4()), None)
+    case = {"category": "facts", "input": {"message": "q"}, "expected": {}, "excluded": False}
+    return version, repo.create_suite(app_id, "s", "p", [case])
+
+
+def test_two_runs_at_once_over_all_apps(sign_in, repo):
+    # The runs are not executed, so they stay pending.
+    one, two = a_suite(repo, of_anna(repo)), a_suite(repo, of_anna(repo))
+    first = create_run(repo, *one)
+    create_run(repo, *two)
+    for version, suite in (one, two):
+        with pytest.raises(TooManyRuns):
+            create_run(repo, version, suite)
+    answer = as_user(ANNA).post("/runs", json={"app_version_id": one[0], "suite_id": one[1]})
+    assert answer.status_code == 429 and "2 runs going" in answer.json()["detail"]
+
+    repo.set_run_status(first, "completed")
+    third = create_run(repo, *two)
+    answer = as_user(ANNA).post(f"/runs/{first}/continue")
+    assert answer.status_code == 429
+    assert repo.get_run(first)["status"] == "completed"  # nothing was changed
+    repo.set_run_status(third, "completed")
+    assert as_user(ANNA).post(f"/runs/{first}/continue").status_code == 202
+
+
+def test_the_operator_may_start_more(sign_in, repo):
+    app = repo.create_app("mine", "https://m.example.com", "QE_API_KEY", {}, owner_id=OWNER)
+    version, suite = a_suite(repo, app)
+    for _ in range(5):
+        create_run(repo, version, suite)

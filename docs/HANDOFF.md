@@ -10,11 +10,16 @@ Done:
 - The operator's apps and apps without an owner behave as before.
 - A suite being made can no longer ask the AI without consent if its facts are removed first (in T35).
 
-Tests: 1,657 passed, including a real TLS connection on this computer that checks the certificate against the name. Against real addresses: `https://example.com` answered; `localtest.me`, `127.1` and `2130706433` were refused.
+Added on the human's approval of PR #70:
+- Other users: 2,000 messages a day over all their apps together (also the limit of an app that names none), and 2 runs pending or running at once (`429`).
+- For every app: at most 1,000,000 bytes of a reply are read. A larger one is an error that fails `availability`, like a timeout.
+- Antigravity: show the `detail` of a `429` on starting or continuing a run; with `operator: false` the daily limit field takes at most 2000; `errors.oversized` and the connection test's `reply_too_large` are new.
+
+Tests: 1,680 passed with these (PR as first opened: 1,657), including a real TLS connection on this computer that checks the certificate against the name. Against real addresses: `https://example.com` answered; `localtest.me`, `127.1` and `2130706433` were refused.
 
 Not done / known issues:
 - Until T37 other users cannot connect an app that needs a key.
-- Not limited: how much another user can send (their `daily_limit` can be up to 1,000,000), the size of an app's reply, any public port. A service of this server that listens on its public address is reachable like any public one.
+- Not limited: any public port. A service of this server that listens on its public address is reachable like any public one. Suite making has no limit of its own on how many go at once; its messages count towards the 2,000 a day.
 - Part of the runs stored before an app got an owner keep their settings; the address check still applies when they are continued.
 
 Requests to other agent: with `operator: false`, do not show the field for the key variable.

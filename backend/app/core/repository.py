@@ -25,6 +25,10 @@ class DuplicateError(Exception):
     pass
 
 
+class TooManyRuns(ValueError):
+    """The owner has as many runs going as is allowed."""
+
+
 @dataclass(frozen=True)
 class Scope:
     """Whose things a list shows."""
@@ -78,9 +82,11 @@ class Repository(Protocol):
     def find_app(self, name: str) -> dict | None: ...
     def list_apps(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
     def messages_today(self, app_id: str) -> int: ...
+    def messages_today_of(self, owner_id: str) -> int: ...
     def add_messages(self, app_id: str, count: int) -> None: ...
     def claim_messages(self, app_id: str, wanted: int, default_limit: int | None,
-                       seconds_between: float) -> dict | None: ...
+                       seconds_between: float, owner_id: str | None = None,
+                       owner_limit: int | None = None) -> dict | None: ...
     def create_version(self, app_id: str, label: str, notes: str | None) -> str: ...
     def list_versions(self, app_id: str) -> list[dict]: ...
     def get_version(self, version_id: str) -> dict | None: ...
@@ -92,10 +98,12 @@ class Repository(Protocol):
     def page_cases(self, suite_id: str, excluded: bool | None, limit: int,
                    offset: int) -> tuple[int, list[dict]]: ...
     def list_cases(self, suite_id: str) -> list[dict]: ...
-    def create_run(self, fields: dict) -> str: ...
+    def create_run(self, fields: dict, owner_id: str | None = None,
+                   max_active: int | None = None) -> str: ...
     def set_run_status(self, run_id: str, status: str, error: str | None = None,
                        settings: dict | None = None) -> None: ...
-    def restart_run(self, run_id: str) -> bool: ...
+    def restart_run(self, run_id: str, owner_id: str | None = None,
+                    max_active: int | None = None) -> bool: ...
     def get_run(self, run_id: str) -> dict | None: ...
     def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def add_result(self, fields: dict) -> str: ...
@@ -168,9 +176,10 @@ _UTC_DAY = "(now() at time zone 'utc')::date"
 # A claim and its answer in one statement: whoever comes second waits for the row
 # and then sees the first claim. `sent` never passes the limit, and a new day
 # starts at 0. The limit is read each time, so lowering it stops running jobs.
-_CLAIM = f"""
+def _claim_sql(most: str) -> str:
+    return f"""
 with a as (
-    select id, coalesce(daily_limit, %(default)s::integer) as most, {_UTC_DAY} as today,
+    select id, {most} as most, {_UTC_DAY} as today,
            %(gap)s * interval '1 second' as gap
     from apps where id = %(app)s
 )
@@ -187,6 +196,31 @@ on conflict (app_id) do update set (day, granted, sent, next_at) = (
 returning granted, sent, (select most from a) as limit,
     greatest(0, extract(epoch from next_at - clock_timestamp()) - granted * %(gap)s)::float8 as wait_s
 """
+
+
+_OWN_MOST = "coalesce(daily_limit, %(default)s::integer)"
+_CLAIM = _claim_sql(_OWN_MOST)
+# With one limit over all apps of an owner: what the others have had today is taken off.
+_CLAIM_OF_OWNER = _claim_sql(
+    f"greatest(0, least({_OWN_MOST}, %(owner_limit)s::integer - (select coalesce(sum(o.sent), 0) "
+    "from app_usage o join apps b on b.id = o.app_id "
+    f"where b.owner_id = apps.owner_id and b.id <> apps.id and o.day >= {_UTC_DAY})))")
+
+
+def _wait_for_owner(conn, owner_id: str) -> None:
+    """Until the transaction ends, no other one counts for this owner."""
+    conn.execute("select pg_advisory_xact_lock(hashtextextended(%s, 36))", (owner_id,))
+
+
+def _require_room(conn, owner_id: str, max_active: int, run_id: str) -> None:
+    """Raises TooManyRuns. `run_id`: the run that is about to start does not count."""
+    going = conn.execute(
+        "select count(*) from runs r join app_versions v on v.id = r.app_version_id "
+        "join apps a on a.id = v.app_id where a.owner_id = %s and r.id <> %s "
+        "and r.status in ('pending', 'running')", (owner_id, run_id)).fetchone()[0]
+    if going >= max_active:
+        raise TooManyRuns(f"you have {going} runs going, and at most {max_active} may go at once. "
+                          "Wait until one of them has finished")
 
 
 def _results(rationale: str, more: str = "") -> str:
@@ -338,6 +372,12 @@ class PostgresRepository:
             f"select sent from app_usage where app_id = %s and day >= {_UTC_DAY}", (app_id,))
         return row["sent"] if row else 0
 
+    def messages_today_of(self, owner_id):
+        """To all apps of one owner together."""
+        return int(self._one(
+            "select coalesce(sum(u.sent), 0) as sent from app_usage u join apps a on a.id = u.app_id "
+            f"where a.owner_id = %s and u.day >= {_UTC_DAY}", (owner_id,))["sent"])
+
     @_retry_dropped
     def add_messages(self, app_id, count):
         """Count what was sent to an app without a limit."""
@@ -351,13 +391,18 @@ class PostgresRepository:
             )
 
     @_retry_dropped  # a repeat can only count too many, never too few
-    def claim_messages(self, app_id, wanted, default_limit, seconds_between):
+    def claim_messages(self, app_id, wanted, default_limit, seconds_between,
+                       owner_id=None, owner_limit=None):
         """{"granted", "sent", "limit", "wait_s"}: how many of `wanted` may be sent,
-        the first of them in `wait_s` seconds. None if there is no such app."""
+        the first of them in `wait_s` seconds. None if there is no such app. With
+        `owner_id`, all apps of that owner together take at most `owner_limit`."""
+        values = {"app": app_id, "wanted": wanted, "default": default_limit, "gap": seconds_between}
         with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            return cur.execute(_CLAIM, {
-                "app": app_id, "wanted": wanted, "default": default_limit,
-                "gap": seconds_between}).fetchone()
+            if owner_id is None:
+                return cur.execute(_CLAIM, values).fetchone()
+            with conn.transaction():
+                _wait_for_owner(conn, owner_id)
+                return cur.execute(_CLAIM_OF_OWNER, {**values, "owner_limit": owner_limit}).fetchone()
 
     def get_app(self, app_id):
         return self._one("select * from apps where id = %s", (app_id,))
@@ -449,23 +494,29 @@ class PostgresRepository:
             (suite_id,),
         )
 
-    def create_run(self, fields):
+    def create_run(self, fields, owner_id=None, max_active=None):
+        """With `owner_id`: TooManyRuns if `max_active` runs of the owner are going."""
         # The id is chosen here so that a repeated insert cannot make a second run.
         run_id = str(uuid.uuid4())
-        self._create_run({**fields, "id": run_id})
+        self._create_run({**fields, "id": run_id}, owner_id, max_active)
         return run_id
 
     @_retry_dropped
-    def _create_run(self, fields):
+    def _create_run(self, fields, owner_id, max_active):
         columns = ", ".join(fields)
         marks = ", ".join(["%s"] * len(fields))
+        insert = (f"{_JOB_STARTS}insert into runs ({columns}) values ({marks}) "
+                  "on conflict (id) do nothing")
+        values = ("run", fields["id"],
+                  *(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()))
         with connection() as conn:
-            conn.execute(
-                f"{_JOB_STARTS}insert into runs ({columns}) values ({marks}) "
-                "on conflict (id) do nothing",
-                ("run", fields["id"],
-                 *(Jsonb(v) if isinstance(v, dict) else v for v in fields.values())),
-            )
+            if owner_id is None:
+                conn.execute(insert, values)
+                return
+            with conn.transaction():
+                _wait_for_owner(conn, owner_id)
+                _require_room(conn, owner_id, max_active, fields["id"])
+                conn.execute(insert, values)
 
     @_retry_dropped
     def set_run_status(self, run_id, status, error=None, settings=None):
@@ -483,21 +534,26 @@ class PostgresRepository:
                  None if settings is None else Jsonb(settings), run_id),
             )
 
-    def restart_run(self, run_id):
+    def restart_run(self, run_id, owner_id=None, max_active=None):
         """Make a finished run pending again. False if it is not finished, is being
         evaluated or was restarted by somebody else. Not repeated when the
         connection drops: the second try could not tell its own restart from that
-        of another. Then app/core/jobs.py marks the run as failed again."""
+        of another. Then app/core/jobs.py marks the run as failed again.
+        With `owner_id`: TooManyRuns if `max_active` runs of the owner are going."""
+        restart = (
+            "with again as (update runs set status = 'pending', error = null, "
+            "finished_at = null, evaluation_status = null, evaluation_error = null "
+            "where id = %s and status in ('completed', 'failed') "
+            "and evaluation_status is distinct from 'running' returning id) "
+            "insert into jobs (kind, target_id) select 'run', id from again "
+            "on conflict (kind, target_id) do update set beat_at = now()")
         with connection() as conn:
-            return conn.execute(
-                "with again as (update runs set status = 'pending', error = null, "
-                "finished_at = null, evaluation_status = null, evaluation_error = null "
-                "where id = %s and status in ('completed', 'failed') "
-                "and evaluation_status is distinct from 'running' returning id) "
-                "insert into jobs (kind, target_id) select 'run', id from again "
-                "on conflict (kind, target_id) do update set beat_at = now()",
-                (run_id,),
-            ).rowcount == 1
+            if owner_id is None:
+                return conn.execute(restart, (run_id,)).rowcount == 1
+            with conn.transaction():
+                _wait_for_owner(conn, owner_id)
+                _require_room(conn, owner_id, max_active, run_id)
+                return conn.execute(restart, (run_id,)).rowcount == 1
 
     def get_run(self, run_id):
         return self._one(f"{_RUNS.format('r.*')}where r.id = %s", (run_id,))
