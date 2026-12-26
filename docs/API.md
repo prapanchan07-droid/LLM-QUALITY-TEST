@@ -28,7 +28,7 @@ CORS allows the `Authorization` header from the dashboard's dev origins.
 
 - takes at most 2,000 messages a day, and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as 2,000;
 - at most 2 runs of that user may be `pending` or `running` at once, over all their apps. One more, started or continued, gets `429` and nothing is stored or changed;
-- at most 1 test suite of that user may be being made at once, over all their apps (T38). Another `generate-suite` gets `429` and no suite is stored.
+- at most 1 test suite of that user may be being made at once, over all their apps (T39). Another `generate-suite` gets `429` and no suite is stored.
 
 The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have none of these limits.
 
@@ -638,7 +638,7 @@ Body (all optional). Without `seed_text`, the suite is made from the facts of th
 | `max_llm_calls` | 10 | Batches of at most 20 cases |
 | `name` | `generated (seed N)` | Suite name |
 
-`404` unknown app; `422` no seed, no facts and no flag, a bad seed file or unknown category; `429` (T38) another user has a suite being made already.
+`404` unknown app; `422` no seed, no facts and no flag, a bad seed file or unknown category; `429` (T39) another user has a suite being made already.
 
 **From the profile (T18).** Confirmed facts give the same questions and checks as those of a seed file. For the others, `same_answer` takes the place of `must_contain`. `metadata.facts` counts both: `{confirmed, unconfirmed}`. Without `allow_external_llm`, the questions come from templates only.
 

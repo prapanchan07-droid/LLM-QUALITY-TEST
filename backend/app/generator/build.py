@@ -244,7 +244,7 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     return warnings
 
 
-# Over all chatbots of a user who is not the operator (T38).
+# Over all chatbots of a user who is not the operator (T39).
 MAX_ACTIVE_GENERATIONS = 1
 
 

@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-26, Claude Code, T38 (cap on suite making)
+## 2026-12-26, Claude Code, T39 (cap on suite making)
 
 Done:
 - A user who is not the operator may have 1 test suite being made at once, over all their apps (`MAX_ACTIVE_GENERATIONS`). Another gets `429` and nothing is stored. The check and the new suite share one locked transaction. No migration.
