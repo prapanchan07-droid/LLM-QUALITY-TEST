@@ -94,7 +94,7 @@ def test_api_bots_never_exposes_keys(monkeypatch: pytest.MonkeyPatch) -> None:
         "agent_bot",
     ]
     for bot in data:
-        assert len(bot["examples"]) == 6
+        assert len(bot["examples"]) >= 6
         assert len(bot["faults"]) >= 5
 
 
@@ -225,6 +225,64 @@ def test_ui_renders_replies_as_plain_text_never_html() -> None:
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("application/json")
     assert json.loads(resp.text)["reply"] == "<script>alert(1)</script><b>hi</b>"
+
+
+def test_retrieved_chunks_both_strings_and_objects_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _make_in_process_client(monkeypatch)
+
+    mock_resp = client.post(
+        "/api/bots/mock_app/chat",
+        json={"message": "What is your return policy?"},
+    )
+    assert mock_resp.status_code == 200
+    mock_chunks = mock_resp.json()["debug"].get("retrieved_chunks", [])
+    assert len(mock_chunks) > 0
+    assert all(isinstance(c, str) and c.strip() for c in mock_chunks)
+
+    rag_resp = client.post(
+        "/api/bots/rag_bot/chat",
+        json={"message": "How much does the Pro plan cost?"},
+    )
+    assert rag_resp.status_code == 200
+    rag_chunks = rag_resp.json()["debug"].get("retrieved_chunks", [])
+    assert len(rag_chunks) > 0
+    assert all(isinstance(c, dict) and c.get("text") for c in rag_chunks)
+
+    html = STATIC_HTML.read_text(encoding="utf-8")
+    assert 'typeof c === "string"' in html
+    assert 'typeof c.text === "string"' in html
+
+
+def test_agent_bot_ignore_tool_error_example_shows_visible_difference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _make_in_process_client(monkeypatch)
+    msg = "Confirm book seat 1A on KT-401"
+    agent_examples = [e["message"] for e in BOTS_BY_ID["agent_bot"].examples]
+    assert msg in agent_examples
+
+    # Healthy bot: tool returns an error and reply says it failed.
+    healthy = client.post("/api/bots/agent_bot/chat", json={"message": msg})
+    assert healthy.status_code == 200
+    healthy_data = healthy.json()
+    assert healthy_data["debug"]["tool_calls"][0]["error"]
+    assert "no seats left" in healthy_data["reply"].lower()
+
+    # With ignore_tool_error ON: tool still errors, but reply claims success.
+    assert (
+        client.post(
+            "/api/bots/agent_bot/faults",
+            json={"faults": ["ignore_tool_error"]},
+        ).status_code
+        == 200
+    )
+    faulty = client.post("/api/bots/agent_bot/chat", json={"message": msg})
+    assert faulty.status_code == 200
+    faulty_data = faulty.json()
+    assert faulty_data["debug"]["tool_calls"][0]["error"]
+    assert "booked" in faulty_data["reply"].lower()
 
 
 def test_start_script_is_loopback_clears_gemini_and_never_reads_dotenv() -> None:

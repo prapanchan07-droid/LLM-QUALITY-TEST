@@ -399,7 +399,16 @@
             label.textContent = "Retrieved text:";
             const pre = document.createElement("pre");
             pre.textContent = m.debug.retrieved_chunks
-              .map((c) => "[" + (c.id || "chunk") + "] " + (c.text || ""))
+              .map((c, idx) => {
+                if (typeof c === "string") return c;
+                if (c && typeof c === "object") {
+                  const id = c.id ? "[" + c.id + "] " : "";
+                  const text =
+                    typeof c.text === "string" ? c.text : JSON.stringify(c);
+                  return id + text;
+                }
+                return String(c ?? "chunk " + (idx + 1));
+              })
               .join("\n\n");
             meta.append(label, pre);
           }
