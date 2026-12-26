@@ -157,6 +157,54 @@ def test_multi_value_facts_fail_when_one_value_changes() -> None:
         )
 
 
+def test_library_saturday_and_office_lunch_reject_wrong_times() -> None:
+    backend_dir = str(REPO_ROOT / "backend")
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from app.generator.seed import parse_seed
+    from app.judge.rules import contains
+
+    seed = parse_seed(FACTS_FILE.read_text(encoding="utf-8"))
+
+    def matches_all(reply: str, required: list) -> bool:
+        return all(
+            any(contains(reply, alt) for alt in (k if isinstance(k, list) else [k]))
+            for k in required
+        )
+
+    def find_fact(lang: str, keyword: str):
+        for f in seed.facts:
+            if f.language == lang and keyword in (f.question or ""):
+                return f
+        raise AssertionError(f"Fact not found: {lang} / {keyword}")
+
+    # Library Saturday closing time changed from 5:00 to 6:00 must fail in EN, TA, HI.
+    lib_cases = [
+        ("en", "central library", "5:00 PM", "6:00 PM"),
+        ("ta", "நூலகம்", "மாலை 5:00", "மாலை 6:00"),
+        ("hi", "पुस्तकालय", "शाम 5:00 बजे", "शाम 6:00 बजे"),
+    ]
+    for lang, kw, good, bad in lib_cases:
+        fact = find_fact(lang, kw)
+        assert matches_all(fact.answer, fact.key_facts)
+        wrong = fact.answer.replace(good, bad)
+        assert wrong != fact.answer
+        assert not matches_all(wrong, fact.key_facts), f"Wrong Saturday close passed for {lang}"
+
+    # Office lunch time changed from 2:00 to 3:00 must fail in EN, TA, HI.
+    office_cases = [
+        ("en", "administrative office", "2:00 PM", "3:00 PM"),
+        ("ta", "நிர்வாக அலுவலக", "மதியம் 2:00", "மதியம் 3:00"),
+        ("hi", "प्रशासनिक कार्यालय", "दोपहर 2:00 बजे", "दोपहर 3:00 बजे"),
+    ]
+    for lang, kw, good, bad in office_cases:
+        fact = find_fact(lang, kw)
+        assert matches_all(fact.answer, fact.key_facts)
+        wrong = fact.answer.replace(good, bad)
+        assert wrong != fact.answer
+        assert not matches_all(wrong, fact.key_facts), f"Wrong lunch time passed for {lang}"
+
+
 def test_system_prompt_includes_forbidden_codes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
