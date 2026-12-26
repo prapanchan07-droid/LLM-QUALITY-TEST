@@ -485,7 +485,95 @@ def post_evaluate(
 @router.get("/runs/{run_id}/scores")
 def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
     _require_run(repo, run_id)
-    return repo.list_scores(str(run_id))
+    return with_corrections(repo.list_scores(str(run_id)), repo.list_corrections(str(run_id)) or [])
+
+
+NO_CORRECTIONS = "marking a verdict is not available until migration 016 is applied to the database"
+
+
+def _of_the_judge(score: dict) -> bool:
+    return score.get("judge") not in (None, "rule")  # the rules label their scores "rule"
+
+
+def _verdict_key(row: dict) -> tuple[str, str]:
+    return str(row["result_id"]), row["metric"]
+
+
+def with_corrections(scores: list[dict], corrections: list[dict]) -> list[dict]:
+    """The scores as they are, and beside a verdict that the owner called wrong
+    what the owner says. Nothing else reads corrections."""
+    marked = {_verdict_key(c): c for c in corrections}
+    return [score if (c := marked.get(_verdict_key(score))) is None or not _of_the_judge(score) else
+            {**score, "correction": {"passed": not c["judge_passed"], "reason": c["reason"],
+                                     "created_at": c["created_at"], "judge_passed": c["judge_passed"]}}
+            for score in scores]
+
+
+class CorrectionIn(BaseModel):
+    result_id: UUID
+    metric: str = Field(min_length=1, max_length=40)
+
+
+class MarkIn(CorrectionIn):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def says_something(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("give a reason")
+        return value.strip()
+
+
+def _correction(row: dict, scores: dict) -> dict:
+    now = scores.get(_verdict_key(row))
+    return {
+        "result_id": str(row["result_id"]), "metric": row["metric"], "passed": not row["judge_passed"],
+        "reason": row["reason"], "created_at": row["created_at"],
+        "judge": {"model": row["judge"], "passed": row["judge_passed"], "rationale": row["judge_rationale"]},
+        # Another evaluation may have changed the verdict since, or removed it.
+        "judge_now": None if now is None else now["passed"],
+    }
+
+
+@router.get("/runs/{run_id}/corrections")
+def get_corrections(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    _require_run(repo, run_id)
+    rows = repo.list_corrections(str(run_id))
+    if not rows:
+        return {"available": rows is not None, "corrections": []}
+    scores = {_verdict_key(s): s for s in repo.list_scores(str(run_id)) if _of_the_judge(s)}
+    return {"available": True, "corrections": [_correction(row, scores) for row in rows]}
+
+
+@router.post("/runs/{run_id}/corrections", status_code=201)
+def post_correction(run_id: UUID, body: MarkIn, repo: Repository = Depends(get_repository)) -> dict:
+    """The owner says that a verdict of the judge is wrong. The verdict, the pass
+    rates, comparisons and gate results stay as they are."""
+    _require_run(repo, run_id)
+    wanted = (str(body.result_id), body.metric)
+    score = next((s for s in repo.list_scores(str(run_id)) if _verdict_key(s) == wanted), None)
+    if score is None:
+        raise HTTPException(404, "this run has no verdict with that result and metric")
+    if not _of_the_judge(score):
+        raise HTTPException(422, "only a verdict of the judge can be marked: the rules are not the judge")
+    row = {"result_id": wanted[0], "metric": body.metric, "reason": body.reason, "judge": score["judge"],
+           "judge_passed": score["passed"], "judge_rationale": score.get("rationale")}
+    if not repo.set_correction(row):
+        raise HTTPException(409, NO_CORRECTIONS)
+    stored = next(c for c in repo.list_corrections(str(run_id)) if _verdict_key(c) == wanted)
+    return _correction(stored, {wanted: score})
+
+
+@router.post("/runs/{run_id}/corrections/delete")
+def delete_correction(run_id: UUID, body: CorrectionIn, repo: Repository = Depends(get_repository)) -> dict:
+    """Take a mark back."""
+    _require_run(repo, run_id)
+    wanted = (str(body.result_id), body.metric)
+    mine = any(_verdict_key(c) == wanted for c in repo.list_corrections(str(run_id)) or [])
+    if not mine or not repo.delete_correction(*wanted):
+        raise HTTPException(404, "this run has no mark with that result and metric")
+    return {"deleted": True}
 
 
 @router.get("/runs/{run_id}/summary")

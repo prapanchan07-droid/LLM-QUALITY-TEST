@@ -333,6 +333,24 @@ class FakeRepository:
         for row in rows:
             self._add(self.scores, dict(row))
 
+    corrections = None  # {(result_id, metric): row}; None: migration 016 is not applied
+
+    def list_corrections(self, run_id):
+        if self.corrections is None:
+            return None
+        mine = {r["id"] for r in self.list_results(run_id)}
+        return [dict(row) for (result_id, _), row in self.corrections.items() if result_id in mine]
+
+    def set_correction(self, fields):
+        if self.corrections is None:
+            return False
+        self.corrections[fields["result_id"], fields["metric"]] = {
+            **fields, "created_at": "2026-01-01T00:00:00+00:00"}
+        return True
+
+    def delete_correction(self, result_id, metric):
+        return bool(self.corrections) and self.corrections.pop((result_id, metric), None) is not None
+
     def list_scores(self, run_id):
         mine = {r["id"] for r in self.list_results(run_id)}
         return [s for s in self.scores.values() if s["result_id"] in mine]

@@ -36,3 +36,5 @@ All tables except `jobs`, `app_usage` and `profile_drafts` have `id uuid` (prima
 **Settings of a run (011, T17b).** `runs.connection_settings` is written once, when the run starts. It holds the connection settings of the app with their defaults. `endpoint_url` in it is not the address but a fingerprint (the first 12 characters of its SHA-256), which only shows whether the address changed. The key is replaced by `[REDACTED]` if a setting should contain it, and the name of the key's variable and `health_url` are left out. Null for older runs. `comparison_reports.report.settings_changed` lists what differs between two runs.
 
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
+
+**Corrections of the judge (016, T42).** `judge_corrections`: result_id uuid (-> results, on delete cascade), metric text, reason text (1 to 500 characters), judge text, judge_passed boolean, judge_rationale text, created_at; primary key (result_id, metric). The verdict that the owner called wrong, as it was then; the owner's label is the opposite of `judge_passed`. No release decision reads it. Row level security is on.
