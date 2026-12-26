@@ -22,6 +22,12 @@ Invite-only is set in Supabase (turn off new sign-ups and invite users there). T
 
 CORS allows the `Authorization` header from the dashboard's dev origins.
 
+**Limits for other users (T36).** An app of a user who is not the operator
+- cannot name a variable of the server: `auth_env_var` gets `403`. Its key has to be stored (not built yet in this part);
+- needs a public `https` address, for `endpoint_url` and `health_url`. Every address that the server name has must be public: not this computer, a private network, a link-local or cloud-internal address. Otherwise `422` when saving. The address is checked again at every request, and the connection goes to the checked address, with the certificate checked for the name. Redirects are not followed and proxy settings of the server are not used.
+
+The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before.
+
 ### GET /me
 `{"user_id", "operator", "sign_in"}`. Without sign-in: `{"user_id": null, "operator": true, "sign_in": false}`.
 
@@ -35,7 +41,7 @@ Every request is checked (see Authentication and sign-in). All ids are UUIDs. `5
 
 ### POST /apps
 - Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}, "daily_limit": null}`
-- `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`.
+- `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`. The operator must give it; other users must not (see [Authentication and sign-in](#authentication-and-sign-in-t08-t35)).
 - `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
 - `profile` may also hold what the app is for (`purpose`, `languages`, `secret_phrases` and so on), see [The profile of an app](#the-profile-of-an-app-t18).
 - Response: `201 {"id"}`; `422` for a wrong setting
