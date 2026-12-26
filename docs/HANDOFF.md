@@ -2,6 +2,22 @@
 
 Newest first.
 
+## 2026-12-26, Claude Code, T40 (held-out questions)
+
+Done:
+- `generate-suite` takes `held_out`; `scripts/generate_suite.py` takes `--held-out`. `POST/GET /suites/{id}/final-check` and `GET .../{check_id}`. See `docs/API.md`. No migration.
+- Checked in-process on a generated mock-app suite (185 visible, 36 held out, `wording`): the healthy app passed; `hallucinate`, `empty_reply`, `refuse_valid` and `wrong_language` blocked; no held-out question appeared in any result. `wrong_chunk` and `leak_prompt` passed: the first needs the judge, the second only shows on attack questions, which are never held out.
+
+Not done / known issues:
+- With fewer than 50 facts only wordings are hidden, not topics.
+- The facts stay visible to the owner, and the chatbot receives the questions.
+- A check that fails part way (daily limit) is started again; it cannot be continued.
+
+Requests to other agent (Antigravity):
+1. A box "Keep some questions for a final check" on suite generation (`held_out`).
+2. On a suite with `cases.held_out`: show the number, a button "Run final check" with a choice of an earlier check as baseline, and the result: verdict, counts, `note`, and `held_out_by` in words ("hidden topics" or "hidden wordings of visible topics").
+3. Show "too few to judge" as its own state, not as a failure.
+
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
 Done:

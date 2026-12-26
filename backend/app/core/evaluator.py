@@ -6,6 +6,7 @@ from dataclasses import asdict
 from app.adapters.http_chat import response_path, sources_in
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
+from app.core.marks import is_final
 from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
@@ -119,7 +120,7 @@ def _score_run(
     variant: str | None,
 ) -> int:
     run_id = str(run["id"])
-    cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
+    cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"], held_out=is_final(run))}
     sources = _response_path(repo, run, "sources") if use_judge else None
 
     scores: dict[str, list[Score]] = {}

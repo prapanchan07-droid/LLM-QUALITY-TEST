@@ -23,7 +23,7 @@ from app.core.repository import Repository
 ID_KINDS = {
     "app_id": "app", "app_version_id": "app_version", "suite_id": "suite", "run_id": "run",
     "baseline_run_id": "run", "candidate_run_id": "run", "comparison_id": "comparison",
-    "gate_id": "gate",
+    "gate_id": "gate", "check_id": "run", "baseline_check_id": "run",
 }
 # The repository looks these up together with their app or suite, which is checked.
 WITHIN_A_PARENT = ("case_id", "fact_id")

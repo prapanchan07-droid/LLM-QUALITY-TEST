@@ -24,6 +24,7 @@ from app.core.allowance import counted
 from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
+from app.core.marks import HELD_OUT, is_held_out
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
@@ -61,6 +62,7 @@ class Options:
     max_llm_calls: int = 10
     copy_of: str | None = None  # a suite made from the same seed file
     public_attacks: bool = False  # also the fixed attacks of app/packs/attacks.py
+    held_out: bool = False  # keep about a fifth of the questions for the final check
 
     def validate(self) -> None:
         unknown = sorted(set(self.categories) - set(making.CATEGORIES))
@@ -81,6 +83,9 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
     copies = []
     for case in cases:
         copy = {k: case[k] for k in ("category", "input", "expected", "tags", "group_key")}
+        if is_held_out(case):  # the mark is put back when the copy is stored
+            copy["held_out"] = case["expected"][HELD_OUT]
+            copy["expected"] = {k: v for k, v in copy["expected"].items() if k != HELD_OUT}
         if case.get("suspect_reason"):
             copy["suspect"] = case["suspect_reason"]
             copy |= {k: case.get(k) for k in ("suspect_reply", "suspect_part", "question_wrong")}
@@ -91,10 +96,56 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
             if fact is None or not str(old.get("behaviour")).startswith(f"states this: {fact.answer}"):
                 raise GeneratorError("the seed file is not the one this suite was made from")
             values = making.with_wordings(old.get("must_contain") or fact.key_facts, fact)
-            kept = {k: v for k, v in old.items() if not k.startswith("must_contain")}
+            kept = {k: v for k, v in old.items() if not k.startswith("must_contain") and k != HELD_OUT}
             copy["expected"] = kept | making.fact_checks(seed, fact, values)
         copies.append(copy)
     return copies
+
+
+# Of the questions about facts, for the final check (T40).
+HELD_SHARE = 0.2
+# How they were chosen, kept with each held-out case.
+BY_TOPIC, BY_WORDING = "topic", "wording"
+
+
+def hold_out(cases: list[dict], seed: int) -> None:
+    """Mark about HELD_SHARE of the questions about facts that the app answered.
+
+    With enough facts, whole topics are taken: all wordings of a fact stay
+    together, so no near copy of a held-out question is left among those that
+    everyone sees. A verdict needs MIN_GROUPS topics, so with fewer facts than
+    that allows, some wordings of each fact are taken instead. That hides
+    questions, not topics."""
+    groups: dict[str, list[dict]] = {}
+    for i, case in enumerate(cases):
+        if case["category"] in making.ABOUT_FACTS and not case["suspect"]:
+            groups.setdefault(case["group_key"] or f"case:{i}", []).append(case)
+    rng = random.Random(seed)
+    keys = sorted(groups)
+    rng.shuffle(keys)
+    wanted, held = round(sum(map(len, groups.values())) * HELD_SHARE), 0
+    if len(groups) * HELD_SHARE >= MIN_GROUPS:
+        for key in keys:
+            size = len(groups[key])
+            if held < wanted and held + size - wanted <= wanted - held:  # nearer with it than without
+                for case in groups[key]:
+                    case["held_out"] = BY_TOPIC
+                held += size
+        return
+    waiting = {}
+    for key in keys:
+        texts = [c["input"]["message"] for c in groups[key]]
+        # Never a question that is, word for word, part of another wording.
+        free = [c for c, text in zip(groups[key], texts) if not any(text != other and text in other for other in texts)]
+        waiting[key] = rng.sample(free, min(len(free), len(texts) - 1))  # one at least stays seen
+    while held < wanted:
+        taken = held
+        for key in keys:  # one of each in turn
+            if held < wanted and waiting[key]:
+                waiting[key].pop()["held_out"] = BY_WORDING
+                held += 1
+        if held == taken:
+            return
 
 
 class Questions:
@@ -328,7 +379,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
             if source is None or str(source["app_id"]) != str(app["id"]):
                 raise GeneratorError("the suite to copy was not found for this app")
             models.update((source.get("metadata") or {}).get("model") or [])
-            pool.cases, first = copied_cases(repo.list_cases(options.copy_of), seed), {}
+            pool.cases, first = copied_cases(repo.list_cases(options.copy_of, held_out=None), seed), {}
             asked = sum("suspect" not in c for c in pool.cases)
             if asked > options.size:
                 raise GeneratorError(f"the suite to copy has {asked} questions to check, which is more "
@@ -369,13 +420,19 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in pool.cases:
         schema.validate(case["expected"])
-    included = [c for c in pool.cases if options.keep_suspect or not c["suspect"]]
+    if options.held_out and not any(c.get("held_out") for c in pool.cases):
+        hold_out(pool.cases, options.seed)
+    held = [c for c in pool.cases if c.get("held_out")]
+    # What normal runs ask. The held-out questions are named nowhere: not in the
+    # warnings and not in the review.
+    included = [c for c in pool.cases if (options.keep_suspect or not c["suspect"]) and not c.get("held_out")]
     rows = [
-        {"category": c["category"], "input": c["input"], "expected": c["expected"],
+        {"category": c["category"], "input": c["input"],
+         "expected": {**c["expected"], HELD_OUT: c["held_out"]} if c.get("held_out") else c["expected"],
          "tags": c["tags"], "group_key": c["group_key"], "suspect_reason": c["suspect"],
          "suspect_reply": c.get("suspect_reply"), "suspect_part": c.get("suspect_part"),
          "question_wrong": bool(c.get("question_wrong")),
-         "excluded": bool(c["suspect"]) and not options.keep_suspect}
+         "excluded": bool(c.get("held_out")) or (bool(c["suspect"]) and not options.keep_suspect)}
         for c in pool.cases
     ]
     repo.add_cases(suite_id, rows)
@@ -426,6 +483,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         "warnings": warnings,
         **({"copied_from": options.copy_of} if options.copy_of else {}),
         **({"public_attacks": attacks} if attacks else {}),
+        **({"held_out": len(held), "held_out_by": held[0]["held_out"]} if held else {}),
     }
     metadata["review"] = review(metadata, included, suspects, options.seed)
     return metadata, stopped

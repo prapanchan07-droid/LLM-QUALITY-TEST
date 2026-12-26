@@ -16,6 +16,7 @@ from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, se
 from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
+from app.core import final_check
 from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
@@ -24,6 +25,7 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
+from app.core.marks import is_final
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
 from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyRuns
@@ -312,7 +314,8 @@ def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list
     return [
         {
             "id": s["id"], "name": s["name"], "created_at": s["created_at"],
-            "cases": {"included": s["included"], "excluded": s["excluded"]},
+            "cases": {"included": s["included"], "excluded": s["excluded"],
+                      **({"held_out": s["held_out"]} if s.get("held_out") else {})},
             "generation_status": s["generation_status"],
         }
         for s in repo.list_suites(str(app_id))
@@ -396,8 +399,9 @@ def post_run(
 
 
 def _require_run(repo: Repository, run_id: UUID) -> dict:
+    """Not the run of a final check: its results hold the held-out questions."""
     run = repo.get_run(str(run_id))
-    if run is None:
+    if run is None or is_final(run):
         raise HTTPException(404, "run not found")
     return run
 
@@ -496,7 +500,7 @@ def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dic
 
 def _reported(repo: Repository, run_id: UUID, make):
     loaded = repo.load_report(str(run_id))
-    if loaded is None:
+    if loaded is None or is_final(loaded["run"]):
         raise HTTPException(404, "run not found")
     try:
         return make(loaded)
@@ -640,6 +644,7 @@ class GenerateIn(BaseModel):
     max_llm_calls: int = Field(10, ge=0, le=50)
     name: str | None = Field(None, min_length=1)
     public_attacks: bool = False
+    held_out: bool = False
 
 
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
@@ -689,3 +694,58 @@ def get_generation(suite_id: UUID, repo: Repository = Depends(get_repository)) -
         "incomplete": bool((metadata or {}).get("incomplete")),
         "metadata": metadata,
     }
+
+
+class FinalCheckIn(BaseModel):
+    app_version_id: UUID
+    baseline_check_id: UUID | None = None
+    repeats: int = Field(final_check.REPEATS, ge=1, le=5)
+    policy: dict = Field(default_factory=dict)
+
+
+def _require_suite(repo: Repository, suite_id: UUID) -> str:
+    if repo.get_suite(str(suite_id)) is None:
+        raise HTTPException(404, "suite not found")
+    return str(suite_id)
+
+
+@router.post("/suites/{suite_id}/final-check", status_code=202)
+def post_final_check(
+    suite_id: UUID,
+    body: FinalCheckIn,
+    background: BackgroundTasks,
+    response: Response,
+    repo: Repository = Depends(get_repository),
+    factory: AdapterFactory = Depends(get_adapter_factory),
+) -> dict:
+    """Run only the held-out questions. With too few of them nothing is sent."""
+    suite = _require_suite(repo, suite_id)
+    held = final_check.size(repo, suite)
+    if not held["can_judge"]:
+        response.status_code = 200
+        return {"id": None, "status": "not started", "verdict": final_check.TOO_FEW, **held}
+    try:
+        check_id = final_check.start(
+            repo, suite, str(body.app_version_id),
+            body.baseline_check_id and str(body.baseline_check_id), body.repeats, body.policy)
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
+    except ValueError as exc:  # CheckError and GateError too
+        raise HTTPException(422, str(exc)) from None
+    background.add_task(final_check.run_check, repo, check_id, factory)
+    return {"id": check_id, "status": "running", "verdict": None, **held}
+
+
+@router.get("/suites/{suite_id}/final-check")
+def get_final_checks(suite_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    suite = _require_suite(repo, suite_id)
+    return {**final_check.size(repo, suite), "checks": final_check.checks_of(repo, suite)}
+
+
+@router.get("/suites/{suite_id}/final-check/{check_id}")
+def get_final_check(suite_id: UUID, check_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    run = final_check.check_of(repo, str(suite_id), str(check_id))
+    if run is None:
+        raise HTTPException(404, "final check not found")
+    return final_check.result(repo, run)
+
