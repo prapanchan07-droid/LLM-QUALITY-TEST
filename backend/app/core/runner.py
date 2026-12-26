@@ -14,6 +14,7 @@ from psycopg_pool import PoolTimeout
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
+from app.adapters.keys import restricted
 from app.adapters.settings import connection
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
@@ -43,6 +44,7 @@ def build_adapter(app: dict) -> Adapter:
         key_header=own.key_header,
         key_prefix=own.key_prefix,
         headers=own.headers,
+        public_only=restricted(app),
     )
 
 

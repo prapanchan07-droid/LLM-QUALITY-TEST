@@ -12,9 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 from app.adapters.base import NotSent
 from app.adapters.connection_check import result, try_out
 from app.adapters.http_chat import check_auth_env_var, scrub
+from app.adapters.keys import app_key, restricted
+from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
-from app.config import get_secret
 from app.core.allowance import counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
@@ -63,14 +64,14 @@ MAX_DAILY_LIMIT = 1_000_000
 class AppIn(BaseModel):
     name: str = Field(min_length=1)
     endpoint_url: HttpUrl
-    auth_env_var: str
+    auth_env_var: str | None = None  # the operator's apps only, who must give it
     profile: dict = Field(default_factory=dict)
     daily_limit: int | None = Field(None, ge=0, le=MAX_DAILY_LIMIT)
 
     @field_validator("auth_env_var")
     @classmethod
-    def _allowed(cls, value: str) -> str:
-        return check_auth_env_var(value)
+    def _allowed(cls, value: str | None) -> str | None:
+        return value if value is None else check_auth_env_var(value)
 
 
 class VersionIn(BaseModel):
@@ -87,7 +88,20 @@ class RunIn(BaseModel):
     config: dict = Field(default_factory=dict)
 
 
-def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> dict:
+NO_VARIABLES = "only the platform's operator can name a key variable of the server"
+
+
+def _public(*urls: object) -> None:
+    """422 unless each given address is a public https one (app/adapters/public.py)."""
+    for url in urls:
+        if url:
+            try:
+                check_public_url(str(url))
+            except NotPublic as exc:
+                raise HTTPException(422, str(exc)) from None
+
+
+def _checked_settings(stored: dict | None, changes: dict, key: str | None) -> dict:
     """The connection settings after a change, or 422 with the reason."""
     if not isinstance(changes, dict):
         raise HTTPException(422, "profile.http must be an object")
@@ -95,7 +109,7 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
         settings = changed(stored, changes)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    key = get_secret(auth_env_var) or ""
+    key = key or ""
     if len(key) >= 8 and scrub(settings, key) != settings:
         raise HTTPException(422, "the settings hold the app's key. Take it out: the platform reads the "
                                  "key from the environment and sends it in key_header")
@@ -105,12 +119,19 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
 @router.post("/apps", status_code=201)
 def post_app(body: AppIn, repo: Repository = Depends(get_repository),
              caller: Caller = Depends(current_caller)) -> dict:
+    if not caller.operator and body.auth_env_var:
+        raise HTTPException(403, NO_VARIABLES)
+    if caller.operator and not body.auth_env_var:
+        raise HTTPException(422, "auth_env_var is required")
     try:
         profile = new_profile(body.profile)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     if profile.get("http"):
-        profile["http"] = _checked_settings({}, profile["http"], body.auth_env_var)
+        key = app_key({"auth_env_var": body.auth_env_var})
+        profile["http"] = _checked_settings({}, profile["http"], key)
+    if not caller.operator:
+        _public(body.endpoint_url, (profile.get("http") or {}).get("health_url"))
     app_id = repo.create_app(
         body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
         owner_id=caller.user_id,
@@ -136,7 +157,7 @@ def require_app(repo: Repository, app_id: UUID) -> dict:
 
 def _connection(repo: Repository, app: dict) -> dict:
     """The settings in full. Never the address, the key or its variable's name."""
-    key = get_secret(app["auth_env_var"])
+    key = app_key(app)
     settings = connection(app).model_dump(mode="json", exclude={"health_url"})
     return {**scrub(settings, key or ""), "key_is_set": bool(key), **limits(repo, app)}
 
@@ -166,16 +187,22 @@ class ConnectionIn(BaseModel):
 
 @router.post("/apps/{app_id}/connection")
 def post_connection(
-    app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository)
+    app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> dict:
     app = require_app(repo, app_id)
+    if not caller.operator and "auth_env_var" in body.model_fields_set:
+        raise HTTPException(403, NO_VARIABLES)
     fields = {name: str(value) if name == "endpoint_url" else value
               for name, value in body.model_dump(include=body.model_fields_set).items()
               if name in ConnectionIn.model_fields}
     if body.model_extra:
         stored = (app.get("profile") or {}).get("http")
-        variable = fields.get("auth_env_var", app["auth_env_var"])
-        fields["profile"] = {"http": _checked_settings(stored, body.model_extra, variable)}
+        key = app_key({**app, "auth_env_var": fields.get("auth_env_var", app["auth_env_var"])})
+        fields["profile"] = {"http": _checked_settings(stored, body.model_extra, key)}
+    if restricted(app):  # only what changes: a saved address is checked at every request anyway
+        new = (body.model_extra or {}).get("health_url")
+        _public(fields.get("endpoint_url"), new)
     if fields:
         repo.update_app(str(app_id), fields)
     return _connection(repo, {**app, **fields})

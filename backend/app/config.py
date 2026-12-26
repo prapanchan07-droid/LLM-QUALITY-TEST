@@ -1,6 +1,7 @@
 """Settings read from environment variables and the repo-root .env file."""
 
 import os
+import uuid
 from functools import lru_cache
 from pathlib import Path
 
@@ -26,6 +27,14 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def operator_id() -> str | None:
+    """The account of who runs the platform, with sign-in (QE_OPERATOR_ID)."""
+    try:
+        return str(uuid.UUID((get_secret("QE_OPERATOR_ID") or "").strip()))
+    except ValueError:
+        return None
 
 
 def get_secret(name: str) -> str | None:

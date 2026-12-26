@@ -18,6 +18,7 @@ from urllib.parse import urljoin
 import httpx
 
 from app.adapters.base import Adapter, AdapterResponse
+from app.adapters.public import REFUSED, NotPublic, PublicOnly
 from app.adapters.settings import DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, filled
 from app.config import get_secret
 
@@ -117,10 +118,13 @@ class HttpChatAdapter(Adapter):
         key_header: str = "Authorization",
         key_prefix: str = "Bearer",
         headers: dict[str, str] | None = None,
+        public_only: bool = False,
     ):
         self.endpoint_url = endpoint_url
         self.health_url = health_url or urljoin(endpoint_url, "/health")
-        self.auth_env_var = check_auth_env_var(auth_env_var)
+        # public_only: an app of another user (app/adapters/keys.py). No variable is read.
+        self.public_only = public_only
+        self.auth_env_var = None if public_only else check_auth_env_var(auth_env_var)
         self.request_map = request_map or DEFAULT_REQUEST_MAP
         self.response_map = {**DEFAULT_RESPONSE_MAP, **(response_map or {})}
         self.body, self.headers = body, headers or {}
@@ -131,16 +135,20 @@ class HttpChatAdapter(Adapter):
         self._slots = asyncio.Semaphore(max_concurrency)
         # Redirects stay off so the key is never forwarded to another address.
         self._client = httpx.AsyncClient(
-            transport=transport, timeout=timeout_s, follow_redirects=False
+            transport=PublicOnly(transport) if public_only else transport,
+            timeout=timeout_s, follow_redirects=False, trust_env=not public_only,
         )
 
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def read_key(self) -> str | None:
+        return get_secret(self.auth_env_var) if self.auth_env_var else None
+
     async def send(self, case_input: dict) -> AdapterResponse:
-        key = get_secret(self.auth_env_var)
-        if not key:
-            return AdapterResponse(error=f"{self.auth_env_var} is not set")
+        key = self.read_key()
+        if not key:  # "is not set" makes it a setup error (app/judge/rules.py)
+            return AdapterResponse(error=f"{self.auth_env_var or 'the key of this app'} is not set")
         async with self._slots:
             tries, warmed = 0, False
             while True:
@@ -221,6 +229,8 @@ class HttpChatAdapter(Adapter):
             return outcome(error=f"connection error: {type(exc).__name__}"), "warm", None
         except (TimeoutError, httpx.TimeoutException):
             return outcome(error=f"timeout after {self.timeout_s:g}s"), None, None
+        except NotPublic:
+            return outcome(error=f"request failed: {REFUSED}"), None, None
         except Exception as exc:
             return outcome(error=f"request failed: {type(exc).__name__}"), None, None
 

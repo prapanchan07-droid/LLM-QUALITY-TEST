@@ -218,13 +218,14 @@ def test_what_has_no_owner_is_the_operators_and_nothing_else_is(world):
     assert as_user(ANNA).get(f"/runs/{world['nobody']['run_id']}").status_code == 404
 
 
-def test_a_new_app_belongs_to_its_maker(world, repo):
-    body = {"name": "new", "endpoint_url": "http://app.test/chat", "auth_env_var": "MOCK_APP_TEST_KEY"}
+def test_a_new_app_belongs_to_its_maker(world, repo, monkeypatch):
+    monkeypatch.setattr(routes, "check_public_url", lambda url: None)  # tests/test_outbound.py
+    body = {"name": "new", "endpoint_url": "https://app.test/chat"}
     made = as_user(BEN).post("/apps", json=body).json()["id"]
 
     assert repo.apps[made]["owner_id"] == BEN
     assert as_user(ANNA).get(f"/apps/{made}/versions").status_code == 404
-    mine = as_admin().post("/apps", json=body).json()["id"]
+    mine = as_admin().post("/apps", json={**body, "auth_env_var": "MOCK_APP_TEST_KEY"}).json()["id"]
     assert repo.apps[mine]["owner_id"] == OWNER
 
 
