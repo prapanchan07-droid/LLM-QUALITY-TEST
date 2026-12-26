@@ -41,6 +41,7 @@ import {
   GenerateSuiteResponse,
   IdResponse,
   ListSuiteCasesOptions,
+  MeResponse,
   ProfileConfirmResponse,
   ProfileDraftRequest,
   ProfileDraftResponse,
@@ -160,7 +161,7 @@ async function requestJson<T>(
           : `Request failed with status ${response.status}`;
       try {
         const data = await response.json();
-        if (response.status !== 401 && data && typeof data.detail === "string") {
+        if (data && typeof data.detail === "string" && data.detail.trim()) {
           detail = data.detail;
         }
       } catch {
@@ -189,6 +190,9 @@ export function createHttpApiClient(
   getAdminKey: () => string = loadAdminKey
 ): ApiClient {
   return {
+    getMe(): Promise<MeResponse> {
+      return requestJson<MeResponse>(baseUrl, "/me", getAdminKey);
+    },
     listApps(limit = 200): Promise<AppListItem[]> {
       return requestJson<AppListItem[]>(
         baseUrl,
@@ -250,6 +254,27 @@ export function createHttpApiClient(
         {
           method: "POST",
           body: JSON.stringify(payload),
+        }
+      );
+    },
+    setAppKey(appId: string, key: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/key`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ key }),
+        }
+      );
+    },
+    deleteAppKey(appId: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/key/delete`,
+        getAdminKey,
+        {
+          method: "POST",
         }
       );
     },
@@ -658,6 +683,9 @@ export function createMockApiClient(): ApiClient {
   const apps: AppListItem[] = [...MOCK_APP_LIST];
 
   return {
+    async getMe(): Promise<MeResponse> {
+      return { user_id: null, operator: true, sign_in: false };
+    },
     async listApps(_limit = 200): Promise<AppListItem[]> {
       return [...apps];
     },
@@ -964,12 +992,49 @@ export function createMockApiClient(): ApiClient {
         requests_per_minute: payload.requests_per_minute ?? null,
         timeout_s: payload.timeout_s ?? 30,
         key_is_set: true,
+        key_saved_at: new Date().toISOString(),
         daily_limit: payload.daily_limit === undefined ? 100 : payload.daily_limit,
         sent_today: 20,
         left_today:
           payload.daily_limit === null
             ? null
             : Math.max(0, (payload.daily_limit ?? 100) - 20),
+      };
+    },
+    async setAppKey(_appId: string, _key: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: true,
+        key_saved_at: new Date().toISOString(),
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
+      };
+    },
+    async deleteAppKey(_appId: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: false,
+        key_saved_at: null,
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
       };
     },
     async testAppConnection(

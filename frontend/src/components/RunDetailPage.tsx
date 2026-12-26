@@ -17,6 +17,7 @@ import { StatusBadge } from "./StatusBadge";
 interface RunDetailPageProps {
   client: ApiClient;
   runId: string;
+  operator?: boolean;
   onBack: () => void;
   onOpenReport?: () => void;
 }
@@ -33,6 +34,7 @@ function formatPct(rate: number | null): string {
 export function RunDetailPage({
   client,
   runId,
+  operator = true,
   onBack,
   onOpenReport,
 }: RunDetailPageProps) {
@@ -172,7 +174,7 @@ export function RunDetailPage({
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const withJudge = useJudge && allowExternalLlm;
+      const withJudge = operator && useJudge && allowExternalLlm;
       setJudgeRequested(withJudge);
       const resp = await client.evaluateRun(
         runId,
@@ -314,34 +316,42 @@ export function RunDetailPage({
               Quality report
             </button>
           )}
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={useJudge}
-              onChange={(e) => setUseJudge(e.target.checked)}
-            />
-            <span>Use LLM judge</span>
-            <span
-              className="judge-quota-note"
-              data-testid="judge-quota-note"
-            >
-              (uses limited daily Gemini quota)
-            </span>
-          </label>
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={allowExternalLlm}
-              onChange={(e) => setAllowExternalLlm(e.target.checked)}
-            />
-            <span>
-              My replies are synthetic or public and may be sent to Gemini
-            </span>
-          </label>
+          {operator && (
+            <>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={useJudge}
+                  onChange={(e) => setUseJudge(e.target.checked)}
+                />
+                <span>Use LLM judge</span>
+                <span
+                  className="judge-quota-note"
+                  data-testid="judge-quota-note"
+                >
+                  (uses limited daily Gemini quota)
+                </span>
+              </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={allowExternalLlm}
+                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                />
+                <span>
+                  My replies are synthetic or public and may be sent to Gemini
+                </span>
+              </label>
+            </>
+          )}
           <button
             type="button"
             className="btn-primary"
-            disabled={evaluating || loading || (useJudge && !allowExternalLlm)}
+            disabled={
+              evaluating ||
+              loading ||
+              (operator && useJudge && !allowExternalLlm)
+            }
             onClick={handleEvaluate}
           >
             {evaluating ? "Evaluating…" : "Evaluate"}

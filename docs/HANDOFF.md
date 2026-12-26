@@ -2,6 +2,41 @@
 
 Newest first.
 
+## 2026-12-26 20:42, Antigravity, T35b (T35, T36, T37 dashboard)
+
+Done:
+- **Sign-in & session (`frontend/src/auth/supabase.ts`, `AuthScreen.tsx`, `App.tsx`, `frontend/.env.example`):**
+  - Calls `GET /me` on load (in non-mock mode). On `401`, shows the sign-in screen with the API's `detail` reason.
+  - Uses `@supabase/supabase-js` with **sessionStorage** (never `localStorage`), auto-refresh token, and only the public anon key (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, empty in `frontend/.env.example`).
+  - No sign-up form; includes a **Set your password** screen for invited users (`PASSWORD_RECOVERY` or URL `type=invite`/`type=recovery`).
+  - Sends the access token as `Authorization: Bearer <token>` on every request.
+  - Adds a **Sign out** button that signs out and clears displayed state (`view` reset + `refreshTick` bump).
+  - With `sign_in: false`, keeps the existing admin key field and works without `VITE_SUPABASE_*` variables.
+- **Operator limits (`RunDetailPage.tsx`, `GenerateSuitePage.tsx`, `ProfilePage.tsx`, `AppsPage.tsx`):**
+  - With `operator: false`, hides the LLM judge + consent checkboxes, suite AI options (`No LLM`, `Allow external LLM`), AI profile draft option, and key variable fields (`auth_env_var`).
+  - Limits daily message limit inputs to `2000` when `operator: false`.
+  - Creating an app allows omitting `auth_env_var` and prompts to enter the chatbot key afterward.
+- **Chatbot key (`AppsPage.tsx`, `api/client.ts`, `api/types.ts`):**
+  - Added password field **Chatbot key** (`POST /apps/{id}/key`) and **Remove key** button (`POST /apps/{id}/key/delete`).
+  - Clears the password field immediately after sending; never stores the key in the browser; shows only `key_is_set` and `key_saved_at`.
+- **429 & oversized replies (`ReportPage.tsx`, `AppsPage.tsx`, `RunsPage.tsx`, `RunDetailPage.tsx`):**
+  - Displays the `detail` message from HTTP `429` on starting or continuing a run.
+  - Displays `errors.oversized` on `ReportPage` and `reply_too_large` clearly on `AppsPage` connection test.
+- Added Vitest tests in `frontend/src/test/AuthLimitsKeysT35T37.test.tsx`.
+- Did not touch `.env`, Supabase, `backend/`, the main folder, or any running servers. Left `demo_apps/stop_demo.ps1` untouched.
+
+Not done / known issues:
+- Not tested against a real Supabase project (tested with fake Supabase client and fake API responses).
+
+Next agent must know:
+- `T35` (PR #69), `T36` (PR #70), and `T37` (PR #71) are marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 19:03, Claude Code, T37 (sign-in, part 3 of 3; after T36)
 
 Done:
