@@ -225,11 +225,13 @@ def _held_back(report: dict) -> Html | None:
         return None
     return h("section", h("h2", "Questions that were held back"),
              h("p", "The chatbot failed these when the suite was made, so this run did not ask them. They count as "
-                    "wrong, unless the owner has marked the question itself as wrong.", class_="soft"),
+                    "wrong, unless the chatbot rejected the message or the owner has marked the question itself as "
+                    "wrong.", class_="soft"),
              _table([("Question", "text"), ("Reply", "text"), ("Why it was held back", None), ("Part", "short"),
                      ("Counts as wrong", "short")],
                     [[_said(c["question"]), _said(c["reply"], "not stored, because the suite is older"),
-                      c["reason"], _part(c["part"]), "no" if c["question_wrong"] else "yes"]
+                      c["reason"], _part(c["part"]),
+                      "no" if c["question_wrong"] else "rejected" if c.get("rejected") else "yes"]
                      for c in held]))
 
 
@@ -264,13 +266,13 @@ def _to_review(report: dict) -> Html | None:
 
 def _errors(report: dict) -> Html:
     errors, times = report["errors"], report["response_times"]
-    names = {"timeouts": "Too slow", "infra_errors": "Server or connection error", "config_errors":
+    names = {"rejected": "Rejected by the app", "timeouts": "Too slow", "infra_errors": "Server or connection error", "config_errors":
              "Wrong key or address", "without_result": "Reply missing"}
     seconds = lambda ms: f"{ms / 1000:.1f} s"
     return h("section", h("h2", "Errors and response times"),
              _table([("Error", None), ("Replies", "number")],
-                    [[name, errors[key]] for key, name in names.items() if errors[key]])
-             if any(errors[key] for key in names) else h("p", "Every question got a reply, without an error."),
+                    [[name, errors[key]] for key, name in names.items() if errors.get(key)])
+             if any(errors.get(key) for key in names) else h("p", "Every question got a reply, without an error."),
              _table([("Message", None), ("Replies", "number")], list(map(list, errors["messages"].items())))
              if errors["messages"] else None,
              h("p", f"Half of the replies came within {seconds(times['median_ms'])}, 95% within "

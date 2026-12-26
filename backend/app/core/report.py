@@ -27,7 +27,8 @@ from app.gate.gate import METRIC_MEANING
 from app.generator.build import UNCHECKED
 from app.generator.cases import CATEGORIES
 from app.judge.rules import (
-    NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, only_answered, required_values,
+    NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, nothing_answered, only_answered,
+    required_values,
     without_marks, wordings,
 )
 
@@ -164,6 +165,11 @@ def held_label(case: dict) -> dict:
     return {**label, "part": case.get("suspect_part") or label["part"]}
 
 
+def _was_rejected(case: dict) -> bool:
+    reason = case.get("suspect_reason") or ""
+    return reason.startswith(UNCHECKED) and classify_error(reason.removeprefix(UNCHECKED)) == "rejected"
+
+
 def _language(case: dict) -> str:
     message = str(case["input"].get("message") or "")
     return ((case.get("expected") or {}).get("language") or case["input"].get("language")
@@ -188,8 +194,10 @@ class _Run:
         self.cases = {str(c["id"]): c for c in loaded["cases"]}
         self.asked = {i: c for i, c in self.cases.items() if not c.get("excluded")}
         self.held = {i: c for i, c in self.cases.items() if c.get("excluded")}
-        # Those that the owner has not called wrong.
-        self.counted = {i: c for i, c in self.held.items() if not c.get("question_wrong")}
+        # Held back because the app rejected the message: neither right nor wrong.
+        self.rejected = {i: c for i, c in self.held.items() if _was_rejected(c)}
+        # Those that count as wrong: not rejected, and not called wrong by the owner.
+        self.counted = {i: c for i, c in self.held.items() if not c.get("question_wrong") and i not in self.rejected}
         self.results: dict[str, list[dict]] = {i: [] for i in self.asked}
         for result in sorted(loaded["results"], key=lambda r: r["repeat_index"]):
             self.results.setdefault(str(result["test_case_id"]), []).append(result)
@@ -224,7 +232,10 @@ class _Run:
     def entries(self, wanted=lambda case: True) -> list[tuple[str, list[bool], bool]]:
         own = [(_group(c), [self.right(r) for r in self.scored[i]], False)
                for i, c in self.asked.items() if wanted(c)]
-        return own + [(_group(c), [False] * self.repeats, True) for c in self.counted.values() if wanted(c)]
+        own += [(_group(c), [False] * self.repeats, True) for c in self.counted.values() if wanted(c)]
+        # No replies, so listed as not tested.
+        return own + [(_group(c), [], True) for c in self.rejected.values()
+                      if wanted(c) and not c.get("question_wrong")]
 
     def by_check(self, metric: str) -> list[tuple[str, list[bool], bool]]:
         """A held-back question counts only for the checks that it failed."""
@@ -318,6 +329,7 @@ def _held_back(run: _Run) -> list[dict]:
         **run.about(case_id), "reply": run.reply(case.get("suspect_reply")),
         "reason": case.get("suspect_reason"), "root_cause": run.held_labels[case_id]["root_cause"],
         "part": run.held_labels[case_id]["part"], "question_wrong": bool(case.get("question_wrong")),
+        **({"rejected": True} if case_id in run.rejected else {}),
     } for case_id, case in run.held.items()]
 
 
@@ -385,7 +397,10 @@ def _errors(run: _Run) -> dict:
     expected = run.run.get("expected_results")
     stored = sum(map(len, run.results.values()))
     missing = max(0, (len(run.asked) * run.repeats if expected is None else expected) - stored)
-    return {"timeouts": kinds["timeout"], "config_errors": kinds["config_error"],
+    if nothing_answered([r["error"] for rows in run.results.values() for r in rows]):
+        kinds["config_error"] += kinds.pop("rejected")
+    return {**({"rejected": kinds["rejected"]} if kinds["rejected"] else {}),
+            "timeouts": kinds["timeout"], "config_errors": kinds["config_error"],
             "infra_errors": kinds["infra_error"], "without_result": missing, "messages": dict(texts.most_common())}
 
 
@@ -501,6 +516,10 @@ def _sentences(report: dict, shown: bool) -> list[str]:
                     "checked, because the suite does not hold "
                     f"{'it' if count == 1 else 'them'}: take {'it' if count == 1 else 'them'} over in the profile "
                     "and make a new suite.")
+    rejected = errors.get("rejected", 0)
+    if rejected:
+        more.append(f"The chatbot rejected {_some(rejected, 'message')} with HTTP 400 or 403. That counts neither "
+                    "as right nor as wrong.")
     if asked["not_tested"]:
         more.append(f"{_some(asked['not_tested'], 'more question')} could not be tested, because no reply came that "
                     "could be checked.")
@@ -538,7 +557,7 @@ def build_report(loaded: dict) -> dict:
     own = run.run
     failures, causes, parts = _failures(run)
     language, kind = _language, lambda case: case.get("category") or "unknown"
-    counted = [*run.asked.values(), *run.counted.values()]
+    counted = [*run.asked.values(), *run.counted.values(), *run.rejected.values()]
 
     def split(name_of, known: list[str]) -> list[dict]:
         return [{"name": name, **_numbers(run.entries(lambda case: name_of(case) == name))}
@@ -558,7 +577,7 @@ def build_report(loaded: dict) -> dict:
             **_numbers(run.entries()),
             "judged_replies": sum(map(run.judged, run.all_scored)),
             "not_confirmed": sum("same_answer" in (c.get("expected") or {}) for c in run.asked.values()),
-            "marked_wrong": len(run.held) - len(run.counted),
+            "marked_wrong": sum(bool(c.get("question_wrong")) for c in run.held.values()),
             "needs_review": sum(bool(run.marked(r)) for r in run.all_scored),
         },
         "by_language": split(language, list(LANGUAGE_NAMES)),
@@ -602,7 +621,8 @@ def result_rows(loaded: dict) -> list[dict]:
             label = explain(result, run.cases[case_id], run.shown) or {}
             rows.append(row(
                 case_id, reply_number=result["repeat_index"] + 1,
-                result="not tested" if not result["scores"] else "right" if run.right(result) else
+                result="rejected by the app" if classify_error(result["error"]) == "rejected" else
+                "not tested" if not result["scores"] else "right" if run.right(result) else
                 "needs review" if label.get("failed_checks") == [NEEDS_REVIEW] else "wrong",
                 reply=run.secrets.reply(result["reply"]),
                 failed_checks="; ".join(label.get("failed_checks", [])),
@@ -615,7 +635,9 @@ def result_rows(loaded: dict) -> list[dict]:
     for case_id in sorted(run.held, key=place):
         case, label = run.held[case_id], run.held_labels[case_id]
         rows.append(row(
-            case_id, result="held back, the question is wrong" if case.get("question_wrong") else "held back, counts as wrong",
+            case_id, result="held back, the question is wrong" if case.get("question_wrong") else
+            "held back, rejected by the app" if case_id in run.rejected else
+            "held back, counts as wrong",
             reply=run.secrets.reply(case.get("suspect_reply")), failed_checks="; ".join(label["failed_checks"]),
             cause=label["root_cause"], part=label["part"], reason=case.get("suspect_reason")))
     return run.secrets.cleaned(rows)

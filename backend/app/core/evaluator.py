@@ -10,10 +10,10 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import NEEDS_REVIEW, Score, check, classify_error, same_answer
+from app.judge.rules import NEEDS_REVIEW, Score, check, classify_error, nothing_answered, same_answer
 from app.packs.agent import check_tools, tool_calls
 
-UNSCORED = ("config_error", "infra_error")
+UNSCORED = ("config_error", "infra_error", "rejected")
 JUDGE_METRICS = ("correctness", "faithfulness")
 
 logger = logging.getLogger(__name__)
@@ -198,7 +198,9 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
     cases = {str(c["id"]): c for c in suite_cases}
     by_result: dict[str, list[dict]] = {}
     by_metric: dict[str, list[bool]] = {}
-    excluded = dict.fromkeys(UNSCORED, 0)
+    # "rejected" is listed only when there is one, so that other summaries stay as they were.
+    excluded = dict.fromkeys(UNSCORED[:2], 0)
+    all_rejected = nothing_answered([result["error"] for result in results])
     unjudged = unscored = needs_review = 0
     for result in results:
         own = result["scores"]
@@ -211,8 +213,10 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
                 by_metric.setdefault(score["metric"], []).append(
                     score["passed"] and not (flagged and score["metric"] == "contains"))
         kind = classify_error(result["error"])
-        if kind in excluded:
-            excluded[kind] += 1
+        if kind == "rejected" and all_rejected:
+            kind = "config_error"
+        if kind in UNSCORED:
+            excluded[kind] = excluded.get(kind, 0) + 1
             continue
         unscored += not own
         expected = cases[str(result["test_case_id"])].get("expected") or {}

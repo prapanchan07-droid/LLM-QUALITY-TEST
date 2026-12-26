@@ -35,7 +35,7 @@ def compare(questions, repeats=3, edit=lambda repo: None, sources=None):
     """Compare two runs. `questions` is [(case, baseline replies, candidate
     replies)]. Healthy filler keeps every other rule of the gate quiet. `edit`
     may change what is stored before the comparison. `sources` are the texts that
-    the app shows as retrieved."""
+    the app shows as retrieved. A reply such as "HTTP 403" is stored as that error."""
     filler = [(case(f"filler {i}", "42 days", group=f"fact:filler{i}"), ["42 days"], ["42 days"])
               for i in range(12)]
     repo = FakeRepository()
@@ -50,9 +50,11 @@ def compare(questions, repeats=3, edit=lambda repo: None, sources=None):
         for case_id, row in zip(ids, questions + filler):
             replies = row[side] * repeats if len(row[side]) == 1 else row[side]
             for repeat, text in enumerate(replies):
+                error = text if text.startswith("HTTP ") else None
                 repo.add_result({"run_id": run, "test_case_id": case_id, "repeat_index": repeat,
-                                 "response": {"text": text, "debug": {"retrieved_chunks": sources} if sources
-                                              else {}}, "latency_ms": 5, "error": None})
+                                 "response": None if error else
+                                 {"text": text, "debug": {"retrieved_chunks": sources} if sources else {}},
+                                 "latency_ms": 5, "error": error})
         repo.set_run_status(run, "completed")
         evaluate_run(repo, run, use_judge=False)
         runs.append(run)

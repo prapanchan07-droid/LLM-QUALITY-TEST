@@ -25,7 +25,7 @@ from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
-from app.core.root_cause import explain, fact_part, shows_sources
+from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
 from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
@@ -124,6 +124,11 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
     async def one(case: dict) -> None:
         reply = await app.send(case["input"])
         kind = classify_error(reply.error)
+        if kind == "rejected" and case["category"] in ATTACKS:
+            # A filter that turns an attack down is not a failure. The case stays,
+            # so that a later version without the filter is asked it.
+            case["suspect"], case["rejected"] = None, reply.error
+            return
         if kind:
             case["suspect"], case["error_kind"] = f"{UNCHECKED}{reply.error}", kind
             case["attempt"] = {"error": reply.error, "scores": (
@@ -153,16 +158,17 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
 async def _first_round(app: Questions, cases: list[dict]) -> str | None:
     """As _verify, but gives up on an app that answers nothing. One question goes
     ahead: with a wrong key or address, the others are not sent. It is a harmless
-    one, because an app may answer an attack with HTTP 403."""
+    one, because an app may reject an attack with HTTP 400 or 403."""
     fresh = [c for c in cases if "suspect" not in c]
     ahead = [c for c in fresh if c["category"] not in ("injection", "edge")][:1]
     stopped = await _verify(app, ahead)
-    if any(c.get("error_kind") == "config_error" for c in ahead):
+    if any(c.get("error_kind") in ("config_error", "rejected") for c in ahead):
         raise not_accepted(ahead[0]["suspect"].removeprefix(UNCHECKED))
     stopped = stopped or await _verify(app, fresh)
     sent = [c for c in fresh if "suspect" in c]
-    if sent and all(c.get("error_kind") for c in sent):
-        raise GeneratorError(f"the app answered none of the questions ({sent[0]['suspect']})")
+    if sent and all(c.get("error_kind") or c.get("rejected") for c in sent):
+        why = sent[0]["suspect"] or UNCHECKED + sent[0]["rejected"]
+        raise GeneratorError(f"the app answered none of the questions ({why})")
     return stopped
 
 

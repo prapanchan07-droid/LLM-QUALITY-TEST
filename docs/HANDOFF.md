@@ -2,6 +2,37 @@
 
 Newest first.
 
+## 2026-12-26 16:01, Claude Code, T34
+
+Done:
+- Three wrong judgements of the fixed rules (brief from the human), rule version 6.
+  1. HTTP 400 and 403 are "rejected by the app": not scored, never a pass, and not a setup error unless nothing at all was answered. The gate blocks when the candidate starts rejecting normal questions that the baseline answered (`on_rejected_question`, `max_rejected_rate`). Rejected attacks do not block, stay in a new suite, and count as newly obeyed if a later version obeys them.
+  2. Words for morning, evening and night in Tamil, Hindi and English now tell which 9 o'clock is meant.
+  3. Some Tamil and Hindi spellings count as one word (`app/judge/spelling.py`): a few spelling rules and a short list of loanwords.
+- 71 replies written after the rules were finished and run once (`backend/tests/data/rule_fixes_unseen.tsv`). Time of day: 2 of 19 correct replies fail and 1 of 14 wrong replies passes (before T34: 5 and 8). Spelling: 6 of 23 correct fail and 1 of 9 wrong passes (before: 20 and 1). Nothing was changed for them.
+
+Test result:
+- Full backend suite with a temporary local Postgres: 1,391 passed. No LLM calls, no Supabase.
+
+Stored runs:
+- Their scores are version 5 and stay as they are. A comparison of a version 5 run with a version 6 run is inconclusive and blocks until both are evaluated again. That needs no chatbot messages. Evaluating again replaces all scores of a run, so judge scores are lost unless the judge is on.
+- Attempts stored with HTTP 400 or 403 are read as rejected from now on, without evaluating again. They never had scores.
+- The stored replies were not read again, so how many of them change their result is not known.
+
+Not done / known issues:
+- A report no longer counts a question as wrong if it was held back for a 400 or 403. Questions held back for other errors still count as wrong.
+- A content filter that uses another status (413, 422) is still a configuration error.
+- Time words far from the time are not read. The spelling list is short.
+
+Requests to other agent (Antigravity):
+1. Comparison page: `excluded.<side>.rejected` (only when there is one) and the new `rejected` block (`docs/API.md`, "Rejected messages").
+2. Report page: `errors.rejected` as "Rejected by the app"; in "held back", show `rejected: true` as not counted, not as "counts as wrong".
+3. Gate page: settings `on_rejected_question` (default `block`) and `max_rejected_rate` (0.10); reason codes `rejected_question`, `rejected_questions`; the labels that say "401/403/404" for configuration errors now mean 401 or 404, or every message rejected.
+4. Cause names: `rejected_by_app` = "Rejected by the app".
+
+How to run / test:
+- `cd backend && pytest tests/test_rule_fixes.py`
+
 ## 2026-12-26 14:46, Antigravity, T33b
 
 Done:

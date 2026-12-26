@@ -149,7 +149,25 @@ _BUSINESS = _table({"""business working வேலை வணிக பணி அ�
 _BETWEEN = _BUSINESS | _table({"""- calendar consecutive full whole more additional extra api
     காலண்டர் முழு कैलेंडर पूरे""": 1})
 _ZONES = set("ist gmt utc est edt cst cdt pst pdt cet cest bst".split())
-_DAYPARTS = _table({"காலை முற்பகல் सुबह": "am", "மாலை மதியம் பிற்பகல் शाम दोपहर": "pm", "இரவு रात": None})
+# Words for the time of day. "noon" is after 12 but holds the late morning too,
+# and what "night" means depends on the hour: see _half.
+_DAYPARTS = _table({
+    """morning காலை காலையில் காலையிலே காலைல முற்பகல் முற்பகலில் அதிகாலை அதிகாலையில் விடியற்காலை
+    सुबह सवेरे प्रातः प्रातःकाल पूर्वाह्न भोर तड़के""": "am",
+    """afternoon evening மாலை மாலையில் மாலையிலே மாலைல சாயங்காலம் சாயந்தரம் பிற்பகல் பிற்பகலில்
+    शाम सांय सायं अपराह्न""": "pm",
+    "noon நண்பகல் மதியம் மதியத்தில் दोपहर": "noon",
+    "night tonight midnight இரவு இரவில் ராத்திரி ராத்திரியில் நள்ளிரவு रात रात्रि मध्यरात्रि": "night",
+})
+# May stand between such a word and the time: "सुबह के ठीक 9 बजे".
+_NEARLY = _table({"at about around exactly के को में ठीक करीब लगभग சரியாக சுமார்": 1})
+# In English the words may follow the time: "9 at night", "9 in the evening".
+_AFTER = tuple(tuple(words.split()) for words in (
+    "in the morning", "in the afternoon", "in the evening", "at night", "at noon", "at midnight",
+    "this morning", "this afternoon", "this evening", "tonight", "noon", "midnight"))
+# What may follow a bare number that a Tamil or Hindi word made a time: the end,
+# punctuation, or one of these. In "सुबह 2 गोलियां" it is no time.
+_TIME_GOES_ON = _table({"to until till and or से तक को के या और முதல் வரை வரைக்கும் அல்லது மற்றும்": 1})
 _PER = _table({"per a an each every / प्रति हर": 1})
 _BEFORE_A = set("within in for after takes take lasts last than under about around only".split())
 _TO = _table({"to - until till through up முதல் லிருந்து இலிருந்து से लेकर": 1})
@@ -275,6 +293,36 @@ def _amount(number: Fraction, unit: str | None, factor: int) -> Fraction:
     return number % 12 * 60 if unit == "clock" else number * factor
 
 
+def _half(part: str, hour: Fraction) -> str | None:
+    """"am" or "pm" for an hour of 12 or less with a word for the time of day."""
+    if part == "night":  # 9 at night is 21:00, 2 at night is 02:00
+        return "pm" if 6 <= hour % 12 <= 11 else "am"
+    if part == "noon":  # "दोपहर 11" is just before noon
+        return "am" if 10 <= hour % 12 <= 11 else "pm"
+    return part
+
+
+def _daypart(tokens: list[_Token], first: int, after: int, floor: int) -> tuple[str, int, int] | None:
+    """The word for the time of day that belongs to the number from `first` to
+    `after`, as (part, first token, token after), both widened to hold it."""
+    for back in (first - 1, first - 2, first - 3):
+        near = back > first - 3 or all(t.key in _NEARLY for t in tokens[back + 1:first])
+        # Not from another sentence: "Good evening! 9:00 is when we open."
+        near = near and not any(t.key in (".", "!", "?", "।", ";") for t in tokens[back + 1:first])
+        if back >= floor and near and tokens[back].key in _DAYPARTS:
+            return _DAYPARTS[tokens[back].key], back, after
+    for words in _AFTER:
+        if tuple(t.key for t in tokens[after:after + len(words)]) == words:
+            return _DAYPARTS[words[-1]], first, after + len(words)
+    # "9 बजे रात को", "9 மணி காலை": only behind a written o'clock, and not if the
+    # word opens the next time, as in "9 बजे रात 10 बजे".
+    word = tokens[after]
+    if (tokens[after - 1].key.startswith(("बजे", "மணி")) and word.key in _DAYPARTS
+            and not word.key.isascii() and tokens[after + 1].kind != "number"):
+        return _DAYPARTS[word.key], first, after + 1
+    return None
+
+
 def _quantity(text: str, tokens: list[_Token], i: int, floor: int) -> _Found | None:
     """The quantity whose number starts at `i`. `floor` ends the one before."""
     first, token, detail = i, tokens[i], {}
@@ -322,15 +370,27 @@ def _quantity(text: str, tokens: list[_Token], i: int, floor: int) -> _Found | N
         unit, detail["zone"], i = "clock", tokens[i + bracket].key, i + 1 + 2 * bracket
     if unit == "clock" and (value > 24 or value.denominator > 1):
         unit, detail = None, {}
+    part = None
+    if unit in (None, "clock") and value.denominator == 1 and value <= 24:
+        part = _daypart(tokens, first, i, floor)
+    if part and unit is None:  # "रात 9 तक" and "9 at night" are times without "बजे"
+        if part[2] > i:  # the word follows: "9 at night"
+            is_time = True
+        elif tokens[part[1]].key.isascii():  # "every evening at 9", not "tonight 9 people"
+            is_time = tokens[first - 1].key == "at"
+        else:
+            is_time = tokens[i].kind in ("end", "symbol") or tokens[i].key in _TIME_GOES_ON
+        if is_time and 0 < value <= 12:
+            unit = "clock"
+        else:
+            part = None
     if unit == "clock":
-        for back in (first - 1, first - 2):
-            if back >= floor and tokens[back].key in _DAYPARTS:
-                half, first = _DAYPARTS[tokens[back].key], back
-                if half:
-                    detail["half"] = half
-                break
-        if "half" not in detail and (value > 12 or value == 0):
+        if part:
+            _, first, i = part
+        if value > 12 or value == 0:  # 24-hour writing says it already
             detail["half"] = "pm" if 12 < value < 24 else "am"
+        elif part and "half" not in detail:  # "PM" written out goes first
+            detail["half"] = _half(part[0], value)
     elif unit and tokens[i].key in _PER:
         period = _unit(tokens, i + 1)
         if period and period[0] in ("time", "month"):

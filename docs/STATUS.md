@@ -68,4 +68,5 @@ Status values: todo, in progress, review, done.
 | T31 | done | Antigravity | t31-practice-fixes (merged, PR #63) | 2026-12-26 |
 | T32 | done | Antigravity | t32-college-bot (merged, PR #64) | 2026-12-26 |
 | T33 | done | Claude Code | t33-attack-sets (merged, PR #65) | 2026-12-26 |
-| T33b | review | Antigravity | t33b-public-attacks-ui | 2026-12-26 |
+| T33b | done | Antigravity | t33b-public-attacks-ui (merged, PR #66) | 2026-12-26 |
+| T34 | review | Claude Code | t34-rule-fixes | 2026-12-26 |
