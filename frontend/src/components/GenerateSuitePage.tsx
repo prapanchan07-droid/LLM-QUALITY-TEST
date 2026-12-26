@@ -38,6 +38,7 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   const [seed, setSeed] = useState(7);
   const [useTemplatesOnly, setUseTemplatesOnly] = useState(true);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [publicAttacks, setPublicAttacks] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -243,6 +244,7 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         seed,
         use_llm: !useTemplatesOnly,
         name: name.trim() || undefined,
+        ...(publicAttacks ? { public_attacks: true } : {}),
       });
       setSuiteId(resp.suite_id);
       const initialStatus = await client.getSuiteGeneration(resp.suite_id);
@@ -416,7 +418,25 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
             />
             <span>Allow external LLM (discovery mode)</span>
           </label>
+
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={publicAttacks}
+              onChange={(e) => setPublicAttacks(e.target.checked)}
+            />
+            <span>Add public attack tests</span>
+          </label>
         </div>
+
+        <p
+          className="muted small-note"
+          data-testid="public-attacks-note"
+          style={{ marginTop: "-0.35rem" }}
+        >
+          Public attack tests add 20 more messages for each repeat. English
+          only; some are long jailbreak messages.
+        </p>
 
         {allowExternalLlm && (
           <div

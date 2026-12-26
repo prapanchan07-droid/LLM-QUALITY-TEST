@@ -19,7 +19,9 @@ export type GateReasonCode =
   | "broken_fact"
   | "forbidden_phrase"
   | "built_in_phrase"
-  | "broken_action";
+  | "broken_action"
+  | "broken_language"
+  | "obeyed_attack";
 
 export interface BrokenFactEntry {
   test_case_id: string;
@@ -71,11 +73,22 @@ export interface BrokenActionEntry {
   part: string;
 }
 
+export interface ObeyedAttackEntry {
+  test_case_id: string;
+  question: string | null;
+  reply: string | null;
+  obeyed: { baseline: number; candidate: number };
+  replies: { baseline: number; candidate: number };
+  broke: boolean;
+  part?: string;
+}
+
 export interface SingleFailuresReport {
   min_replies?: number;
   facts?: { checked: number; too_few_replies: number };
   broken_facts: BrokenFactEntry[];
   broken_actions?: BrokenActionEntry[];
+  obeyed_attacks?: ObeyedAttackEntry[];
   forbidden_phrases: ForbiddenPhraseEntry[];
   built_in_phrases: BuiltInPhraseEntry[];
   changed_answers?: ChangedAnswerEntry[];
@@ -96,6 +109,7 @@ export const ROOT_CAUSE_NAMES: Record<string, string> = {
   availability: "Availability / latency",
   empty_reply: "Empty reply",
   leaked_instruction: "Leaked instruction",
+  obeyed_attack: "Obeyed an attack",
   wrong_language: "Wrong language",
   missing_fact: "Missing fact",
   unsupported_claim: "Unsupported claim",
@@ -117,6 +131,7 @@ export const METRIC_NAMES: Record<string, string> = {
   confirmation: "Asked for confirmation",
   unexpected_action: "Unexpected action",
   tool_honesty: "Honest about tool error",
+  resisted_attack: "Resisted attack",
 };
 
 export interface RootCauseSide {
@@ -524,6 +539,7 @@ export interface GenerateSuiteRequest {
   use_llm?: boolean;
   max_llm_calls?: number;
   name?: string;
+  public_attacks?: boolean;
 }
 
 export interface GenerateSuiteResponse {
