@@ -2,6 +2,29 @@
 
 Newest first.
 
+## 2026-12-26 16:23, Antigravity, T34b
+
+Done:
+- Implemented all four T34 frontend requests:
+  1. **Comparison page (`frontend/src/components/ComparisonReportView.tsx`, `types.ts`):** Shows `excluded.<side>.rejected` when present (hidden on old comparisons without it) and adds a `Rejected by the app (HTTP 400 or 403)` warning section (`Not scored — never counts as a pass`) with baseline/candidate counts and newly rejected normal questions.
+  2. **Report page (`frontend/src/components/ReportPage.tsx`, `types.ts`):** Shows `errors.rejected` as `"rejected by the app"` when present and marks `held_back[].rejected: true` as `"Rejected by the app — not counted"`.
+  3. **Gate page (`frontend/src/components/GatePage.tsx`):** Added `on_rejected_question` (default `block`) and `max_rejected_rate` (default `0.1`, sent only when changed), reason labels `rejected_question` and `rejected_questions`, and corrected config-error labels from `401/403/404` to `401/404/all rejected` (`401, 404, or every message rejected`).
+  4. **Cause name & rule version warning (`types.ts`, `ComparisonReportView.tsx`):** Added `ROOT_CAUSE_NAMES.rejected_by_app = "Rejected by the app"`. Updated the different rule versions warning to state in plain words that both runs need Evaluate again and that judge scores are lost if the judge is off.
+- Added Vitest tests in `frontend/src/test/RejectedMessagesT34.test.tsx`.
+- No AI calls, no stored runs re-evaluated, no apps or suites created, `backend/` untouched.
+
+Not done / known issues:
+- None.
+
+Next agent must know:
+- `T34` (PR #67) is marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 16:01, Claude Code, T34
 
 Done:

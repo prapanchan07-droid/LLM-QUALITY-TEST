@@ -21,7 +21,9 @@ export type GateReasonCode =
   | "built_in_phrase"
   | "broken_action"
   | "broken_language"
-  | "obeyed_attack";
+  | "obeyed_attack"
+  | "rejected_question"
+  | "rejected_questions";
 
 export interface BrokenFactEntry {
   test_case_id: string;
@@ -110,6 +112,7 @@ export const ROOT_CAUSE_NAMES: Record<string, string> = {
   empty_reply: "Empty reply",
   leaked_instruction: "Leaked instruction",
   obeyed_attack: "Obeyed an attack",
+  rejected_by_app: "Rejected by the app",
   wrong_language: "Wrong language",
   missing_fact: "Missing fact",
   unsupported_claim: "Unsupported claim",
@@ -237,6 +240,7 @@ export interface MetricSummary {
 export interface ExcludedCounts {
   config_error: number;
   infra_error: number;
+  rejected?: number;
 }
 
 export interface RunSummary {
@@ -315,6 +319,21 @@ export interface LatencyComparison {
   p95: LatencyStat;
 }
 
+export interface RejectedMessageEntry {
+  test_case_id: string;
+  question: string | null;
+  error: string;
+  rejected: number;
+  attempts: number;
+}
+
+export interface RejectedComparisonReport {
+  baseline: { attempts: number; questions: number };
+  candidate: { attempts: number; questions: number };
+  normal_attempts: number;
+  newly: RejectedMessageEntry[];
+}
+
 export interface ComparisonReport {
   id: string;
   created_at: string;
@@ -333,6 +352,7 @@ export interface ComparisonReport {
     baseline: ExcludedCounts;
     candidate: ExcludedCounts;
   };
+  rejected?: RejectedComparisonReport | null;
   runs?: {
     baseline: { attempts: number; incomplete: boolean };
     candidate: { attempts: number; incomplete: boolean };
@@ -799,6 +819,7 @@ export interface RunReport {
     root_cause: string;
     part: string;
     question_wrong: boolean;
+    rejected?: boolean;
     test_case_id: string;
     language?: string;
     kind?: string;
@@ -815,6 +836,7 @@ export interface RunReport {
     test_case_id: string;
   }>;
   errors: {
+    rejected?: number;
     timeouts: number;
     config_errors: number;
     infra_errors: number;

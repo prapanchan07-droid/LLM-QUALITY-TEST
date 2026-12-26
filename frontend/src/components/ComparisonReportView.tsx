@@ -337,7 +337,8 @@ export function ComparisonReportView({
             These runs were scored with different versions of the rules
             (baseline: {formatRuleVersions(report.rule_versions.baseline)},
             candidate: {formatRuleVersions(report.rule_versions.candidate)}), so
-            they cannot be compared reliably. Please evaluate both runs again.
+            they cannot be compared reliably. Both runs need Evaluate again.
+            Judge scores are lost if the judge is off.
           </p>
         </div>
       )}
@@ -524,13 +525,76 @@ export function ComparisonReportView({
         </div>
       )}
 
+      {report.rejected && (
+        <div
+          className="warnings-box"
+          role="status"
+          data-testid="rejected-messages-section"
+        >
+          <strong>Rejected by the app (HTTP 400 or 403)</strong>
+          <p className="small-note" style={{ marginTop: "0.25rem" }}>
+            Not scored — never counts as a pass. Baseline:{" "}
+            <span className="mono">
+              {report.rejected.baseline.attempts} attempt(s) across{" "}
+              {report.rejected.baseline.questions} question(s)
+            </span>
+            ; candidate:{" "}
+            <span className="mono">
+              {report.rejected.candidate.attempts} attempt(s) across{" "}
+              {report.rejected.candidate.questions} question(s)
+            </span>
+            .
+          </p>
+          {report.rejected.newly.length > 0 ? (
+            <div style={{ marginTop: "0.5rem" }}>
+              <strong>
+                Normal questions newly rejected by the candidate (
+                {report.rejected.newly.length} of{" "}
+                {report.rejected.normal_attempts} normal attempts)
+              </strong>
+              <ul>
+                {report.rejected.newly.map((entry, idx) => (
+                  <li key={`rej-${idx}-${entry.test_case_id}`}>
+                    {entry.question ? (
+                      <>“{entry.question}”</>
+                    ) : (
+                      <span className="mono">
+                        {shortId(entry.test_case_id)}
+                      </span>
+                    )}{" "}
+                    —{" "}
+                    <span className="badge badge-failed">
+                      Rejected by the app
+                    </span>{" "}
+                    ({entry.rejected} of {entry.attempts} candidate attempt(s),{" "}
+                    <span className="mono">{entry.error}</span>)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="small-note muted" style={{ marginTop: "0.25rem" }}>
+              No normal questions answered by the baseline were newly rejected.
+              Rejected attacks are not scored and do not block a release.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="meta-notes">
         <p data-testid="excluded-errors-note">
           <strong>Excluded errors:</strong> baseline{" "}
           {report.excluded.baseline.config_error} config_error /{" "}
-          {report.excluded.baseline.infra_error} infra_error; candidate{" "}
-          {report.excluded.candidate.config_error} config_error /{" "}
-          {report.excluded.candidate.infra_error} infra_error.
+          {report.excluded.baseline.infra_error} infra_error
+          {(report.excluded.baseline.rejected ?? 0) > 0 && (
+            <> / {report.excluded.baseline.rejected} rejected by the app</>
+          )}
+          ; candidate {report.excluded.candidate.config_error} config_error /{" "}
+          {report.excluded.candidate.infra_error} infra_error
+          {(report.excluded.candidate.rejected ?? 0) > 0 && (
+            <> / {report.excluded.candidate.rejected} rejected by the app</>
+          )}
+          .
         </p>
         <p data-testid="unjudged-compare-note">
           {neitherJudged ? (
