@@ -2,6 +2,31 @@
 
 Newest first.
 
+## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
+
+Done:
+- Merged PR #72 (`T35b`) as `669ac21` after all 6 CI checks passed; deleted branch `t35-t37-auth-limits-keys`.
+- Started temporary mock-mode Vite server on `http://127.0.0.1:5199/`, verified HTTP 200, and stopped it cleanly.
+- Fixed narrow-window responsive layout issues in `frontend/src/index.css`:
+  - Added `flex-wrap: wrap` on `.topbar-inner`, `.nav`, `.summary-strip`, `.pager`, and `.pager-buttons`.
+  - Replaced rigid `min-width: 240px` on `.control-label input, .control-label select` with `min-width: 0; width: 100%; max-width: 100%;` and `min-width: 0; max-width: 100%` on `.control-label`.
+  - Added `max-width: 100%` on `.ci-bar`.
+  - Added `@media (max-width: 640px)` rules tightening container padding, stacking `.controls` / `.compare-controls` / `.gen-grid`, and wrapping `.metric-bar-row` cleanly.
+- Added `frontend/src/test/NarrowLayoutAndQA.test.tsx` covering navigation across all main screens in mock mode and focus retention while typing.
+- `npm run build` passed (`3.50s`). Vitest: **19/19 files, 102/102 tests passed** (18 existing files 101/101 + new smoke test 1/1).
+
+Not done / known issues:
+- Live Chrome visual inspection on `http://127.0.0.1:5199/` could not run because `DevToolsActivePort` was not found (Chrome remote debugging was off). Needs a quick visual pass in a real browser at ~390px width.
+
+Next agent must know:
+- PR #72 is merged (`669ac21`). `demo_apps/stop_demo.ps1` was left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 20:42, Antigravity, T35b (T35, T36, T37 dashboard)
 
 Done:
