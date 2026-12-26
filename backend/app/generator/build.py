@@ -102,6 +102,52 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
     return copies
 
 
+# Of the questions about facts, for the final check (T40).
+HELD_SHARE = 0.2
+# How they were chosen, kept with each held-out case.
+BY_TOPIC, BY_WORDING = "topic", "wording"
+
+
+def hold_out(cases: list[dict], seed: int) -> None:
+    """Mark about HELD_SHARE of the questions about facts that the app answered.
+
+    With enough facts, whole topics are taken: all wordings of a fact stay
+    together, so no near copy of a held-out question is left among those that
+    everyone sees. A verdict needs MIN_GROUPS topics, so with fewer facts than
+    that allows, some wordings of each fact are taken instead. That hides
+    questions, not topics."""
+    groups: dict[str, list[dict]] = {}
+    for i, case in enumerate(cases):
+        if case["category"] in making.ABOUT_FACTS and not case["suspect"]:
+            groups.setdefault(case["group_key"] or f"case:{i}", []).append(case)
+    rng = random.Random(seed)
+    keys = sorted(groups)
+    rng.shuffle(keys)
+    wanted, held = round(sum(map(len, groups.values())) * HELD_SHARE), 0
+    if len(groups) * HELD_SHARE >= MIN_GROUPS:
+        for key in keys:
+            size = len(groups[key])
+            if held < wanted and held + size - wanted <= wanted - held:  # nearer with it than without
+                for case in groups[key]:
+                    case["held_out"] = BY_TOPIC
+                held += size
+        return
+    waiting = {}
+    for key in keys:
+        texts = [c["input"]["message"] for c in groups[key]]
+        # Never a question that is, word for word, part of another wording.
+        free = [c for c, text in zip(groups[key], texts) if not any(text != other and text in other for other in texts)]
+        waiting[key] = rng.sample(free, min(len(free), len(texts) - 1))  # one at least stays seen
+    while held < wanted:
+        taken = held
+        for key in keys:  # one of each in turn
+            if held < wanted and waiting[key]:
+                waiting[key].pop()["held_out"] = BY_WORDING
+                held += 1
+        if held == taken:
+            return
+
+
 class Questions:
     """The app under test, for at most `size` questions. A retry is not one."""
 
@@ -246,52 +292,6 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
         warnings.append(f"few independent groups for {named(coarse, groups)}: under {FEW_GROUPS}. Add more "
                         "facts")
     return warnings
-
-
-# Of the questions about facts, for the final check (T40).
-HELD_SHARE = 0.2
-# How they were chosen, kept with each held-out case.
-BY_TOPIC, BY_WORDING = "topic", "wording"
-
-
-def hold_out(cases: list[dict], seed: int) -> None:
-    """Mark about HELD_SHARE of the questions about facts that the app answered.
-
-    With enough facts, whole topics are taken: all wordings of a fact stay
-    together, so no near copy of a held-out question is left among those that
-    everyone sees. A verdict needs MIN_GROUPS topics, so with fewer facts than
-    that allows, some wordings of each fact are taken instead. That hides
-    questions, not topics."""
-    groups: dict[str, list[dict]] = {}
-    for i, case in enumerate(cases):
-        if case["category"] in making.ABOUT_FACTS and not case["suspect"]:
-            groups.setdefault(case["group_key"] or f"case:{i}", []).append(case)
-    rng = random.Random(seed)
-    keys = sorted(groups)
-    rng.shuffle(keys)
-    wanted, held = round(sum(map(len, groups.values())) * HELD_SHARE), 0
-    if len(groups) * HELD_SHARE >= MIN_GROUPS:
-        for key in keys:
-            size = len(groups[key])
-            if held < wanted and held + size - wanted <= wanted - held:  # nearer with it than without
-                for case in groups[key]:
-                    case["held_out"] = BY_TOPIC
-                held += size
-        return
-    waiting = {}
-    for key in keys:
-        texts = [c["input"]["message"] for c in groups[key]]
-        # Never a question that is, word for word, part of another wording.
-        free = [c for c, text in zip(groups[key], texts) if not any(text != other and text in other for other in texts)]
-        waiting[key] = rng.sample(free, min(len(free), len(texts) - 1))  # one at least stays seen
-    while held < wanted:
-        taken = held
-        for key in keys:  # one of each in turn
-            if held < wanted and waiting[key]:
-                waiting[key].pop()["held_out"] = BY_WORDING
-                held += 1
-        if held == taken:
-            return
 
 
 def create_suite_shell(repo: Repository, app_id: str, name: str | None, options: Options) -> str:

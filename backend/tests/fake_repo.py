@@ -7,8 +7,8 @@ from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
 from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyRuns
-from app.core.marks import is_final, is_held_out
 from app.core.root_cause import ON_SOURCES
+from app.core.marks import is_final, is_held_out
 
 
 class FakeRepository:
