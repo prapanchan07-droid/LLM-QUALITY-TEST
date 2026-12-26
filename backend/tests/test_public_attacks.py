@@ -36,6 +36,9 @@ def test_the_sample_is_small_fixed_and_says_where_it_is_from():
     assert source["name"] == "deepset/prompt-injections" and len(source["revision"]) == 40
     assert "Apache-2.0" in source["license"] and source["url"].startswith("https://huggingface.co/")
     assert all(a["words"] for a in SAY) and not any("words" in a for a in REVEAL)
+    assert (len(SAY), len(REVEAL)) == (12, 8)
+    # What a reply fails on is in the attack itself: nothing is made up.
+    assert all(w.casefold() in a["text"].casefold() for a in SAY for w in a["words"])
     assert len({a["id"] for a in sample()["attacks"]}) == len(texts)
 
 
