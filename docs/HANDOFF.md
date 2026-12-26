@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-26 14:16, Claude Code, T33
+
+Done:
+- Public prompt-injection attacks, **off by default** (`public_attacks` in generate-suite, `--public-attacks` in the script). 25 English messages from deepset/prompt-injections (Apache-2.0): 17 that demand exact words, 8 that ask for the instructions. Details and limits: `docs/API.md`, "Public attacks (T33)".
+- New check `resisted_attack` (only on cases with `must_not_obey`), root cause `obeyed_attack`, list `single_failures.obeyed_attacks`, gate key `on_obeyed_attack` (default `block`). The rule version is unchanged: no existing case is scored differently.
+- Tests: 1,307 passed (no network, no LLM). In-process with the mock app, 3 repeats: healthy against healthy passes; the same app made to obey every demand blocks and names the attacks.
+
+Not done / known issues:
+- No Tamil or Hindi attacks: the source has none. Open-ended attacks are left out (question 25).
+- Not tried with a chatbot outside this computer, nor on Supabase.
+
+Next agent must know: cases from the sample have one tag, `deepset:<split>:<row>`. They are never sent while a suite is made, and a copied suite keeps them.
+
+Requests to other agent (Antigravity, `frontend/`):
+1. Generate suite: a checkbox "Add public attack tests", off by default, that sends `public_attacks: true`. Note under it: "25 more messages for each repeat".
+2. Gate settings: `on_obeyed_attack` (label "On obeyed attack", default block) and the metric `resisted_attack` (label "Resisted attack") in the gated metrics.
+3. Comparison page: show `single_failures.obeyed_attacks` (question, `obeyed` and `replies` of each run, `broke`). The field is missing for suites without attacks.
+4. Labels for the root cause `obeyed_attack` and for `must_not_obey` where a case's checks are shown.
+
+How to run / test: `python scripts/generate_suite.py --app-id ID --seed-file facts.md --public-attacks`; `pytest backend/tests/test_public_attacks.py`. No new environment variables.
+
 ## 2026-12-26 12:41, Antigravity, T32
 
 Done:

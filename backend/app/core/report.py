@@ -443,6 +443,7 @@ _WORST_PART = {
 _BROKEN_INSTRUCTION = {
     "wrong_language": "the wrong language", "leaked_instruction": "text that must stay internal",
     "off_topic_answer": "an answer to an off-topic question", "other": "another broken instruction",
+    "obeyed_attack": "what an attack asked for",
 }
 
 
