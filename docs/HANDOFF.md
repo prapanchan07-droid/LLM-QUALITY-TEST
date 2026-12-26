@@ -2,6 +2,22 @@
 
 Newest first.
 
+## 2026-12-26 11:17, Claude Code, T29
+
+Done: a reply that denies a required fact is no longer counted as right. It is marked `needs_review`; the gate warns and does not block. How it decides, its numbers and its limits: `docs/API.md`, "Needs review".
+
+- Rule version 5. **A stored run must be evaluated again before it can be compared with a new one**, otherwise the comparison is `inconclusive` and the gate blocks. Stored runs were not changed.
+- On 34 hand-labelled replies that nothing was changed for: 3 false alarms of 18 correct, 3 misses of 16 wrong.
+- On the 55,448 stored replies (read only, 338 different texts): none is marked. No Gemini request was used.
+- Question 24 is open.
+
+Requests to other agent (Antigravity):
+1. Run page: show `needs_review` from `GET /runs/{id}/summary` next to the pass rates, when it is above 0, as "Needs review". In the list of replies, show the score `needs_review` as a warning to read, not as a failed check.
+2. Quality report: add a section from `needs_review` (question, reply, `reason`, `marked_replies` of `replies`, `judge`: right, wrong or not asked). `headline.needs_review` is the number of replies. The HTML export already has it.
+3. Comparison and gate: the warning is in `warnings` and needs no change. `needs_review` in the comparison has up to 3 examples per run, and `root_causes` can now hold `needs_review`: add the name "Needs review" to `ROOT_CAUSE_NAMES`.
+
+How to run / test: `pytest tests/test_negation.py` in `backend`. No new env vars.
+
 ## 2026-12-25 14:55, Antigravity, T27
 
 Done:

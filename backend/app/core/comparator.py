@@ -22,8 +22,8 @@ from app.core.evaluator import JUDGE_METRICS, summarize_loaded
 from app.core.repository import Repository
 from app.core.root_cause import label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
-from app.core.single_failures import find as find_single_failures
-from app.judge.rules import classify_error, version_conflict
+from app.core.single_failures import _quote, find as find_single_failures
+from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -232,8 +232,10 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
         case = str(r["test_case_id"])
         cases_seen.add(case)
         for score in r["scores"]:
-            metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
             versions.add(score["rule_version"])
+            if score["metric"] == NEEDS_REVIEW:  # a mark, not a check: see _needs_review
+                continue
+            metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
             if score["judge"] != "rule":
                 judges.add(score["judge"])
         # Timeouts are latency the app really caused; unscored errors are not.
@@ -245,6 +247,36 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
         "judges": sorted(judges), "rule_versions": sorted(versions), "attempts": len(results),
         "summary": summarize_loaded(run, suite_cases, results),
     }
+
+
+def _needs_review(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str], load_replies) -> dict:
+    """The replies of each run that a person should read, with up to 3 examples.
+    Nothing here changes a metric or a verdict."""
+    found = {}
+    for name, rows in results.items():
+        marked = sorted(
+            ((r, s) for r in rows if str(r["test_case_id"]) in shared
+             for s in r["scores"] if s["metric"] == NEEDS_REVIEW),
+            key=lambda x: (str(x[0]["test_case_id"]), x[0]["repeat_index"]))
+        first: dict[str, tuple] = {}
+        for row, score in marked:
+            first.setdefault(str(row["test_case_id"]), (row, score))
+        shown = list(first.items())[:3]
+        texts = load_replies([str(row["id"]) for _, (row, _) in shown]) if shown else {}
+        examples = []
+        for case_id, (row, score) in shown:
+            question = texts[str(row["id"])]["question"] or ""
+            secret = any(normalize(p) in normalize(question + " " + (score.get("rationale") or ""))
+                         for p in (cases[case_id].get("expected") or {}).get("must_not_contain") or [])
+            leaks = any(s["metric"] == "not_contains" and not s["passed"] for s in row["scores"])
+            examples.append({
+                "test_case_id": case_id,
+                "question": None if secret else _quote(question) or None,
+                # Not quoted if the reply holds forbidden text as well.
+                "reason": None if secret or leaks else _quote(score.get("rationale")),
+            })
+        found[name] = {"replies": len(marked), "questions": len(first), "examples": examples}
+    return found
 
 
 def compare_runs(
@@ -364,6 +396,7 @@ def compare_runs(
         "single_failures": None if conflict else find_single_failures(
             results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
+        "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
     }
     rows = [
         {

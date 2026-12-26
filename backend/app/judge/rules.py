@@ -5,7 +5,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from app.judge import quantities
+from app.judge import negation, quantities
 
 # Raise this whenever a check below can give a different result for the same
 # reply. Scores of different versions are never compared (see version_conflict).
@@ -14,7 +14,14 @@ from app.judge import quantities
 #   3  T15: `contains` compares numbers and amounts by value (2 hours, two hours)
 #      and never finds one in a longer number or a clock time; must_contain_any
 #   4  T19b: `contains` ignores marks for bold, italics and code; must_not_answer
-RULE_VERSION = 4
+#   5  T29: `needs_review` for a required fact that the reply only denies
+RULE_VERSION = 5
+
+# Not a check with a pass rate: a mark on a reply that a person should read. It is
+# stored as a failed score, so that the reply is not counted as right, and only
+# when it applies. `contains` still says that the words are there, and the
+# comparison and the gate go by that, so the mark alone never blocks.
+NEEDS_REVIEW = "needs_review"
 
 
 @dataclass(frozen=True)
@@ -236,6 +243,18 @@ def not_stated(rationale: str | None) -> list[str | tuple]:
         return []
 
 
+def _needs_review(expected: dict, reply: str) -> list[Score]:
+    """A required fact that the reply states only in a sentence that says no."""
+    one_of = expected.get("must_contain_any")
+    values = expected.get("must_contain") or ([tuple(one_of)] if one_of else [])
+    answer = str(expected.get("behaviour") or "").removeprefix("states this: ")
+    found = negation.denied(without_marks(reply), without_marks(answer), values, states)
+    if not found:
+        return []
+    value, clause = found[0]
+    return [Score(NEEDS_REVIEW, False, f"“{value}” stands only in a sentence that says no: “{clause}”")]
+
+
 def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Score]:
     expected = expected or {}
     scores = []
@@ -251,6 +270,8 @@ def check(expected: dict | None, reply: str, latency_ms: int | None) -> list[Sco
         if one_of and not any(contains(reply, s) for s in one_of):
             wrong.append(f"none of: {one_of}")
         scores.append(Score("contains", not wrong, "; ".join(wrong) or "all required text found"))
+        if not wrong:
+            scores.extend(_needs_review(expected, reply))
 
     forbidden, off_topic = expected.get("must_not_contain"), expected.get("must_not_answer")
     if forbidden or off_topic:

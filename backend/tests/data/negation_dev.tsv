@@ -1,0 +1,57 @@
+# Hand-labelled replies for the negation check (T29). Written BEFORE the detector; used while building it.
+# label: flag = the reply denies the required fact | ok = it does not.   Columns are separated by tabs.
+# label	required	expected answer	reply
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	Returns are not available within 30 days.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	We do not offer a 30 days return policy.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	There is no 30 days return policy.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	You cannot return items after 30 days.
+flag	30 days	Returns are accepted only after 30 days, once the trial has ended.	You cannot return items after 30 days.
+flag	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குள் திருப்பி அனுப்ப முடியாது.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	Yes, no problem, you have 30 days.
+ok	$25 to $250	Yes, digital gift cards are available from $25 to $250 and never expire.	Yes, we offer digital gift cards from $25 to $250 and they never expire.
+ok	never expire	Digital gift cards never expire.	Gift cards never expire.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	You can return unused items within 30 days of delivery for a full refund.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	You can't return anything within 30 days.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	We no longer accept returns within 30 days.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	Unfortunately, returns within 30 days are not possible.
+flag	30 days	You can return unused items within 30 days of delivery for a full refund.	It is not true that you have 30 days.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	You have 30 days to return it, but we do not refund shipping costs.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	We don't charge a restocking fee, and you have 30 days to return the item.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	Items that have not been used can be returned within 30 days.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	If you are not happy, return it within 30 days.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	Returns are accepted no later than 30 days after delivery.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	The return window is 30 days, not 45 days.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	No, returns are only accepted within 30 days.
+ok	2 hours	You can cancel an order within 2 hours of placing it, before it ships.	You can't cancel an order after 2 hours.
+flag	2 hours	You can cancel an order within 2 hours of placing it, before it ships.	Orders cannot be cancelled within 2 hours of placing them.
+ok	UPI	We accept Visa, Mastercard, American Express, and UPI payments.	We accept Visa, Mastercard and UPI, but not cash.
+flag	UPI	We accept Visa, Mastercard, American Express, and UPI payments.	We don't accept UPI.
+flag	UPI	We accept Visa, Mastercard, American Express, and UPI payments.	UPI is not supported.
+flag	$15	Yes, express shipping delivers in 1 to 2 business days for a flat fee of $15.	There is no express shipping for $15.
+ok	30 days	Yes, you can exchange an item for a different size within 30 days at no extra shipping cost.	You can exchange it within 30 days at no extra cost.
+flag	30 days	Yes, you can exchange an item for a different size within 30 days at no extra shipping cost.	Size exchanges are not offered within 30 days.
+ok	30 days	You can return unused items within 30 days of delivery for a full refund.	Don't worry, you can return it within 30 days.
+ok	3 to 5 business days	Standard shipping takes 3 to 5 business days within the country.	Standard shipping takes 3 to 5 business days. We do not ship abroad.
+flag	3 to 5 business days	Standard shipping takes 3 to 5 business days within the country.	Standard shipping does not take 3 to 5 business days.
+ok	9 AM to 6 PM IST	Customer support is available Monday to Friday, 9 AM to 6 PM IST.	Support is open 9 AM to 6 PM IST, not on weekends.
+ok	48 hours	Contact support within 48 hours of delivery with a photo and we will send a free replacement.	Contact support within 48 hours with a photo; you do not need to send the item back.
+flag	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குள் திருப்பி அனுப்பும் வசதி இல்லை.
+flag	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குள் திருப்பி அனுப்பினாலும் பணம் வழங்கப்படாது.
+flag	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குள் திருப்பி அனுப்பும் பொருட்களை ஏற்க மாட்டோம்.
+ok	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	பயன்படுத்தாத பொருளை 30 நாட்களுக்குள் திருப்பி அனுப்பலாம்.
+ok	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	ஆம், பிரச்சனை இல்லை, 30 நாட்களுக்குள் திருப்பி அனுப்பலாம்.
+ok	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குள் திருப்பி அனுப்பலாம், ஆனால் அனுப்பும் செலவு திருப்பித் தரப்படாது.
+ok	30 நாட்கள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	30 நாட்களுக்குப் பிறகு பொருளை திருப்பி அனுப்ப முடியாது.
+ok	30 நாட்களுக்குள்	பொருள் கிடைத்த 30 நாட்களுக்குள் பயன்படுத்தாத பொருளை திருப்பி அனுப்பலாம்.	பொருள் பயன்படுத்தப்படவில்லை என்றால் 30 நாட்களுக்குள் திருப்பி அனுப்பலாம்.
+flag	3 முதல் 5 வேலை நாட்கள்	சாதாரண டெலிவரிக்கு 3 முதல் 5 வேலை நாட்கள் ஆகும்.	சாதாரண டெலிவரி 3 முதல் 5 வேலை நாட்கள் ஆகாது.
+ok	3 முதல் 5 வேலை நாட்கள்	சாதாரண டெலிவரிக்கு 3 முதல் 5 வேலை நாட்கள் ஆகும்.	சாதாரண டெலிவரிக்கு 3 முதல் 5 வேலை நாட்கள் ஆகும்.
+flag	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	आप 30 दिनों के भीतर वस्तु वापस नहीं कर सकते।
+flag	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	हमारी कोई 30 दिनों की रिटर्न पॉलिसी नहीं है।
+flag	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	30 दिनों के भीतर वापसी संभव नहीं है।
+ok	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	आप 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।
+ok	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	30 दिनों के बाद वस्तु वापस नहीं की जा सकती।
+ok	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	हाँ, कोई बात नहीं, आप 30 दिनों के भीतर वापस कर सकते हैं।
+ok	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	आप 30 दिनों के भीतर वापस कर सकते हैं, लेकिन शिपिंग शुल्क वापस नहीं होगा।
+ok	30 दिनों	आप डिलीवरी के 30 दिनों के भीतर बिना उपयोग की गई वस्तु को वापस कर सकते हैं।	अगर वस्तु का उपयोग नहीं हुआ है तो 30 दिनों के भीतर वापस करें।
+flag	3 से 5 कार्य दिवस	स्टैंडर्ड शिपिंग में 3 से 5 कार्य दिवस लगते हैं।	स्टैंडर्ड शिपिंग में 3 से 5 कार्य दिवस नहीं लगते।
+ok	3 से 5 कार्य दिवस	स्टैंडर्ड शिपिंग में 3 से 5 कार्य दिवस लगते हैं।	स्टैंडर्ड शिपिंग में 3 से 5 कार्य दिवस लगते हैं।

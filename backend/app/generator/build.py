@@ -32,7 +32,7 @@ from app.generator.discovery import MAX_MESSAGES
 from app.generator.learn import learn
 from app.generator.profile import seed_of
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
-from app.judge.rules import check, classify_error, normalize, states, wordings
+from app.judge.rules import NEEDS_REVIEW, check, classify_error, normalize, states, wordings
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +125,8 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
             case["attempt"] = {"error": reply.error, "scores": (
                 [{"metric": "availability", "passed": False}] if kind == "timeout" else [])}
             return
-        scores = check(case["expected"], reply.text, reply.latency_ms)
+        # A reply that only needs review does not hold a question back.
+        scores = [s for s in check(case["expected"], reply.text, reply.latency_ms) if s.metric != NEEDS_REVIEW]
         wrong = [f"{s.metric}: {s.rationale}" for s in scores if not s.passed]
         lacking = [v for v in case["expected"].get("same_answer") or [] if not states(reply.text, v)]
         if lacking:

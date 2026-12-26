@@ -27,6 +27,7 @@ ROOT_CAUSES = {
     "wrong_arguments": "the tool was called with wrong values",
     "wrong_language": "the reply was in the wrong language or mixed with another script",
     "missing_fact": "a required fact was missing or wrong",
+    "needs_review": "a required fact stands only in a sentence that says no: a person should read the reply",
     "unsteady_answer": "the same question got different answers, about a fact that nobody has confirmed",
     "unsupported_claim": "the judge found a claim that the sources do not support",
     "availability": "the app timed out or was over the case's time limit",
@@ -81,6 +82,8 @@ def attempt_cause(error: str | None, failed: set[str], category: str | None,
         return "config_or_infra"
     if not failed:
         return None
+    if failed == {"needs_review"}:
+        return "needs_review"
     if "availability" in failed:
         return "availability"
     # What the app did comes before what it said.
