@@ -323,6 +323,15 @@
         clearFaultsBtn.disabled = true;
       }
 
+      if (bot.faults.length === 0) {
+        const note = document.createElement("div");
+        note.className = "fault-desc";
+        note.style.padding = "0.25rem 0";
+        note.textContent = "This bot uses a real AI model and has no planted faults.";
+        faultListEl.appendChild(note);
+        return;
+      }
+
       for (const fault of bot.faults) {
         const row = document.createElement("div");
         row.className = "fault-row";

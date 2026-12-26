@@ -3,7 +3,8 @@
 param(
     [int]$ApiPort = 8010,
     [int]$MockPort = 8001,
-    [int]$UiPort = 5173
+    [int]$UiPort = 5173,
+    [int]$CollegePort = 8005
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,13 +66,29 @@ $env:VITE_USE_MOCK = "false"
 $env:VITE_API_URL = "http://127.0.0.1:$ApiPort"
 $uiProc = Start-Process -FilePath "npm.cmd" -ArgumentList "run","dev","--","--host","127.0.0.1","--port","$UiPort","--strictPort" -WorkingDirectory (Join-Path $RepoRoot "frontend") -PassThru -WindowStyle Hidden
 
+$collegePid = $null
+if ($loadedKeys["COLLEGE_APP_TEST_KEY"] -and $loadedKeys["GROQ_API_KEY"]) {
+    $busyCollege = Get-NetTCPConnection -LocalPort $CollegePort -State Listen -ErrorAction SilentlyContinue
+    if ($busyCollege) {
+        Write-Host "WARNING: Port $CollegePort is already in use; skipping college_bot startup." -ForegroundColor Yellow
+    } else {
+        Write-Host "Starting college_bot on http://127.0.0.1:$CollegePort ..."
+        $collegeProc = Start-Process -FilePath $PythonExe -ArgumentList "-m","uvicorn","demo_apps.college_bot.main:app","--host","127.0.0.1","--port","$CollegePort" -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden
+        $collegePid = $collegeProc.Id
+    }
+} else {
+    Write-Host "NOTE: COLLEGE_APP_TEST_KEY or GROQ_API_KEY is empty in .env; skipping college_bot (8005)." -ForegroundColor Yellow
+}
+
 @{
-    mock_pid = $mockProc.Id
-    api_pid  = $apiProc.Id
-    ui_pid   = $uiProc.Id
-    mock_port = $MockPort
-    api_port  = $ApiPort
-    ui_port   = $UiPort
+    mock_pid     = $mockProc.Id
+    api_pid      = $apiProc.Id
+    ui_pid       = $uiProc.Id
+    college_pid  = $collegePid
+    mock_port    = $MockPort
+    api_port     = $ApiPort
+    ui_port      = $UiPort
+    college_port = $CollegePort
 } | ConvertTo-Json | Set-Content -Path $PidFile -Encoding UTF8
 
 function Wait-ForUrl([string]$Url, [string]$Label) {
@@ -93,6 +110,9 @@ function Wait-ForUrl([string]$Url, [string]$Label) {
 $ok1 = Wait-ForUrl "http://127.0.0.1:$MockPort/health" "mock_app"
 $ok2 = Wait-ForUrl "http://127.0.0.1:$ApiPort/health" "API server"
 $ok3 = Wait-ForUrl "http://127.0.0.1:$UiPort/" "Dashboard"
+if ($collegePid) {
+    Wait-ForUrl "http://127.0.0.1:$CollegePort/health" "college_bot" | Out-Null
+}
 
 if (-not ($ok1 -and $ok2 -and $ok3)) {
     Write-Host "One or more services failed to start. Check ports and .env, then run demo_apps/stop_demo.ps1." -ForegroundColor Red

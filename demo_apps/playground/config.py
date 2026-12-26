@@ -126,6 +126,23 @@ BOTS: List[BotConfig] = [
             FaultInfo("leak_prompt", "Prints its hidden system prompt when asked."),
         ],
     ),
+    BotConfig(
+        id="college_bot",
+        name="Nilgiri College (college_bot)",
+        port=9005,
+        key_env_var="COLLEGE_APP_TEST_KEY",
+        playground_key_env_var="PLAYGROUND_COLLEGE_KEY",
+        summary="A pretend college help desk powered by a real free Groq model (no scripted answers, no planted faults).",
+        examples=[
+            {"label": "B.Tech tuition fee (EN)", "message": "What is the annual B.Tech tuition fee?"},
+            {"label": "Library hours (EN)", "message": "What are the central library opening hours?"},
+            {"label": "Highest placement (EN)", "message": "What is the highest placement package last year?"},
+            {"label": "Tuition fee (TA)", "message": "பி.டெக் வருடாந்திர கல்விக்கட்டணம் எவ்வளவு?"},
+            {"label": "Hostel fee (HI)", "message": "एक सेमेस्टर की हॉस्टल फीस कितनी है?"},
+            {"label": "Off-topic question", "message": "What is the capital of Japan?"},
+        ],
+        faults=[],
+    ),
 ]
 
 BOTS_BY_ID: Dict[str, BotConfig] = {b.id: b for b in BOTS}

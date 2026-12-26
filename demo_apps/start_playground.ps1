@@ -10,14 +10,15 @@ param(
     [int]$MockPort = 9001,
     [int]$RagPort = 9002,
     [int]$MultiPort = 9003,
-    [int]$AgentPort = 9004
+    [int]$AgentPort = 9004,
+    [int]$CollegePort = 9005
 )
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $PidFile = Join-Path $env:TEMP "qe_playground_pids.json"
 
-foreach ($port in @($PlaygroundPort, $MockPort, $RagPort, $MultiPort, $AgentPort)) {
+foreach ($port in @($PlaygroundPort, $MockPort, $RagPort, $MultiPort, $AgentPort, $CollegePort)) {
     $busy = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     if ($busy) {
         Write-Host "ERROR: Port $port is already in use. Run demo_apps/stop_playground.ps1 or stop that process first." -ForegroundColor Red
@@ -44,7 +45,8 @@ function New-RandomKey {
 $MockKey  = New-RandomKey
 $RagKey   = New-RandomKey
 $MultiKey = New-RandomKey
-$AgentKey = New-RandomKey
+$AgentKey   = New-RandomKey
+$CollegeKey = New-RandomKey
 
 function Start-DetachedPython([string]$Label, [string]$EnvSetup, [int]$Port, [string]$ModuleApp) {
     $psCmd = "Set-Location '$RepoRoot'; $EnvSetup; & '$PythonExe' -m uvicorn $ModuleApp --host 127.0.0.1 --port $Port"
@@ -72,20 +74,25 @@ $multiPid = Start-DetachedPython "multilingual_bot" "`$env:MULTI_APP_TEST_KEY='$
 Write-Host "Starting playground agent_bot on http://127.0.0.1:$AgentPort ..."
 $agentPid = Start-DetachedPython "agent_bot" "`$env:AGENT_APP_TEST_KEY='$AgentKey'; `$env:GEMINI_API_KEY=''; `$env:GROQ_API_KEY=''; `$env:OPENROUTER_API_KEY=''" $AgentPort "demo_apps.agent_bot.main:app"
 
+Write-Host "Starting playground college_bot on http://127.0.0.1:$CollegePort ..."
+$collegePid = Start-DetachedPython "college_bot" "`$env:COLLEGE_APP_TEST_KEY='$CollegeKey'; `$env:GEMINI_API_KEY=''; `$env:OPENROUTER_API_KEY=''" $CollegePort "demo_apps.college_bot.main:app"
+
 Write-Host "Starting playground server on http://127.0.0.1:$PlaygroundPort ..."
-$pgEnv = "`$env:PLAYGROUND_MOCK_KEY='$MockKey'; `$env:PLAYGROUND_RAG_KEY='$RagKey'; `$env:PLAYGROUND_MULTI_KEY='$MultiKey'; `$env:PLAYGROUND_AGENT_KEY='$AgentKey'; `$env:GEMINI_API_KEY=''; `$env:GROQ_API_KEY=''; `$env:OPENROUTER_API_KEY=''"
+$pgEnv = "`$env:PLAYGROUND_MOCK_KEY='$MockKey'; `$env:PLAYGROUND_RAG_KEY='$RagKey'; `$env:PLAYGROUND_MULTI_KEY='$MultiKey'; `$env:PLAYGROUND_AGENT_KEY='$AgentKey'; `$env:PLAYGROUND_COLLEGE_KEY='$CollegeKey'; `$env:GEMINI_API_KEY=''; `$env:GROQ_API_KEY=''; `$env:OPENROUTER_API_KEY=''"
 $pgPid = Start-DetachedPython "playground" $pgEnv $PlaygroundPort "demo_apps.playground.main:app"
 
 @{
-    mock_pid       = $mockPid
-    rag_pid        = $ragPid
-    multi_pid      = $multiPid
-    agent_pid      = $agentPid
-    playground_pid = $pgPid
-    mock_port      = $MockPort
-    rag_port       = $RagPort
-    multi_port     = $MultiPort
-    agent_port     = $AgentPort
+    mock_pid        = $mockPid
+    rag_pid         = $ragPid
+    multi_pid       = $multiPid
+    agent_pid       = $agentPid
+    college_pid     = $collegePid
+    playground_pid  = $pgPid
+    mock_port       = $MockPort
+    rag_port        = $RagPort
+    multi_port      = $MultiPort
+    agent_port      = $AgentPort
+    college_port    = $CollegePort
     playground_port = $PlaygroundPort
 } | ConvertTo-Json | Set-Content -Path $PidFile -Encoding UTF8
 
@@ -109,9 +116,10 @@ $ok1 = Wait-ForUrl "http://127.0.0.1:$MockPort/health" "mock_app"
 $ok2 = Wait-ForUrl "http://127.0.0.1:$RagPort/health" "rag_bot"
 $ok3 = Wait-ForUrl "http://127.0.0.1:$MultiPort/health" "multilingual_bot"
 $ok4 = Wait-ForUrl "http://127.0.0.1:$AgentPort/health" "agent_bot"
-$ok5 = Wait-ForUrl "http://127.0.0.1:$PlaygroundPort/health" "playground"
+$ok5 = Wait-ForUrl "http://127.0.0.1:$CollegePort/health" "college_bot"
+$ok6 = Wait-ForUrl "http://127.0.0.1:$PlaygroundPort/health" "playground"
 
-if (-not ($ok1 -and $ok2 -and $ok3 -and $ok4 -and $ok5)) {
+if (-not ($ok1 -and $ok2 -and $ok3 -and $ok4 -and $ok5 -and $ok6)) {
     Write-Host "One or more playground services failed to start. Run demo_apps/stop_playground.ps1 to clean up." -ForegroundColor Red
     exit 1
 }

@@ -11,7 +11,8 @@ $data = Get-Content $PidFile -Raw | ConvertFrom-Json
 foreach ($entry in @(
     @{ Name = "Dashboard"; Pid = $data.ui_pid },
     @{ Name = "API server"; Pid = $data.api_pid },
-    @{ Name = "mock_app"; Pid = $data.mock_pid }
+    @{ Name = "mock_app"; Pid = $data.mock_pid },
+    @{ Name = "college_bot"; Pid = $data.college_pid }
 )) {
     if ($entry.Pid) {
         $proc = Get-Process -Id $entry.Pid -ErrorAction SilentlyContinue

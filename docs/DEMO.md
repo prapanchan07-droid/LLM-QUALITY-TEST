@@ -92,6 +92,21 @@ Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-r
 
 ---
 
+## Optional: College Help Desk Bot (`college_bot`, port `8005`)
+
+A real Groq-powered help desk bot for a fictional college (**Nilgiri Institute of Technology**), with no scripted answers and no planted faults.
+
+- **Requires in `.env`:** `COLLEGE_APP_TEST_KEY` (random local key) and `GROQ_API_KEY` (free tier). Optional: `COLLEGE_GROQ_MODEL` (default `openai/gpt-oss-120b`).
+- **Start/stop:** Started and stopped automatically by `demo_apps/start_demo.ps1` and `demo_apps/stop_demo.ps1` when both variables are set.
+- **Connection settings in the dashboard (**Apps**):**
+  - **Web address:** `http://127.0.0.1:8005/chat`
+  - **Key variable name:** `COLLEGE_APP_TEST_KEY`
+  - **Preset:** **Simple**
+  - **Retrieved text:** `debug.retrieved_chunks`
+- **Facts file:** `demo_apps/college_bot/facts.md` (30 facts each in English, Tamil, and Hindi, plus `Forbidden` and `Out of scope`).
+
+---
+
 ## Plan B — If the laptop, Wi-Fi, or database fails
 
 Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-demo.yml`), which runs a fresh Postgres DB, `mock_app`, API server, a **pass** candidate (no fault), and a **block** candidate (`hallucinate` on `contains`) in about 1 minute:
