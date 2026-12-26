@@ -14,11 +14,15 @@ import { parseAgentPackText } from "../utils/agentPack";
 interface GenerateSuitePageProps {
   client: ApiClient;
   mockMode?: boolean;
+  operator?: boolean;
 }
 
 const POLL_INTERVAL_MS = 5000;
 
-export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
+export function GenerateSuitePage({
+  client,
+  operator = true,
+}: GenerateSuitePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
   const [loadingApps, setLoadingApps] = useState(true);
@@ -221,9 +225,11 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
       profileCounts &&
         profileCounts.confirmed + profileCounts.unconfirmed > 0
     );
-    if (!trimmedSeed && !allowExternalLlm && !hasProfileFacts) {
+    if (!trimmedSeed && !(operator && allowExternalLlm) && !hasProfileFacts) {
       setError(
-        "Provide a seed file (markdown or JSON) or tick 'allow external LLM' for discovery mode."
+        operator
+          ? "Provide a seed file (markdown or JSON) or tick 'allow external LLM' for discovery mode."
+          : "Provide a seed file (markdown or JSON) or add confirmed facts in Profile."
       );
       return;
     }
@@ -238,11 +244,11 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     try {
       const resp = await client.generateSuite(trimmedAppId, {
         seed_text: trimmedSeed || undefined,
-        allow_external_llm: allowExternalLlm,
+        allow_external_llm: operator ? allowExternalLlm : false,
         categories,
         size,
         seed,
-        use_llm: !useTemplatesOnly,
+        use_llm: operator ? !useTemplatesOnly : false,
         name: name.trim() || undefined,
         ...(publicAttacks ? { public_attacks: true } : {}),
       });
@@ -401,23 +407,27 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         </fieldset>
 
         <div className="gen-options">
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={useTemplatesOnly}
-              onChange={(e) => setUseTemplatesOnly(e.target.checked)}
-            />
-            <span>No LLM (templates only)</span>
-          </label>
+          {operator && (
+            <>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={useTemplatesOnly}
+                  onChange={(e) => setUseTemplatesOnly(e.target.checked)}
+                />
+                <span>No LLM (templates only)</span>
+              </label>
 
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={allowExternalLlm}
-              onChange={(e) => setAllowExternalLlm(e.target.checked)}
-            />
-            <span>Allow external LLM (discovery mode)</span>
-          </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={allowExternalLlm}
+                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                />
+                <span>Allow external LLM (discovery mode)</span>
+              </label>
+            </>
+          )}
 
           <label className="checkbox-label">
             <input
@@ -438,7 +448,7 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           only; some are long jailbreak messages.
         </p>
 
-        {allowExternalLlm && (
+        {operator && allowExternalLlm && (
           <div
             className="warnings-box"
             role="note"

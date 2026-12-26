@@ -11,6 +11,7 @@ import { pickDefaultAppId } from "../utils/format";
 
 interface ProfilePageProps {
   client: ApiClient;
+  operator?: boolean;
   onGoToGenerate?: () => void;
 }
 
@@ -286,7 +287,11 @@ function FactRow({
   );
 }
 
-export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
+export function ProfilePage({
+  client,
+  operator = true,
+  onGoToGenerate,
+}: ProfilePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
   const [profile, setProfile] = useState<AppProfile | null>(null);
@@ -481,7 +486,7 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
         documents: documents.length > 0 ? documents : undefined,
         system_prompt: systemPrompt.trim() || undefined,
         tools: toolsText.trim() || undefined,
-        allow_external_llm: allowExternalLlm,
+        allow_external_llm: operator ? allowExternalLlm : false,
       });
       setNotice("Draft started. Polling every 5 seconds until it finishes.");
       await loadProfile(appId);
@@ -754,17 +759,19 @@ export function ProfilePage({ client, onGoToGenerate }: ProfilePageProps) {
                   onChange={(e) => setToolsText(e.target.value)}
                 />
               </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={allowExternalLlm}
-                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
-                />
-                <span>
-                  Allow external LLM (not needed when uploading a facts/seed
-                  file)
-                </span>
-              </label>
+              {operator && (
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={allowExternalLlm}
+                    onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                  />
+                  <span>
+                    Allow external LLM (not needed when uploading a facts/seed
+                    file)
+                  </span>
+                </label>
+              )}
 
               {discoveryEstimate && (
                 <p

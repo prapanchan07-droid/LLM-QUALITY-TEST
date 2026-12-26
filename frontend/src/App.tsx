@@ -1,12 +1,17 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { SupabaseClient } from "@supabase/supabase-js";
 import {
   ApiClient,
+  ApiError,
+  MeResponse,
   createApiClient,
   isMockMode,
   loadAdminKey,
   saveAdminKey,
 } from "./api";
+import { getSupabaseClient, urlHasInviteOrRecovery } from "./auth/supabase";
 import { AppsPage } from "./components/AppsPage";
+import { AuthScreen } from "./components/AuthScreen";
 import { CasesPage } from "./components/CasesPage";
 import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
@@ -19,6 +24,7 @@ import { RunsPage } from "./components/RunsPage";
 interface AppProps {
   client?: ApiClient;
   mockMode?: boolean;
+  supabaseClient?: SupabaseClient | null;
 }
 
 type View =
@@ -32,23 +38,153 @@ type View =
   | { name: "profile" }
   | { name: "generate" };
 
-export function App({ client, mockMode }: AppProps) {
+export function App({ client, mockMode, supabaseClient }: AppProps) {
   const usingMock = mockMode ?? isMockMode();
+  const supabase = useMemo(
+    () =>
+      supabaseClient !== undefined
+        ? supabaseClient
+        : usingMock
+          ? null
+          : getSupabaseClient(),
+    [supabaseClient, usingMock]
+  );
+
   const [adminKey, setAdminKey] = useState(() =>
     usingMock ? "" : loadAdminKey()
   );
-  const [refreshTick, setRefreshTick] = useState(0);
-  const apiClient = useMemo(
-    () => client ?? createApiClient(() => adminKey),
-    [client, adminKey]
+  const [accessToken, setAccessToken] = useState<string>("");
+  const [authReady, setAuthReady] = useState(!supabase);
+  const [needsPasswordSetup, setNeedsPasswordSetup] = useState(() =>
+    usingMock ? false : urlHasInviteOrRecovery()
   );
+  const [me, setMe] = useState<MeResponse | null>(
+    usingMock ? { user_id: null, operator: true, sign_in: false } : null
+  );
+  const [authReason, setAuthReason] = useState<string | null>(null);
+  const [checkingMe, setCheckingMe] = useState(!usingMock);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [view, setView] = useState<View>({ name: "runs" });
+
+  // Track Supabase session and keep the access token refreshed (sessionStorage only).
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+    let active = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!active) return;
+        setAccessToken(data.session?.access_token ?? "");
+        setAuthReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        setAccessToken("");
+        setAuthReady(true);
+      });
+
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        if (!active) return;
+        if (event === "PASSWORD_RECOVERY") {
+          setNeedsPasswordSetup(true);
+        }
+        if (event === "SIGNED_OUT") {
+          setAccessToken("");
+          setMe(null);
+          setView({ name: "runs" });
+          setRefreshTick((t) => t + 1);
+          return;
+        }
+        setAccessToken(session?.access_token ?? "");
+      }
+    );
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [supabase]);
+
+  const apiClient = useMemo(() => {
+    if (client) return client;
+    return createApiClient(() => accessToken || adminKey);
+  }, [client, accessToken, adminKey]);
+
+  // Call GET /me on load and whenever token/admin key changes.
+  useEffect(() => {
+    if (usingMock) {
+      setMe({ user_id: null, operator: true, sign_in: false });
+      setAuthReason(null);
+      setCheckingMe(false);
+      return;
+    }
+    if (!authReady) return;
+    if (typeof apiClient.getMe !== "function") {
+      setMe({ user_id: null, operator: true, sign_in: false });
+      setAuthReason(null);
+      setCheckingMe(false);
+      return;
+    }
+    let active = true;
+    setCheckingMe(true);
+    apiClient
+      .getMe()
+      .then((info) => {
+        if (!active) return;
+        setMe(info);
+        setAuthReason(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setMe(null);
+          setAuthReason(err.message || "Authentication required");
+        } else {
+          // Non-401 (e.g. network error or older API without /me): keep app usable.
+          setMe({ user_id: null, operator: true, sign_in: false });
+          setAuthReason(null);
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingMe(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [usingMock, authReady, apiClient, refreshTick]);
 
   function handleAdminKeyChange(value: string) {
     setAdminKey(value);
     saveAdminKey(value);
     setRefreshTick((t) => t + 1);
   }
+
+  async function handleSignOut() {
+    if (supabase) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Clear local state regardless.
+      }
+    }
+    setAccessToken("");
+    setAdminKey("");
+    saveAdminKey("");
+    setMe(null);
+    setAuthReason("You have been signed out.");
+    setNeedsPasswordSetup(false);
+    setView({ name: "runs" });
+    setRefreshTick((t) => t + 1);
+  }
+
+  const operator = me ? me.operator : true;
+  const signInMode = Boolean(me?.sign_in);
+  const showAuthScreen =
+    !usingMock && (needsPasswordSetup || (!checkingMe && authReason !== null));
 
   return (
     <div className="app-shell">
@@ -59,7 +195,17 @@ export function App({ client, mockMode }: AppProps) {
             {usingMock && <span className="pill-mock">Mock mode</span>}
           </div>
           <div className="topbar-right">
-            {!usingMock && (
+            {!usingMock && signInMode && me && !needsPasswordSetup && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleSignOut}
+                data-testid="sign-out-button"
+              >
+                Sign out
+              </button>
+            )}
+            {!usingMock && !signInMode && !showAuthScreen && (
               <label className="admin-key-field">
                 <span>Admin key</span>
                 <input
@@ -72,123 +218,159 @@ export function App({ client, mockMode }: AppProps) {
                 />
               </label>
             )}
-            <nav aria-label="Primary navigation" className="nav">
-              <button
-                type="button"
-                className={
-                  view.name === "runs" ||
-                  view.name === "detail" ||
-                  view.name === "report"
-                    ? "nav-btn active"
-                    : "nav-btn"
-                }
-                onClick={() => setView({ name: "runs" })}
-              >
-                Runs
-              </button>
-              <button
-                type="button"
-                className={view.name === "compare" ? "nav-btn active" : "nav-btn"}
-                onClick={() => setView({ name: "compare" })}
-              >
-                Compare
-              </button>
-              <button
-                type="button"
-                className={view.name === "gate" ? "nav-btn active" : "nav-btn"}
-                onClick={() => setView({ name: "gate" })}
-              >
-                Gate
-              </button>
-              <button
-                type="button"
-                className={
-                  view.name === "profile" ? "nav-btn active" : "nav-btn"
-                }
-                onClick={() => setView({ name: "profile" })}
-              >
-                Profile
-              </button>
-              <button
-                type="button"
-                className={
-                  view.name === "generate" ? "nav-btn active" : "nav-btn"
-                }
-                onClick={() => setView({ name: "generate" })}
-              >
-                Generate suite
-              </button>
-              <button
-                type="button"
-                className={view.name === "cases" ? "nav-btn active" : "nav-btn"}
-                onClick={() => setView({ name: "cases" })}
-              >
-                Cases
-              </button>
-              <button
-                type="button"
-                className={view.name === "apps" ? "nav-btn active" : "nav-btn"}
-                onClick={() => setView({ name: "apps" })}
-              >
-                Apps
-              </button>
-            </nav>
+            {!showAuthScreen && (
+              <nav aria-label="Primary navigation" className="nav">
+                <button
+                  type="button"
+                  className={
+                    view.name === "runs" ||
+                    view.name === "detail" ||
+                    view.name === "report"
+                      ? "nav-btn active"
+                      : "nav-btn"
+                  }
+                  onClick={() => setView({ name: "runs" })}
+                >
+                  Runs
+                </button>
+                <button
+                  type="button"
+                  className={
+                    view.name === "compare" ? "nav-btn active" : "nav-btn"
+                  }
+                  onClick={() => setView({ name: "compare" })}
+                >
+                  Compare
+                </button>
+                <button
+                  type="button"
+                  className={view.name === "gate" ? "nav-btn active" : "nav-btn"}
+                  onClick={() => setView({ name: "gate" })}
+                >
+                  Gate
+                </button>
+                <button
+                  type="button"
+                  className={
+                    view.name === "profile" ? "nav-btn active" : "nav-btn"
+                  }
+                  onClick={() => setView({ name: "profile" })}
+                >
+                  Profile
+                </button>
+                <button
+                  type="button"
+                  className={
+                    view.name === "generate" ? "nav-btn active" : "nav-btn"
+                  }
+                  onClick={() => setView({ name: "generate" })}
+                >
+                  Generate suite
+                </button>
+                <button
+                  type="button"
+                  className={
+                    view.name === "cases" ? "nav-btn active" : "nav-btn"
+                  }
+                  onClick={() => setView({ name: "cases" })}
+                >
+                  Cases
+                </button>
+                <button
+                  type="button"
+                  className={view.name === "apps" ? "nav-btn active" : "nav-btn"}
+                  onClick={() => setView({ name: "apps" })}
+                >
+                  Apps
+                </button>
+              </nav>
+            )}
           </div>
         </div>
       </header>
 
       <main className="main">
-        {view.name === "runs" && (
-          <RunsPage
-            key={`runs-${refreshTick}`}
-            client={apiClient}
-            onSelectRun={(runId) => setView({ name: "detail", runId })}
+        {showAuthScreen ? (
+          <AuthScreen
+            supabase={supabase}
+            reason={authReason}
+            mode={needsPasswordSetup ? "set-password" : "sign-in"}
+            adminKey={adminKey}
+            onAdminKeyChange={handleAdminKeyChange}
+            onSignedIn={(token) => {
+              setAccessToken(token);
+              setAuthReason(null);
+              setRefreshTick((t) => t + 1);
+            }}
+            onPasswordSet={(token) => {
+              if (token) setAccessToken(token);
+              setNeedsPasswordSetup(false);
+              setAuthReason(null);
+              setRefreshTick((t) => t + 1);
+            }}
           />
-        )}
-        {view.name === "detail" && (
-          <RunDetailPage
-            key={`detail-${view.runId}-${refreshTick}`}
-            client={apiClient}
-            runId={view.runId}
-            onBack={() => setView({ name: "runs" })}
-            onOpenReport={() =>
-              setView({ name: "report", runId: view.runId })
-            }
-          />
-        )}
-        {view.name === "report" && (
-          <ReportPage
-            key={`report-${view.runId}-${refreshTick}`}
-            client={apiClient}
-            runId={view.runId}
-            onBack={() => setView({ name: "detail", runId: view.runId })}
-          />
-        )}
-        {view.name === "compare" && (
-          <ComparePage key={`compare-${refreshTick}`} client={apiClient} />
-        )}
-        {view.name === "gate" && (
-          <GatePage key={`gate-${refreshTick}`} client={apiClient} />
-        )}
-        {view.name === "profile" && (
-          <ProfilePage
-            key={`profile-${refreshTick}`}
-            client={apiClient}
-            onGoToGenerate={() => setView({ name: "generate" })}
-          />
-        )}
-        {view.name === "generate" && (
-          <GenerateSuitePage
-            key={`generate-${refreshTick}`}
-            client={apiClient}
-            mockMode={usingMock}
-          />
-        )}
-        {view.name === "cases" && (
-          <CasesPage key={`cases-${refreshTick}`} client={apiClient} />
-        )}
-        {view.name === "apps" && (
-          <AppsPage key={`apps-${refreshTick}`} client={apiClient} />
+        ) : (
+          <>
+            {view.name === "runs" && (
+              <RunsPage
+                key={`runs-${refreshTick}`}
+                client={apiClient}
+                onSelectRun={(runId) => setView({ name: "detail", runId })}
+              />
+            )}
+            {view.name === "detail" && (
+              <RunDetailPage
+                key={`detail-${view.runId}-${refreshTick}`}
+                client={apiClient}
+                runId={view.runId}
+                operator={operator}
+                onBack={() => setView({ name: "runs" })}
+                onOpenReport={() =>
+                  setView({ name: "report", runId: view.runId })
+                }
+              />
+            )}
+            {view.name === "report" && (
+              <ReportPage
+                key={`report-${view.runId}-${refreshTick}`}
+                client={apiClient}
+                runId={view.runId}
+                onBack={() => setView({ name: "detail", runId: view.runId })}
+              />
+            )}
+            {view.name === "compare" && (
+              <ComparePage key={`compare-${refreshTick}`} client={apiClient} />
+            )}
+            {view.name === "gate" && (
+              <GatePage key={`gate-${refreshTick}`} client={apiClient} />
+            )}
+            {view.name === "profile" && (
+              <ProfilePage
+                key={`profile-${refreshTick}`}
+                client={apiClient}
+                operator={operator}
+                onGoToGenerate={() => setView({ name: "generate" })}
+              />
+            )}
+            {view.name === "generate" && (
+              <GenerateSuitePage
+                key={`generate-${refreshTick}`}
+                client={apiClient}
+                mockMode={usingMock}
+                operator={operator}
+              />
+            )}
+            {view.name === "cases" && (
+              <CasesPage key={`cases-${refreshTick}`} client={apiClient} />
+            )}
+            {view.name === "apps" && (
+              <AppsPage
+                key={`apps-${refreshTick}`}
+                client={apiClient}
+                operator={operator}
+              />
+            )}
+          </>
         )}
       </main>
     </div>
