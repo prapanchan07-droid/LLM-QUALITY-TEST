@@ -1038,6 +1038,32 @@ def test_a_report_from_the_database(repo):
     assert repo.load_report(str(uuid.uuid4())) is None
 
 
+def test_corrections_and_a_database_without_them(repo, admin):
+    app = an_app(repo, 0)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "s", "base", [
+        {"category": "c", "input": {"message": "q", "language": "en"}, "expected": {}}])
+    run = repo.create_run({"app_version_id": version, "suite_id": suite, "status": "completed",
+                           "config": {"repeats": 1}})
+    result = repo.add_result({"run_id": run, "test_case_id": repo.list_cases(suite)[0]["id"],
+                              "repeat_index": 0, "response": {"text": "a"}})
+    row = {"result_id": result, "metric": "correctness", "reason": "it is right", "judge": "model-x",
+           "judge_passed": False, "judge_rationale": "no"}
+    assert repo.list_corrections(run) == []
+    assert repo.set_correction(row) and repo.set_correction({**row, "reason": "still right"})
+    (stored,) = repo.list_corrections(run)
+    assert (stored["result_id"], stored["reason"], stored["judge_passed"]) == (result, "still right", False)
+    assert repo.delete_correction(result, "correctness") and not repo.delete_correction(result, "correctness")
+
+    admin.execute("alter table judge_corrections rename to judge_corrections_away")
+    try:  # as before migration 016
+        assert repo.list_corrections(run) is None
+        assert repo.set_correction(row) is False and repo.delete_correction(result, "correctness") is False
+        assert repo.list_scores(run) == []
+    finally:
+        admin.execute("alter table judge_corrections_away rename to judge_corrections")
+
+
 def test_owners_and_what_a_list_shows(repo):
     anna, ben = str(uuid.uuid4()), str(uuid.uuid4())
     made = {}

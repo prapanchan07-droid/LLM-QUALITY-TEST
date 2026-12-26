@@ -119,6 +119,14 @@ Same rules as the runs API, `404` for an unknown run.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
+### Correcting the judge (T42)
+The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.
+
+- `POST /runs/{id}/corrections` with `{result_id, metric, reason}` (1 to 500 characters) → `201 {result_id, metric, passed, reason, created_at, judge: {model, passed, rationale}, judge_now}`. `passed` is what the owner says, the opposite of the verdict. `judge` is the verdict as it was when it was marked, so it is kept when the run is evaluated again; `judge_now` is the current verdict, or `null` if there is none. Marking again replaces the mark. `404` no such verdict in this run, `422` a score of the rules.
+- `POST /runs/{id}/corrections/delete` with `{result_id, metric}` takes a mark back.
+- `GET /runs/{id}/corrections` → `{available, corrections: [...]}`. `available` is false without the migration.
+- `GET /runs/{id}/scores` shows the verdict as before, with `correction: {passed, reason, created_at, judge_passed}` beside a marked one.
+
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error", "rejected"?}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).

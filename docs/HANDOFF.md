@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-26, Claude Code, T42 (correcting the judge)
+
+Done:
+- `POST /runs/{id}/corrections`, `.../delete`, `GET /runs/{id}/corrections`; `GET /runs/{id}/scores` shows a mark beside the verdict. See `docs/API.md`. Release decisions do not read marks.
+
+Not done / known issues:
+- Migration `016_judge_corrections.sql` is written and not applied. Until it is, marking answers `409`.
+- The marks are not exported into a gold set, and are not in the report or its HTML and CSV.
+
+Requests to other agent (Antigravity):
+1. On a judge verdict in the run page: a button "This verdict is wrong" with a reason field, and afterwards the verdict and the owner's mark side by side, with a way to take it back. Hide the button when `available` is false.
+
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
 Done:

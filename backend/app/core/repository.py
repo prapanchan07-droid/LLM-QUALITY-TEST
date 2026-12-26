@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
-from psycopg.errors import UniqueViolation
+from psycopg.errors import UndefinedTable, UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
@@ -125,6 +125,9 @@ class Repository(Protocol):
     def set_question_wrong(self, suite_id: str, case_id: str, wrong: bool) -> dict | None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
+    def list_corrections(self, run_id: str) -> list[dict] | None: ...
+    def set_correction(self, fields: dict) -> bool: ...
+    def delete_correction(self, result_id: str, metric: str) -> bool: ...
     def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
     def get_comparison(self, comparison_id: str) -> dict | None: ...
     def list_comparisons(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
@@ -785,6 +788,42 @@ class PostgresRepository:
             "where r.run_id = %s order by r.test_case_id, r.repeat_index, s.metric",
             (run_id,),
         )
+
+    # The table is that of migration 016: without it only these three say so.
+
+    def list_corrections(self, run_id):
+        """None: corrections are not available."""
+        try:
+            return self._all(
+                "select c.* from judge_corrections c join results r on r.id = c.result_id "
+                "where r.run_id = %s order by c.created_at, c.result_id, c.metric", (run_id,))
+        except UndefinedTable:
+            return None
+
+    @_retry_dropped
+    def set_correction(self, fields):
+        """One per result and metric: marking again replaces it. False: not available."""
+        columns = ("result_id", "metric", "reason", "judge", "judge_passed", "judge_rationale")
+        changed = ", ".join(f"{c} = excluded.{c}" for c in columns[2:])
+        try:
+            with connection() as conn:
+                conn.execute(
+                    f"insert into judge_corrections ({', '.join(columns)}) values ({', '.join(['%s'] * len(columns))}) "
+                    f"on conflict (result_id, metric) do update set {changed}, created_at = now()",
+                    tuple(fields[c] for c in columns))
+        except UndefinedTable:
+            return False
+        return True
+
+    @_retry_dropped
+    def delete_correction(self, result_id, metric):
+        """False: there was none."""
+        try:
+            with connection() as conn:
+                return conn.execute("delete from judge_corrections where result_id = %s and metric = %s",
+                                    (result_id, metric)).rowcount > 0
+        except UndefinedTable:
+            return False
 
     @staticmethod
     def _comparison(row: dict) -> dict:
