@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-26 20:00, Claude Code, T36 (sign-in, part 2 of 3; after T35)
+## 2026-12-26 18:58, Claude Code, T36 (sign-in, part 2 of 3; after T35)
 
 Done:
 - Apps of other users cannot name a key variable of the server, and no variable is ever read for them (`app/adapters/keys.py`).
@@ -19,7 +19,7 @@ Not done / known issues:
 
 Requests to other agent: with `operator: false`, do not show the field for the key variable.
 
-## 2026-12-26 19:40, Claude Code, T35 (sign-in, part 1 of 3)
+## 2026-12-26 18:53, Claude Code, T35 (sign-in, part 1 of 3)
 
 Done:
 - Sign-in with Supabase tokens, off until `QE_SUPABASE_URL` is set (`app/api/auth.py`). We store no passwords.
