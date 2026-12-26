@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 
 AdapterFactory = Callable[[dict], Adapter]
 
+# Runs of one user who is not the operator that may be pending or running at once:
+# a baseline and a candidate.
+MAX_ACTIVE_RUNS = 2
+
 # A run must not stay "running" because the database was away for a moment.
 STATUS_WAITS_S = (0, 1, 5, 15)
 
@@ -83,6 +87,12 @@ def is_incomplete(run: dict, stored: int, expected: int) -> bool:
     return run["status"] in ("completed", "failed") and stored < expected
 
 
+def _run_cap(app: dict) -> dict:
+    if not restricted(app):
+        return {}
+    return {"owner_id": str(app["owner_id"]), "max_active": MAX_ACTIVE_RUNS}
+
+
 def create_run(
     repo: Repository,
     app_version_id: str,
@@ -92,7 +102,8 @@ def create_run(
     temperature: float | None = None,
     config: dict | None = None,
 ) -> str:
-    """Validate and store a pending run. Raises ValueError on bad input."""
+    """Validate and store a pending run. Raises ValueError on bad input, and
+    TooManyRuns (one too) if the owner may not start another now."""
     if repeats < 1:
         raise ValueError("repeats must be at least 1")
     version = repo.get_version(app_version_id)
@@ -105,6 +116,7 @@ def create_run(
         raise ValueError("test suite belongs to a different app")
     config = dict(config or {})
     cases = runnable(repo.list_cases(suite_id))
+    app = repo.get_app(version["app_id"])
     return repo.create_run({
         "app_version_id": app_version_id,
         "suite_id": suite_id,
@@ -116,7 +128,7 @@ def create_run(
         "seed": seed,
         "temperature": temperature,
         "config": {**config, "repeats": repeats},
-    })
+    }, **_run_cap(app))
 
 
 def _missing(run: dict, cases: list[dict], stored: set[tuple[str, int]]) -> list[tuple[dict, int]]:
@@ -148,7 +160,7 @@ def continue_run(repo: Repository, run: dict) -> int:
     if today["left_today"] == 0:
         raise ValueError(f"no message to this app is left for today: {today['sent_today']} of "
                          f"{today['daily_limit']} were sent. The next day begins at 00:00 UTC")
-    if not repo.restart_run(run_id):
+    if not repo.restart_run(run_id, **_run_cap(app)):
         raise ValueError("the run was just continued or evaluated by somebody else")
     return missing
 

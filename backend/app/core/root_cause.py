@@ -31,7 +31,7 @@ ROOT_CAUSES = {
     "needs_review": "what was looked for stands only in a sentence that says no: a person should read the reply",
     "unsteady_answer": "the same question got different answers, about a fact that nobody has confirmed",
     "unsupported_claim": "the judge found a claim that the sources do not support",
-    "availability": "the app timed out or was over the case's time limit",
+    "availability": "the app timed out, its reply was too large, or it was over the case's time limit",
     "other": "a check failed for a reason without its own label",
     "rejected_by_app": "the app, or a filter in front of it, rejected the message with HTTP 400 or 403",
     "config_or_infra": "the app could not be tested: key, address, server or connection error",

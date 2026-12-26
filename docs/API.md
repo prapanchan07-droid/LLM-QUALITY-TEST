@@ -26,7 +26,10 @@ CORS allows the `Authorization` header from the dashboard's dev origins.
 - cannot name a variable of the server: `auth_env_var` gets `403`. Its key is entered with `POST /apps/{id}/key`;
 - needs a public `https` address, for `endpoint_url` and `health_url`. Every address that the server name has must be public: not this computer, a private network, a link-local or cloud-internal address. Otherwise `422` when saving. The address is checked again at every request, and the connection goes to the checked address, with the certificate checked for the name. Redirects are not followed and proxy settings of the server are not used.
 
-The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before.
+- takes at most 2,000 messages a day, and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as 2,000;
+- at most 2 runs of that user may be `pending` or `running` at once, over all their apps. One more, started or continued, gets `429` and nothing is stored or changed.
+
+The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have neither of the two limits.
 
 ### GET /me
 `{"user_id", "operator", "sign_in"}`. Without sign-in: `{"user_id": null, "operator": true, "sign_in": false}`.
@@ -72,7 +75,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs
 - Request: `{"app_version_id", "suite_id", "repeats": 1, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20)
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
-- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, or suite of another app.
+- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, or suite of another app. `429` (T36): another user has 2 runs going already.
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
@@ -92,6 +95,7 @@ Sends only the questions that have no result yet (T17b), for example on the day 
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
 - `409`, with the reason in `detail`: the run has not finished, it is being evaluated, no result is missing, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `429` (T36): another user has 2 other runs going.
 - `404` unknown run.
 
 ### GET /runs/{id}/results
@@ -139,7 +143,7 @@ A **reply is right** if it passed every check. Questions that were **held back**
 | `changing_answers` | `{questions, same_wording, asked_several_times, examples}`: questions that were sometimes right, or whose replies contradict each other. `same_wording` compares character by character |
 | `held_back` | `{question, reply, reason, root_cause, part, question_wrong, test_case_id, language, kind}` for each held-back question |
 | `failures` | Every question that was not always right: `{question, root_cause, part, failed_checks, wrong_replies, replies, held_back, test_case_id, language, kind}` |
-| `errors` | `{rejected?, timeouts, config_errors, infra_errors, without_result, messages}`; `rejected` (T34) only if there is one |
+| `errors` | `{rejected?, oversized?, timeouts, config_errors, infra_errors, without_result, messages}`; `rejected` (T34) and `oversized` (T36) only if there is one |
 | `response_times` | `{replies, median_ms, p95_ms, max_ms}`, or `null` |
 | `settings` | Model, repeats, seed, rule versions, judges and `connection`, never the address or the key |
 
@@ -258,6 +262,13 @@ Latin letters (also with accents), digits, punctuation, symbols and emoji are al
 - Other 5xx: up to 2 retries. 4xx and timeouts: none.
 - Each result has `tries`. An attempt that still fails is `infra_error` and is not scored.
 
+### Size of a reply (T36)
+For every app, at most 1,000,000 bytes of a reply are read, counted after unpacking; the rest is not fetched. The platform asks for replies that are not packed, and reads `gzip` and `deflate`.
+
+A larger reply is the error `reply too large: more than 1000000 bytes`. Nothing of it is stored. Like a timeout it counts against the app: `availability` fails, so it is never a pass. It is not retried. As with a timeout, one such reply among many does not have to block a release; the gate blocks when availability gets clearly worse.
+
+An error reply that is too large keeps its status (`HTTP 403`, `HTTP 500`); only its body is left out.
+
 ## Connecting a chatbot (T17)
 
 The default settings fit the demo apps: a JSON object with `message` and `language`, the key as `Authorization: Bearer <key>`, and the answer in `reply`. For another chatbot, change the settings until the connection test says that it works.
@@ -287,7 +298,7 @@ Changes the settings named in the body and keeps the others. `null` puts a setti
 | `requests_per_minute` | no limit | For all jobs of all servers together, 1 to 6000. Spread evenly |
 | `timeout_s` | 30 | Seconds for one whole reply, 1 to 600 |
 | `health_url` | `/health` on the app's server | Address of the warm-up. Write-only |
-| `daily_limit` | 100, or none on localhost | See [Daily message limit](#daily-message-limit) |
+| `daily_limit` | 100, or none on localhost; 2,000 for other users | See [Daily message limit](#daily-message-limit) |
 | `endpoint_url`, `auth_env_var` | - | As in `POST /apps`. Write-only, and they cannot be `null` |
 
 For an app that takes messages the way OpenAI does:
@@ -321,6 +332,7 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 | `empty_reply` | The text there is empty |
 | `streamed_reply` | The app sends its reply piece by piece |
 | `not_json` | The answer is not JSON |
+| `reply_too_large` | The reply is larger than the platform reads (T36) |
 | `too_slow` | No complete reply within `timeout_s` |
 | `busy` | HTTP 429 |
 | `app_error` | Any other HTTP error, or the app closed the connection |
@@ -343,7 +355,7 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 - The next day, `POST /runs/{id}/continue` sends the rest of a run.
 - A lower limit also stops running jobs. Only an app without any limit is different: a first limit counts for jobs that start after it.
 - If the database cannot count a message, it is not sent, and the job ends.
-- The limit belongs to one entry in `apps`. Two entries with the same address have a limit each.
+- The limit belongs to one entry in `apps`. Two entries with the same address have a limit each. Users who are not the operator have one limit over all their entries (T36, see above), so another entry gives them nothing more.
 - API servers from before T17 neither count nor stop. Restart them from the current code.
 
 ## Comparisons API (T07)

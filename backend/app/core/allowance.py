@@ -4,6 +4,9 @@ The count is kept in the database, so that all servers and the command line
 share it. Every request to an app is claimed before it is sent: questions,
 retries, the warm-up, the checks while a suite is made, the connection test. A
 day is a UTC day.
+
+A user who is not the operator has one limit more (T36): all their apps together
+take at most USER_DAILY_LIMIT messages a day.
 """
 
 import asyncio
@@ -18,13 +21,16 @@ from urllib.parse import urlsplit
 from psycopg_pool import PoolTimeout
 
 from app.adapters.base import Adapter, NotSent
-from app.adapters.keys import stored_key
+from app.adapters.keys import restricted, stored_key
 from app.adapters.settings import connection
 from app.core.repository import Repository
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DAILY_LIMIT = 100
+# For other users: the most that all their apps take in a day, and the limit of an
+# app that names none. It fits a suite of 240 cases and two runs with 3 repeats.
+USER_DAILY_LIMIT = 2_000
 # The requests of a minute are spread over a little more than one, because the
 # app sees them with varying delays.
 PACE_SECONDS = 62.0
@@ -40,6 +46,8 @@ def is_local(url: str) -> bool:
 
 
 def default_limit(app: dict) -> int | None:
+    if restricted(app):
+        return USER_DAILY_LIMIT
     return None if is_local(app["endpoint_url"]) else DEFAULT_DAILY_LIMIT
 
 
@@ -48,8 +56,13 @@ def limits(repo: Repository, app: dict) -> dict:
     limit = app.get("daily_limit")
     limit = default_limit(app) if limit is None else limit
     sent = repo.messages_today(str(app["id"]))
-    return {"daily_limit": limit, "sent_today": sent,
-            "left_today": None if limit is None else max(0, limit - sent)}
+    if restricted(app):
+        limit = min(limit, USER_DAILY_LIMIT)
+        of_all = USER_DAILY_LIMIT - repo.messages_today_of(str(app["owner_id"]))
+        left = max(0, min(limit - sent, of_all))
+    else:
+        left = None if limit is None else max(0, limit - sent)
+    return {"daily_limit": limit, "sent_today": sent, "left_today": left}
 
 
 def seconds_between(app: dict) -> float:
@@ -75,6 +88,8 @@ class Allowance:
                  clock: Callable[[], float] = time.monotonic):
         self.repo, self.app_id = repo, str(app["id"])
         self._default, self._gap = default_limit(app), seconds_between(app)
+        self._owner = ({"owner_id": str(app["owner_id"]), "owner_limit": USER_DAILY_LIMIT}
+                       if restricted(app) else {})
         # Nothing to ask the database for: such an app is counted when the job ends.
         self._free = self._default is None and app.get("daily_limit") is None and not self._gap
         self._uncounted = 0
@@ -120,12 +135,17 @@ class Allowance:
                 f"daily message limit reached: {got['sent']} of {got['limit']} messages to this app "
                 "were sent today, and the rest was not sent. The next day begins at 00:00 UTC. The "
                 "limit is daily_limit in the app's connection settings")
+            if self._owner:
+                self._stopped += f". All your apps together take at most {USER_DAILY_LIMIT} messages a day"
 
     def _ask(self, wanted: int) -> dict | None:
+        def claim():
+            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap, **self._owner)
+
         try:
-            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap)
+            return claim()
         except PoolTimeout:  # no connection, so nothing was claimed
-            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap)
+            return claim()
 
     async def close(self) -> None:
         if not self._uncounted:

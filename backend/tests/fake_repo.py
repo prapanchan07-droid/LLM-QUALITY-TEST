@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
-from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError
+from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyRuns
 from app.core.root_cause import ON_SOURCES
 
 
@@ -94,12 +94,19 @@ class FakeRepository:
     def add_messages(self, app_id, count):
         self._usage(app_id)[1] += count
 
-    def claim_messages(self, app_id, wanted, default_limit, seconds_between):
+    def messages_today_of(self, owner_id):
+        return sum(self.messages_today(i) for i, a in self.apps.items() if a.get("owner_id") == owner_id)
+
+    def claim_messages(self, app_id, wanted, default_limit, seconds_between,
+                       owner_id=None, owner_limit=None):
         app = self.apps.get(app_id)
         if app is None:
             return None
         limit = default_limit if app.get("daily_limit") is None else app["daily_limit"]
         row = self._usage(app_id)
+        if owner_id is not None:
+            others = self.messages_today_of(owner_id) - row[1]
+            limit = max(0, min(limit, owner_limit - others))
         granted = wanted if limit is None else max(0, min(wanted, limit - row[1]))
         first = max(row[2], self.now)
         row[1:] = [row[1] + granted, first + granted * seconds_between]
@@ -168,7 +175,8 @@ class FakeRepository:
     def list_cases(self, suite_id):
         return [c for c in self.cases.values() if c["suite_id"] == suite_id]
 
-    def create_run(self, fields):
+    def create_run(self, fields, owner_id=None, max_active=None):
+        self._require_room(owner_id, max_active)
         created = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=len(self.runs))
         nulls = {"error": None, "evaluation_status": None, "evaluation_error": None}
         run_id = self._add(self.runs, {**nulls, **fields, "created_at": created})
@@ -190,7 +198,16 @@ class FakeRepository:
             run["connection_settings"] = settings
         self._job("run", run_id, status)
 
-    def restart_run(self, run_id):
+    def _require_room(self, owner_id, max_active, run_id=None):
+        if owner_id is None:
+            return
+        going = sum(r["status"] in ("pending", "running") and i != run_id
+                    and self._app_behind("run", i).get("owner_id") == owner_id for i, r in self.runs.items())
+        if going >= max_active:
+            raise TooManyRuns(f"you have {going} runs going, and at most {max_active} may go at once")
+
+    def restart_run(self, run_id, owner_id=None, max_active=None):
+        self._require_room(owner_id, max_active, run_id)
         run = self.runs[run_id]
         if run["status"] not in ("completed", "failed") or run["evaluation_status"] == "running":
             return False

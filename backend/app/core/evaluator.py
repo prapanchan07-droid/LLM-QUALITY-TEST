@@ -10,7 +10,7 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import NEEDS_REVIEW, Score, check, classify_error, nothing_answered, same_answer
+from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, Score, check, classify_error, nothing_answered, same_answer
 from app.packs.agent import check_tools, tool_calls
 
 UNSCORED = ("config_error", "infra_error", "rejected")
@@ -53,7 +53,7 @@ def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
     kind = classify_error(result["error"])
     if kind in UNSCORED:
         return []
-    if kind == "timeout":
+    if kind in AGAINST_APP:
         return [Score("availability", False, result["error"])]
     reply = (result["response"] or {}).get("text", "")
     return [

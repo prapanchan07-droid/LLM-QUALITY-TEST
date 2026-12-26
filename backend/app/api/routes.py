@@ -16,7 +16,7 @@ from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, se
 from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
-from app.core.allowance import counted, estimate, limits
+from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
     DEFAULT_MIN_EFFECT,
@@ -26,7 +26,7 @@ from app.core.comparator import (
 from app.core.evaluator import evaluate_in_background, summarize
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
-from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository
+from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyRuns
 from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
@@ -91,6 +91,12 @@ class RunIn(BaseModel):
 NO_VARIABLES = "only the platform's operator can name a key variable of the server"
 
 
+def _within(daily_limit: int | None) -> None:
+    """422 if a user who is not the operator asks for more than all their apps get."""
+    if daily_limit is not None and daily_limit > USER_DAILY_LIMIT:
+        raise HTTPException(422, f"daily_limit can be at most {USER_DAILY_LIMIT}")
+
+
 def _public(*urls: object) -> None:
     """422 unless each given address is a public https one (app/adapters/public.py)."""
     for url in urls:
@@ -132,6 +138,7 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
         profile["http"] = _checked_settings({}, profile["http"], key)
     if not caller.operator:
         _public(body.endpoint_url, (profile.get("http") or {}).get("health_url"))
+        _within(body.daily_limit)
     app_id = repo.create_app(
         body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
         owner_id=caller.user_id,
@@ -205,6 +212,7 @@ def post_connection(
     if restricted(app):  # only what changes: a saved address is checked at every request anyway
         new = (body.model_extra or {}).get("health_url")
         _public(fields.get("endpoint_url"), new)
+        _within(fields.get("daily_limit"))
     if fields:
         repo.update_app(str(app_id), fields)
     return _connection(repo, {**app, **fields})
@@ -379,6 +387,8 @@ def post_run(
             repo, str(body.app_version_id), str(body.suite_id),
             body.repeats, body.seed, body.temperature, body.config,
         )
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(execute_run, repo, run_id, factory)
@@ -435,6 +445,8 @@ def post_continue(
     """Send only the questions that have no result yet."""
     try:
         missing = continue_run(repo, _require_run(repo, run_id))
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     background.add_task(execute_run, repo, str(run_id), factory)
