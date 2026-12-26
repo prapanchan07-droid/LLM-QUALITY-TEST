@@ -124,7 +124,9 @@ def test_nothing_else_shows_a_check(client, repo, state):
               for method in item if "{run_id}" in path]
     assert len(routes) >= 8
     for method, path in routes:
-        answer = client.request(method.upper(), path.format(run_id=first))
+        # A route with a body must get one, or it is refused before the run is looked at.
+        body = {"result_id": next(iter(repo.results)), "metric": "correctness", "reason": "r"}
+        answer = client.request(method.upper(), path.format(run_id=first), json=body)
         assert answer.status_code == 404 and answer.json()["detail"] == "run not found", (method, path)
     for url in ("/comparisons", "/gate"):
         for pair in ((first, second), (normal, second), (first, normal)):
