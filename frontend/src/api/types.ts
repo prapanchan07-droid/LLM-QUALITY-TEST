@@ -588,6 +588,9 @@ export interface SuiteCaseItem {
   expected: Record<string, unknown>;
   excluded: boolean;
   suspect_reason: string | null;
+  suspect_reply?: string | null;
+  suspect_part?: string | null;
+  question_wrong?: boolean;
 }
 
 export interface SuiteCasesResponse {

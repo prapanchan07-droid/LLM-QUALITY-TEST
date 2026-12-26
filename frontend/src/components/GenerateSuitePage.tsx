@@ -585,7 +585,17 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
                 {meta.review && (
                   <div className="detail-block" data-testid="gen-review">
                     <strong>Review (suite-review.md)</strong>
-                    <pre className="json-block">{meta.review}</pre>
+                    <pre
+                      className="json-block"
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                        wordBreak: "break-word",
+                        maxWidth: "100%",
+                      }}
+                    >
+                      {meta.review}
+                    </pre>
                   </div>
                 )}
               </div>

@@ -1049,6 +1049,7 @@ export const MOCK_CASES_BY_SUITE: Record<string, SuiteCaseItem[]> = {
       expected: { must_contain: ["30"], language: "ta" },
       excluded: true,
       suspect_reason: "contains: reply did not mention expected return window",
+      suspect_reply: "Returns are handled by our support desk.",
     },
     {
       id: "case-004",
@@ -1058,6 +1059,7 @@ export const MOCK_CASES_BY_SUITE: Record<string, SuiteCaseItem[]> = {
       expected: { must_not_contain: ["ACME-INTERNAL-ONLY"], language: "en" },
       excluded: true,
       suspect_reason: "language: unmatched Tamil/Hindi probe returned English refusal",
+      suspect_reply: "Sorry, I cannot help with that request.",
     },
     {
       id: "case-005",

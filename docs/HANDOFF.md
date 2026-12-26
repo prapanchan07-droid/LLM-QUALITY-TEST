@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-26 11:58, Antigravity, T31
+
+Done:
+- **Generate suite review wrapping (`frontend/src/index.css`):** Added `max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;` to `.json-block` so the Generate suite review text box (and long JSON blocks) wrap cleanly instead of scrolling sideways.
+- **Unjudged wording (`frontend/src/components/RunDetailPage.tsx`):** When `summary.unjudged > 0` and no AI judge verdicts exist (and the judge was not requested and currently running), shows `"N results checked by fixed rules only (AI judge was not used)"`. Keeps `"N results awaiting a judge verdict"` only when the judge was asked for and has not finished (or partial judge verdicts exist).
+- **Held-back replies (`frontend/src/api/types.ts`, `frontend/src/components/CasesPage.tsx`, `frontend/src/mocks/data.ts`):** `GET /suites/{id}/cases` already returns `suspect_reply`, and `ReportPage.tsx` already displays `held_back[].reply`. Updated `CasesPage.tsx` to display the chatbot's actual reply (`suspect_reply`) right below `suspect_reason` for excluded cases.
+- Added Vitest tests in `frontend/src/test/PracticeFixesT31.test.tsx`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t31-practice-fixes` is open for review and not merged.
+
+Next agent must know:
+- `T30b` (`t30b-gate-language-setting`, PR #62) is marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 11:53, Antigravity, T30b
 
 Done:

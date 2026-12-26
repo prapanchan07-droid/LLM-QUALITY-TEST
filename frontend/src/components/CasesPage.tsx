@@ -379,7 +379,21 @@ export function CasesPage({ client }: CasesPageProps) {
                           )}
                         </td>
                         <td className={c.suspect_reason ? "text-error" : "muted"}>
-                          {c.suspect_reason ?? "—"}
+                          <div>{c.suspect_reason ?? "—"}</div>
+                          {c.excluded && c.suspect_reply !== undefined && (
+                            <div
+                              className="muted small-note"
+                              data-testid={`case-suspect-reply-${c.id}`}
+                              style={{ marginTop: "0.25rem" }}
+                            >
+                              <strong>Chatbot reply:</strong>{" "}
+                              {c.suspect_reply === null
+                                ? "(not stored)"
+                                : c.suspect_reply === ""
+                                ? "(empty reply)"
+                                : c.suspect_reply}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}

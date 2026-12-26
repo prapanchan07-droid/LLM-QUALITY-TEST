@@ -64,4 +64,5 @@ Status values: todo, in progress, review, done.
 | T29 | done | Claude Code | t29-negation (merged, PR #59) | 2026-12-26 |
 | T29b | review | Antigravity | t29b-frontend-requests | 2026-12-26 |
 | T30 | done | Claude Code | t30-broken-language (merged, PR #61) | 2026-12-26 |
-| T30b | review | Antigravity | t30b-gate-language-setting | 2026-12-26 |
+| T30b | done | Antigravity | t30b-gate-language-setting (merged, PR #62) | 2026-12-26 |
+| T31 | review | Antigravity | t31-practice-fixes | 2026-12-26 |

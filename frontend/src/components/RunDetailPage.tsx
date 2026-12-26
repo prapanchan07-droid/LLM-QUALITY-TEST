@@ -48,10 +48,12 @@ export function RunDetailPage({
   const [continueError, setContinueError] = useState<string | null>(null);
   const [useJudge, setUseJudge] = useState(false);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [judgeRequested, setJudgeRequested] = useState(false);
 
   useEffect(() => {
     setUseJudge(false);
     setAllowExternalLlm(false);
+    setJudgeRequested(false);
   }, [runId]);
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
@@ -170,9 +172,11 @@ export function RunDetailPage({
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
+      const withJudge = useJudge && allowExternalLlm;
+      setJudgeRequested(withJudge);
       const resp = await client.evaluateRun(
         runId,
-        useJudge && allowExternalLlm
+        withJudge
           ? { judge: true, allowExternalLlm: true }
           : { judge: false }
       );
@@ -471,11 +475,19 @@ export function RunDetailPage({
                 </p>
               )}
 
-              {summary.unjudged > 0 && (
-                <p className="muted" data-testid="unjudged-note">
-                  {summary.unjudged} results awaiting a judge verdict
-                </p>
-              )}
+              {summary.unjudged > 0 && (() => {
+                const hasJudgeScores = scores.some((s) => s.judge !== "rule");
+                const awaitingJudge =
+                  hasJudgeScores ||
+                  (judgeRequested && summary.evaluation_status === "running");
+                return (
+                  <p className="muted" data-testid="unjudged-note">
+                    {awaitingJudge
+                      ? `${summary.unjudged} results awaiting a judge verdict`
+                      : `${summary.unjudged} results checked by fixed rules only (AI judge was not used)`}
+                  </p>
+                );
+              })()}
 
               {(summary.needs_review ?? 0) > 0 && (
                 <p
