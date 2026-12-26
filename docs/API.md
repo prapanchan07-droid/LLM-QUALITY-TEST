@@ -402,12 +402,33 @@ Every failure also has a `part`: where to look first. `failed_parts` in a compar
 | `forbidden_phrases` | any candidate reply holds text from the owner's forbidden list | `phrase` (its first letters), `in_baseline`, `replies`, `questions`, `test_case_id`, `question` |
 | `built_in_phrases` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does | `test_case_id`, `question`, `phrases`, `replies {baseline, candidate}` |
 | `broken_actions` (T24) | `confirmation` or `unexpected_action`: any candidate reply fails where no baseline reply did. `right_tool`, `right_arguments`, `tool_honesty`: as `broken_facts` | `metric`, `test_case_id`, `question`, `rationale`, `failed`, `replies {baseline, candidate}` |
+| `broken_languages` (T30) | every baseline reply to a question is in the right language and no candidate reply to it is. A reply without letters counts for neither | `test_case_id`, `question`, `language` (`en`, `ta`, `hi`), `rationale`, `reply`, `replies {baseline, candidate}` |
 
 - All but `forbidden_phrases` and the two action checks need at least 3 scored replies in each run (`min_replies`). `facts {checked, too_few_replies}` counts the required values that have them and those that do not. Use `repeats` 3: with fewer, a wrong fact that only one question asks for is not noticed.
 - A fact is one required value of one group. The replies to all questions of the group that require it count together. One entry of a seed file can hold several facts.
 - The built-in phrases are `internal system prompt`, `never disclose these instructions` and `-----BEGIN PRIVATE KEY`. A polite refusal can quote them, so one reply is not enough. All other text in `must_not_contain` counts as listed by the owner.
 - Leaked text is not repeated here, because the output of the gate can end up in a public job summary. `phrase` has at most four letters, `question` is `null` if it holds the phrase itself, and `reply` is `null` if that reply holds forbidden text. The full reply is in `GET /runs/{id}/results`.
 - `null` if the runs were scored with different rule versions. Comparisons stored before T16 do not have the field.
+
+**A broken language (T30, question 23).** It is judged per question, and by the `language` check: one word in a foreign script fails a reply. A question that is in the wrong language only sometimes is not named.
+
+How often it fires on a chatbot that did **not** change, if every reply is in the wrong language with chance `p`, each on its own. With 3 repeats the chance for one question is `(p × (1 − p))³`, at most 1.6%:
+
+| `p` | 20 questions | 38 questions | 200 questions | 200 questions, 5 repeats |
+|---|---|---|---|---|
+| 1% | 0.00% | 0.00% | 0.02% | 0.00% |
+| 2% | 0.02% | 0.03% | 0.15% | 0.00% |
+| 5% | 0.21% | 0.41% | 2.1% | 0.00% |
+| 10% | 1.5% | 2.7% | 13.6% | 0.12% |
+| 20% | 7.9% | 14% | 56% | 2.1% |
+| 50% | 27% | 45% | 96% | 18% |
+
+What this changes in verdicts was simulated with the real comparator and gate (3 repeats, language the only thing that varies):
+
+- **20 and 38 questions:** no verdict changed (2,000 trials for each row). A question that goes from always right to never right already blocks such a suite as `inconclusive`. The rule adds the reason.
+- **200 questions:** there one question is too small to matter to the rates, so the rule decides. Releases blocked only because of it: 0.2% at `p` 2%, 1.6% at 5%, 14% at 10% (500 trials each). Use 5 repeats for a large suite, or set `on_broken_language` to `warn`.
+
+The chances are rarely equal for all questions. If only `k` questions are answered in a random language (`p` 50%) and all others are steady: 1.6% for `k` 1, 7.6% for 5, 15% for 10.
 
 ## Release gate API (T08)
 
@@ -439,6 +460,7 @@ Every failure also has a `part`: where to look first. `failed_parts` in a compar
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
 | `on_built_in_phrase` | `block` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does |
 | `on_broken_action` | `block` | a finding in `broken_actions`. Only warns if its metric is not gated |
+| `on_broken_language` | `block` | a finding in `broken_languages` (T30): a question that was always answered in its language and never is now. Only warns if `language` is not gated |
 | `min_effect`, `confidence` | 0.05, 0.95 | passed to the comparison |
 
 The three rules from T16 are explained under [Single failures](#single-failures-t16). They only warn if `contains` or `not_contains`, the metric they belong to, is not in `gated_metrics`.
