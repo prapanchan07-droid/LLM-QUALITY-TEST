@@ -21,7 +21,7 @@ All tables except `jobs`, `app_usage` and `profile_drafts` have `id uuid` (prima
 | `app_usage` (010) | app_id uuid, day date (UTC), sent int, granted int, next_at timestamptz | primary key app_id -> apps. At most one row per app: the messages sent to it on `day`. `next_at` is when the next one may go (`requests_per_minute`); `granted` belongs to the last claim |
 | `jobs` (009) | kind text (`run`, `evaluation`, `generation`; from 012: `profile`), target_id uuid (the run, the suite being generated, or the app whose profile is drafted), beat_at timestamptz | primary key (kind, target_id), no foreign key. One row per unfinished job, written and removed together with its status. `beat_at` is its last sign of life |
 
-**Owners (014, T35).** `apps` and `gate_verdicts` have `owner_id uuid` (nullable): the id of a Supabase user, without a foreign key. Null means the operator's. Versions, suites, runs, results and comparisons belong to the owner of their app. The API limits this in its own code, because it connects as the table owner and row level security does not apply to it.
+**Owners (014, T35).** `apps` and `gate_verdicts` have `owner_id uuid` (nullable): the id of a Supabase user, without a foreign key. Null means the operator's. An app of another user has no `auth_env_var` (T36). Versions, suites, runs, results and comparisons belong to the owner of their app. The API limits this in its own code, because it connects as the table owner and row level security does not apply to it.
 
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
 

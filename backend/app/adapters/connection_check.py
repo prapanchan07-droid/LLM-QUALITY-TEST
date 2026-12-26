@@ -11,8 +11,15 @@ from typing import Any
 
 import httpx
 
-from app.adapters.http_chat import HttpChatAdapter, lookup, scrub, sources_in
-from app.config import get_secret
+from app.adapters.http_chat import (
+    MAX_REPLY_BYTES,
+    HttpChatAdapter,
+    TooLarge,
+    lookup,
+    scrub,
+    sources_in,
+)
+from app.adapters.public import REFUSED, NotPublic
 from app.core.root_cause import source_texts
 
 CONNECT_LIMIT_S = 10.0
@@ -64,6 +71,8 @@ def _no_answer(exc: Exception, adapter: HttpChatAdapter) -> tuple[str, str]:
         cause = cause.__cause__ or cause.__context__
     is_a = lambda *types: any(isinstance(c, types) for c in causes)
 
+    if is_a(NotPublic):
+        return "wrong_address", f"Nothing was sent: {REFUSED}."
     if is_a(socket.gaierror):
         return "wrong_address", ("There is no server with this name. Check the address for typing "
                                  "errors.")
@@ -121,10 +130,10 @@ def _is_stream(text: str) -> bool:
 async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     """Send exactly one message, without a warm-up or a retry. Raises NotSent
     if the daily limit is used up."""
-    key = get_secret(adapter.auth_env_var)
+    key = adapter.read_key()
     if not key:
-        return result("key_not_set", "The server has no key for this app: its variable is empty in "
-                                     ".env. Nothing was sent.")
+        why = "no key is stored for it" if adapter.public_only else "its variable is empty in .env"
+        return result("key_not_set", f"The server has no key for this app: {why}. Nothing was sent.")
     await adapter.before_request()
     started = time.perf_counter()
 
@@ -134,14 +143,17 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
         try:
             kind = response.headers.get("content-type", "").lower()
             streamed = response.is_success and kind.startswith(STREAM_TYPES)
-            if not streamed:  # a stream may never end
-                await response.aread()
-            return response, streamed
+            # A stream may never end, so it is not read.
+            return response if streamed else await adapter.read(response), streamed
         finally:
             await response.aclose()
 
     try:
         response, streamed = await adapter.in_time(one_exchange())
+    except TooLarge:
+        return result("reply_too_large", f"The app's reply is larger than {MAX_REPLY_BYTES} bytes, which "
+                      "is more than the platform reads. Make the reply smaller, for example without the "
+                      "retrieved documents in full.")
     except Exception as exc:
         return result(*_no_answer(exc, adapter))
     seen = {"http_status": response.status_code,

@@ -14,8 +14,8 @@ from os.path import commonprefix
 from typing import Any
 
 from app.adapters.http_chat import REDACTED, scrub
+from app.adapters.keys import app_key
 from app.adapters.settings import connection
-from app.config import get_secret
 
 # How fast to send, and an address: not a part of what the app is asked, so a
 # continued run takes them from today's settings.
@@ -36,7 +36,7 @@ def _fingerprint(address: str) -> str:
 def snapshot(app: dict) -> dict:
     """What to store with a run that starts now, defaults included."""
     own = connection(app).model_dump(mode="json", exclude={"health_url"})
-    key = get_secret(app["auth_env_var"]) or ""
+    key = app_key(app) or ""
     return {ADDRESS: _fingerprint(app["endpoint_url"]), **scrub(own, key)}
 
 

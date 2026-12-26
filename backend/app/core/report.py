@@ -27,7 +27,7 @@ from app.gate.gate import METRIC_MEANING
 from app.generator.build import UNCHECKED
 from app.generator.cases import CATEGORIES
 from app.judge.rules import (
-    NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, nothing_answered, only_answered,
+    AGAINST_APP, NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, nothing_answered, only_answered,
     required_values,
     without_marks, wordings,
 )
@@ -155,7 +155,7 @@ def held_label(case: dict) -> dict:
     reason, error, scores = case.get("suspect_reason") or "", None, []
     if reason.startswith(UNCHECKED):
         error = reason.removeprefix(UNCHECKED)
-        if classify_error(error) == "timeout":
+        if classify_error(error) in AGAINST_APP:
             scores = [{"metric": "availability", "passed": False}]
     else:
         parts = _REASON.split(reason)
@@ -399,7 +399,7 @@ def _errors(run: _Run) -> dict:
     missing = max(0, (len(run.asked) * run.repeats if expected is None else expected) - stored)
     if nothing_answered([r["error"] for rows in run.results.values() for r in rows]):
         kinds["config_error"] += kinds.pop("rejected")
-    return {**({"rejected": kinds["rejected"]} if kinds["rejected"] else {}),
+    return {**{name: kinds[name] for name in ("rejected", "oversized") if kinds[name]},
             "timeouts": kinds["timeout"], "config_errors": kinds["config_error"],
             "infra_errors": kinds["infra_error"], "without_result": missing, "messages": dict(texts.most_common())}
 

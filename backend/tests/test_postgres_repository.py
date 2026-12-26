@@ -34,7 +34,7 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.report import build_report, result_rows
-from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyRuns
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
@@ -1071,3 +1071,70 @@ def test_owners_and_what_a_list_shows(repo):
         assert made[None][kind] in operator and not operator & {made[anna][kind], made[ben][kind]}, kind
         assert {m[kind] for m in made.values()} <= ids(None), kind
     assert {r["id"] for r in repo.list_runs(made[anna]["suite"], scope=Scope(ben, False))} == set()
+
+
+def apps_of(repo, owner, count, limit=None):
+    return [repo.create_app(f"it-{uuid.uuid4()}", "https://bot.example/chat", "MOCK_APP_TEST_KEY", {},
+                            limit, owner_id=owner) for _ in range(count)]
+
+
+def test_one_limit_over_all_apps_of_an_owner(repo):
+    owner = str(uuid.uuid4())
+    first, second = apps_of(repo, owner, 2)
+    claim = lambda app, wanted: repo.claim_messages(app, wanted, 50, 0.0, owner_id=owner, owner_limit=50)
+    assert claim(first, 40)["granted"] == 40
+    assert claim(second, 40) == {"granted": 10, "sent": 10, "limit": 10, "wait_s": 0}
+    assert claim(first, 1)["granted"] == 0 and claim(second, 1)["granted"] == 0
+    assert claim(apps_of(repo, owner, 1)[0], 5)["granted"] == 0
+    assert repo.messages_today_of(owner) == 50
+    assert repo.messages_today_of(str(uuid.uuid4())) == 0
+    other = str(uuid.uuid4())
+    theirs = apps_of(repo, other, 1)[0]
+    assert repo.claim_messages(theirs, 5, 50, 0.0, owner_id=other, owner_limit=50)["granted"] == 5
+
+
+def test_claims_at_the_same_time_on_different_apps_never_pass_the_owners_limit(repo):
+    owner = str(uuid.uuid4())
+    apps = apps_of(repo, owner, 8)
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda n: repo.claim_messages(
+            apps[n % 8], n % 4 + 1, 50, 0.0, owner_id=owner, owner_limit=50), range(64)))
+    assert sum(g["granted"] for g in got) == repo.messages_today_of(owner) == 50
+
+
+def test_no_more_runs_at_once_than_allowed(repo):
+    def six_apps(owner):
+        made = []
+        for app in apps_of(repo, owner, 6):
+            version = repo.create_version(app, "v1", None)
+            made.append((version, repo.create_suite(app, "s", "base", [
+                {"category": "c", "input": {"message": "q", "language": "en"}, "expected": {}}])))
+        return made
+
+    def start(pair, owner):
+        try:
+            return repo.create_run({"app_version_id": pair[0], "suite_id": pair[1], "status": "pending",
+                                    "config": {"repeats": 1}}, owner_id=owner, max_active=2)
+        except TooManyRuns:
+            return None
+
+    with ThreadPoolExecutor(6) as pool:
+        for _ in range(8):  # all six at the same moment: more than once, to meet
+            owner, ready = str(uuid.uuid4()), threading.Barrier(6)
+            made = six_apps(owner)
+
+            def together(pair):
+                ready.wait(20)
+                return start(pair, owner)
+
+            started = [run for run in pool.map(together, made) if run]
+            assert len(started) == 2
+    done, going = started
+    repo.set_run_status(done, "completed")
+    third = start(made[0], owner)
+    assert third
+    with pytest.raises(TooManyRuns):
+        repo.restart_run(done, owner_id=owner, max_active=2)
+    assert repo.get_run(done)["status"] == "completed"
+    repo.set_run_status(third, "failed", "x")
+    assert repo.restart_run(done, owner_id=owner, max_active=2)

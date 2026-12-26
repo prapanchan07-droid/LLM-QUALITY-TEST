@@ -23,7 +23,7 @@ import jwt
 from fastapi import Request
 from starlette.responses import JSONResponse
 
-from app.config import get_secret
+from app.config import get_secret, operator_id
 from app.core.repository import Scope
 
 logger = logging.getLogger(__name__)
@@ -68,10 +68,6 @@ def admin_key() -> str | None:
 
 def supabase_url() -> str:
     return (get_secret("QE_SUPABASE_URL") or "").strip().rstrip("/")
-
-
-def operator_id() -> str | None:
-    return _uuid((get_secret("QE_OPERATOR_ID") or "").strip())
 
 
 def is_loopback(host: str | None) -> bool:
