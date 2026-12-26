@@ -33,7 +33,7 @@ from app.generator.learn import learn
 from app.packs.attacks import attack_cases
 from app.generator.profile import seed_of
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
-from app.judge.rules import NEEDS_REVIEW, check, classify_error, normalize, states, wordings
+from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, check, classify_error, normalize, states, wordings
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
         if kind:
             case["suspect"], case["error_kind"] = f"{UNCHECKED}{reply.error}", kind
             case["attempt"] = {"error": reply.error, "scores": (
-                [{"metric": "availability", "passed": False}] if kind == "timeout" else [])}
+                [{"metric": "availability", "passed": False}] if kind in AGAINST_APP else [])}
             return
         # A reply that only needs review does not hold a question back.
         scores = [s for s in check(case["expected"], reply.text, reply.latency_ms) if s.metric != NEEDS_REVIEW]

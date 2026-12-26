@@ -43,17 +43,25 @@ class Score:
             object.__setattr__(self, "value", 1.0 if self.passed else 0.0)
 
 
-def classify_error(error: str | None) -> str | None:
-    """None (answered), "timeout", "rejected", "config_error" or "infra_error".
+# A reply that the platform did not read to its end (app/adapters/http_chat.py).
+OVERSIZED = "reply too large"
+AGAINST_APP = ("timeout", "oversized")  # failures of the app: scored, and never a pass
 
-    Only a timeout counts against the app's replies; the other kinds are never
-    scored. "rejected": the app, or a filter in front of it, turned this message
+
+def classify_error(error: str | None) -> str | None:
+    """None (answered), "timeout", "oversized", "rejected", "config_error" or
+    "infra_error".
+
+    Only a timeout and an oversized reply count against the app's replies; the
+    other kinds are never scored. "rejected": the app, or a filter in front of it, turned this message
     down. If it turned every message down, see `nothing_answered`.
     """
     if not error:
         return None
     if error.startswith("timeout"):
         return "timeout"
+    if error.startswith(OVERSIZED):
+        return "oversized"
     status = re.fullmatch(r"HTTP (\d{3})", error)
     if status:
         code = int(status[1])
@@ -70,7 +78,7 @@ def nothing_answered(errors: list[str | None]) -> bool:
     """Every attempt failed and some were rejected: that is a wrong key or a
     wrong request, not a filter that dislikes some messages."""
     kinds = [classify_error(error) for error in errors]
-    return "rejected" in kinds and None not in kinds and "timeout" not in kinds
+    return "rejected" in kinds and None not in kinds and not set(kinds) & set(AGAINST_APP)
 
 
 def normalize(text: str) -> str:

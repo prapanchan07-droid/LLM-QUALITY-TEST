@@ -2,13 +2,15 @@
 
 The test key is read from an environment variable, sent only in the key header,
 and removed from everything this adapter returns. How the request looks is set
-per app (app/adapters/settings.py).
+per app (app/adapters/settings.py). At most MAX_REPLY_BYTES of a reply are read,
+for every app.
 """
 
 import asyncio
 import random
 import re
 import time
+import zlib
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -21,6 +23,7 @@ from app.adapters.base import Adapter, AdapterResponse
 from app.adapters.public import REFUSED, NotPublic, PublicOnly
 from app.adapters.settings import DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, filled
 from app.config import get_secret
+from app.judge.rules import OVERSIZED
 
 # Only test keys may be sent to an app. Without this, an app record could name
 # DATABASE_URL or a provider key and have it posted to its endpoint.
@@ -31,6 +34,37 @@ REDACTED = "[REDACTED]"
 # Rate limits and cold starts (FR-30): warm the app up, then try again.
 WARM_UP_STATUSES = (429, 502, 503, 504)
 MAX_DELAY_S = 30.0
+
+# A chatbot's reply, with what it says about itself, is far smaller. Counted after
+# decompression.
+MAX_REPLY_BYTES = 1_000_000
+TOO_LARGE = f"{OVERSIZED}: more than {MAX_REPLY_BYTES} bytes"
+
+
+class TooLarge(Exception):
+    pass
+
+
+async def _read_capped(response: httpx.Response) -> httpx.Response:
+    """The reply with its body, read piece by piece. Raises TooLarge as soon as
+    there is more than MAX_REPLY_BYTES, without reading the rest."""
+    if response.is_stream_consumed:  # the transport has loaded it already
+        if len(response.content) > MAX_REPLY_BYTES:
+            raise TooLarge
+        return response
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding not in ("", "identity", "gzip", "deflate"):
+        raise httpx.DecodingError("unsupported content encoding")
+    # Unpacked here, so that a small packed reply cannot grow without bound.
+    unpack = zlib.decompressobj(wbits=47) if encoding in ("gzip", "deflate") else None
+    body = bytearray()
+    async for piece in response.aiter_raw():
+        body += unpack.decompress(piece, MAX_REPLY_BYTES + 1 - len(body)) if unpack else piece
+        if len(body) > MAX_REPLY_BYTES:
+            raise TooLarge
+    headers = [(name, value) for name, value in response.headers.multi_items()
+               if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+    return httpx.Response(response.status_code, headers=headers, content=bytes(body))
 
 
 def _retry_after(value: str | None) -> float | None:
@@ -183,13 +217,33 @@ class HttpChatAdapter(Adapter):
             body = {field: case_input.get(k) for k, field in self.request_map.items()}
         else:
             body = filled(self.body, case_input)
+        # "identity": a reply that is not packed can be counted as it arrives.
         return self._client.build_request(
             "POST", self.endpoint_url, json=body,
-            headers={**self.headers, self.key_header: self.key_line(key)}, **kwargs)
+            headers={"Accept-Encoding": "identity", **self.headers,
+                     self.key_header: self.key_line(key)}, **kwargs)
 
     async def start(self, request: httpx.Request) -> httpx.Response:
         """Send it and return as soon as the reply begins. Its body is not read."""
         return await self._client.send(request, stream=True)
+
+    async def read(self, response: httpx.Response) -> httpx.Response:
+        """The reply to `start` with its body. Raises TooLarge. The body of an
+        error that is too large is left out: its status says what went wrong."""
+        try:
+            return await _read_capped(response)
+        except TooLarge:
+            if response.is_success:
+                raise
+            kept = {n: response.headers[n] for n in ("retry-after",) if n in response.headers}
+            return httpx.Response(response.status_code, headers=kept)
+
+    async def _fetch(self, request: httpx.Request) -> httpx.Response:
+        response = await self.start(request)
+        try:
+            return await self.read(response)
+        finally:
+            await response.aclose()
 
     async def in_time(self, work: Coroutine) -> Any:
         """A deadline on the whole exchange, not just on each read."""
@@ -202,10 +256,14 @@ class HttpChatAdapter(Adapter):
         return task.result()
 
     async def _warm_up(self) -> None:
-        """One GET, without the key, to wake a sleeping app. The result is ignored."""
+        """One GET, without the key, to wake a sleeping app. The result is ignored,
+        and its body is not read."""
+        async def ping() -> None:
+            request = self._client.build_request("GET", self.health_url, headers=self.headers)
+            await (await self.start(request)).aclose()
+
         try:
-            await asyncio.wait_for(
-                self._client.get(self.health_url, headers=self.headers), self.timeout_s)
+            await asyncio.wait_for(ping(), self.timeout_s)
         except Exception:
             pass
 
@@ -223,7 +281,9 @@ class HttpChatAdapter(Adapter):
         # Error text holds only types and status codes: exception messages can
         # quote request headers.
         try:
-            response = await self.in_time(self._client.send(self.request(case_input, key)))
+            response = await self.in_time(self._fetch(self.request(case_input, key)))
+        except TooLarge:
+            return outcome(error=TOO_LARGE), None, None
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError,
                 httpx.WriteError, httpx.RemoteProtocolError) as exc:
             return outcome(error=f"connection error: {type(exc).__name__}"), "warm", None

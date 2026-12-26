@@ -11,7 +11,14 @@ from typing import Any
 
 import httpx
 
-from app.adapters.http_chat import HttpChatAdapter, lookup, scrub, sources_in
+from app.adapters.http_chat import (
+    MAX_REPLY_BYTES,
+    HttpChatAdapter,
+    TooLarge,
+    lookup,
+    scrub,
+    sources_in,
+)
 from app.adapters.public import REFUSED, NotPublic
 from app.core.root_cause import source_texts
 
@@ -136,14 +143,17 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
         try:
             kind = response.headers.get("content-type", "").lower()
             streamed = response.is_success and kind.startswith(STREAM_TYPES)
-            if not streamed:  # a stream may never end
-                await response.aread()
-            return response, streamed
+            # A stream may never end, so it is not read.
+            return response if streamed else await adapter.read(response), streamed
         finally:
             await response.aclose()
 
     try:
         response, streamed = await adapter.in_time(one_exchange())
+    except TooLarge:
+        return result("reply_too_large", f"The app's reply is larger than {MAX_REPLY_BYTES} bytes, which "
+                      "is more than the platform reads. Make the reply smaller, for example without the "
+                      "retrieved documents in full.")
     except Exception as exc:
         return result(*_no_answer(exc, adapter))
     seen = {"http_status": response.status_code,
