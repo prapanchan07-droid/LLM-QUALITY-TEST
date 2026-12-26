@@ -27,7 +27,7 @@ from app.gate.gate import METRIC_MEANING
 from app.generator.build import UNCHECKED
 from app.generator.cases import CATEGORIES
 from app.judge.rules import (
-    classify_error, detect_language, failed_values, normalize, not_stated, only_answered, required_values,
+    NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, only_answered, required_values,
     without_marks, wordings,
 )
 
@@ -199,6 +199,11 @@ class _Run:
         self.held_labels = {i: held_label(c) for i, c in self.held.items()}
 
     @staticmethod
+    def marked(result: dict) -> str | None:
+        """Why the reply needs review, or None."""
+        return next((s["rationale"] for s in result["scores"] if s["metric"] == NEEDS_REVIEW), None)
+
+    @staticmethod
     def right(result: dict) -> bool:
         return all(s["passed"] for s in result["scores"])
 
@@ -223,7 +228,9 @@ class _Run:
 
     def by_check(self, metric: str) -> list[tuple[str, list[bool], bool]]:
         """A held-back question counts only for the checks that it failed."""
-        own = [(_group(c), [s["passed"] for r in self.scored[i] for s in r["scores"] if s["metric"] == metric],
+        # A reply that needs review is not right for the check of its facts.
+        own = [(_group(c), [s["passed"] and not (metric == "contains" and self.marked(r))
+                            for r in self.scored[i] for s in r["scores"] if s["metric"] == metric],
                 False) for i, c in self.asked.items()]
         failed = lambda i: metric in self.held_labels[i]["failed_checks"]
         return [e for e in own if e[1]] + [
@@ -285,6 +292,25 @@ def _weakest_facts(run: _Run) -> list[dict]:
             "wrong_replies": len(wrong), "replies": fact["replies"], "held_back_questions": len(held),
         }))
     return [fact for *_, fact in sorted(found, key=lambda x: (*x[:2], x[2]["test_case_id"]))]
+
+
+def _to_review(run: _Run) -> list[dict]:
+    """One reply of each question that needs review, with what the judge said."""
+    found = []
+    for case_id, rows in run.scored.items():
+        marked = [r for r in rows if run.marked(r)]
+        if not marked:
+            continue
+        result = marked[0]
+        judged = [s["passed"] for s in result["scores"] if s["metric"] == "correctness"]
+        leaking = run.reply(result["reply"]) == NOT_SHOWN
+        found.append({
+            **run.about(case_id), "reply": run.reply(result["reply"]),
+            "reason": NOT_SHOWN if leaking else _quote(run.marked(result)),
+            "marked_replies": len(marked), "replies": len(rows),
+            "judge": None if not judged else "right" if judged[0] else "wrong",
+        })
+    return sorted(found, key=lambda f: (-f["marked_replies"], f["test_case_id"]))
 
 
 def _held_back(run: _Run) -> list[dict]:
@@ -481,6 +507,10 @@ def _sentences(report: dict, shown: bool) -> list[str]:
         more.append(f"{_some(asked['held_back'], 'question')} that it had failed when the suite was made "
                     f"{'was' if asked['held_back'] == 1 else 'were'} not asked again, and "
                     f"{'counts' if asked['held_back'] == 1 else 'count'} as wrong.")
+    if head["needs_review"]:
+        count = head["needs_review"]
+        more.append(f"{_some(count, 'reply needs', 'replies need')} review: the required words are there, but only "
+                    f"in a sentence that says no. {'It does' if count == 1 else 'They do'} not count as right.")
     more += filter(None, [_worst_part(report["failures"], shown)])
     weak = [(s["share"], f"in {LANGUAGE_NAMES.get(s['name'], s['name'])}")
             for s in report["by_language"] if s["share"] is not None]
@@ -515,6 +545,7 @@ def build_report(loaded: dict) -> dict:
 
     metrics = {s["metric"] for r in run.all_scored for s in r["scores"]} | {
         check for i in run.counted for check in run.held_labels[i]["failed_checks"] if check in METRIC_MEANING}
+    metrics.discard(NEEDS_REVIEW)  # a mark, not a check
     weakest = _weakest_facts(run)
     report = {
         "run_id": str(own["id"]),
@@ -527,6 +558,7 @@ def build_report(loaded: dict) -> dict:
             "judged_replies": sum(map(run.judged, run.all_scored)),
             "not_confirmed": sum("same_answer" in (c.get("expected") or {}) for c in run.asked.values()),
             "marked_wrong": len(run.held) - len(run.counted),
+            "needs_review": sum(bool(run.marked(r)) for r in run.all_scored),
         },
         "by_language": split(language, list(LANGUAGE_NAMES)),
         "by_kind": split(kind, list(CATEGORIES)),
@@ -534,7 +566,7 @@ def build_report(loaded: dict) -> dict:
         "failed_parts": parts, "root_causes": causes,
         "weakest_facts": weakest[:LISTED], "weak_facts": len(weakest),
         "leaks": _leaks(run), "changing_answers": _changing_answers(run),
-        "held_back": _held_back(run), "failures": failures,
+        "held_back": _held_back(run), "needs_review": _to_review(run), "failures": failures,
         "errors": _errors(run), "response_times": _response_times(run), "settings": _settings(run),
     }
     report = {"sentences": _sentences(report, run.shown), **report}
@@ -569,7 +601,8 @@ def result_rows(loaded: dict) -> list[dict]:
             label = explain(result, run.cases[case_id], run.shown) or {}
             rows.append(row(
                 case_id, reply_number=result["repeat_index"] + 1,
-                result="not tested" if not result["scores"] else "right" if run.right(result) else "wrong",
+                result="not tested" if not result["scores"] else "right" if run.right(result) else
+                "needs review" if label.get("failed_checks") == [NEEDS_REVIEW] else "wrong",
                 reply=run.secrets.reply(result["reply"]),
                 failed_checks="; ".join(label.get("failed_checks", [])),
                 cause=label.get("root_cause"), part=label.get("part"),

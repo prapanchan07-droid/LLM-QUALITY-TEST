@@ -182,6 +182,18 @@ def _broken_action(found: dict) -> str:
             f"did not do this. {_quoted(found['rationale'])}")
 
 
+def _needs_review(side: str, marked: dict) -> str:
+    replies = "1 reply" if marked["replies"] == 1 else f"{marked['replies']} replies"
+    text = (f"needs review: in the {side} run, {replies} to "
+            f"{'1 question' if marked['questions'] == 1 else str(marked['questions']) + ' questions'} "
+            "hold a required fact only in a sentence that says no")
+    example = next((e for e in marked["examples"] if e["question"] and e["reason"]), None)
+    if example:
+        text += f". For example, to {_quoted(example['question'])}: {_quoted(example['reason'])}"
+    return (text + ". The table counts them as stating the fact, and they do not block: "
+            "read them before you decide")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -265,6 +277,12 @@ def _evaluate(report: dict, policy: dict) -> dict:
     elif "single_failures" not in report:
         warnings.append("this comparison was saved before single wrong facts and leaks were "
                         "checked (T16): compare the runs again to see them")
+
+    # A warning and never a reason (T29). Missing in comparisons from before.
+    for side in ("candidate", "baseline"):
+        marked = (report.get("needs_review") or {}).get(side)
+        if marked and marked["replies"]:
+            warnings.append(_needs_review(side, marked))
 
     for name in policy["judge_metrics"]:
         metric = metrics.get(name)

@@ -249,6 +249,19 @@ def _changing(report: dict) -> Html:
              h("p", f"The first {LISTED} are listed.", class_="soft") if count > len(rows) else None)
 
 
+def _to_review(report: dict) -> Html | None:
+    found = report["needs_review"]
+    if not found:
+        return None
+    judged = {None: "not asked", "right": "says it is right", "wrong": "says it is wrong"}
+    return h("section", h("h2", "Replies that need review"),
+             h("p", "The required words are in these replies, but only in a sentence that says no. A fixed rule found "
+                    "them and it can be wrong, so read each one. They do not count as right.", class_="soft"),
+             _table([("Question", "text"), ("Reply", "text"), ("Why", "text"), ("Replies", None), ("AI judge", "short")],
+                    [[f["question"], f["reply"], f["reason"], f"{f['marked_replies']} of {f['replies']}",
+                      judged[f["judge"]]] for f in found]))
+
+
 def _errors(report: dict) -> Html:
     errors, times = report["errors"], report["response_times"]
     names = {"timeouts": "Too slow", "infra_errors": "Server or connection error", "config_errors":
@@ -291,7 +304,7 @@ def html_page(report: dict) -> str:
         _split("By kind of question", None, report["by_kind"], KIND_NAMES),
         _split("By check", "A reply is right if it passes every check that applies to its question.",
                report["by_check"], METRIC_MEANING),
-        _where_it_fails(report), _weakest(report), _leaks(report), _held_back(report), _changing(report),
+        _to_review(report), _where_it_fails(report), _weakest(report), _leaks(report), _held_back(report), _changing(report),
         _errors(report), _settings(report),
         h("section", h("h2", "How to read the numbers"),
           h("p", "The blue bar is the share of right replies. The black line is its 95% range: with other questions of "

@@ -10,7 +10,7 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import Score, check, classify_error, same_answer
+from app.judge.rules import NEEDS_REVIEW, Score, check, classify_error, same_answer
 from app.packs.agent import check_tools, tool_calls
 
 UNSCORED = ("config_error", "infra_error")
@@ -124,6 +124,7 @@ def _score_run(
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
+    flagged: set[str] = set()  # results that need review
     compared: dict[str, dict[str, str]] = {}  # {case: {result: reply}}, for facts that nobody confirmed
     results = _ordered_results(repo, run_id)
     calls = {}
@@ -139,15 +140,21 @@ def _score_run(
         answered = classify_error(result["error"]) is None
         if answered and (case.get("expected") or {}).get("same_answer"):
             compared.setdefault(str(case["id"]), {})[str(result["id"])] = (result["response"] or {}).get("text", "")
-        if answered and all(s.passed for s in rule_scores):
+        if answered and all(s.passed for s in rule_scores if s.metric != NEEDS_REVIEW):
             item = judge_item(result, case, sources)
             if item:
                 pending.append(item)
+                if any(s.metric == NEEDS_REVIEW for s in rule_scores):
+                    flagged.add(item.key)
 
     for case_id, replies in compared.items():
         same = same_answer(cases[case_id]["expected"]["same_answer"], list(replies.values()))
         for result_id, score in zip(replies, same):
             scores[result_id].append(score)
+
+    # The judge stops when the quota is used up, so what a person would have to
+    # read goes first.
+    pending.sort(key=lambda item: item.key not in flagged)
 
     if use_judge and pending:
         if client is None:
@@ -185,18 +192,24 @@ def summarize(repo: Repository, run_id: str) -> dict:
 
 def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     """The summary from data already read. A result passes overall when all of
-    its scores pass. `unjudged` results passed the rules but have no verdict."""
+    its scores pass. `unjudged` results passed the rules but have no verdict.
+    `needs_review` counts the replies that hold a required fact only in a
+    sentence that says no: they do not count as passing `contains`."""
     cases = {str(c["id"]): c for c in suite_cases}
     by_result: dict[str, list[dict]] = {}
     by_metric: dict[str, list[bool]] = {}
     excluded = dict.fromkeys(UNSCORED, 0)
-    unjudged = unscored = 0
+    unjudged = unscored = needs_review = 0
     for result in results:
         own = result["scores"]
         if own:
             by_result[str(result["id"])] = own
+        flagged = any(score["metric"] == NEEDS_REVIEW for score in own)
+        needs_review += flagged
         for score in own:
-            by_metric.setdefault(score["metric"], []).append(score["passed"])
+            if score["metric"] != NEEDS_REVIEW:
+                by_metric.setdefault(score["metric"], []).append(
+                    score["passed"] and not (flagged and score["metric"] == "contains"))
         kind = classify_error(result["error"])
         if kind in excluded:
             excluded[kind] += 1
@@ -204,7 +217,7 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
         unscored += not own
         expected = cases[str(result["test_case_id"])].get("expected") or {}
         if (
-            kind is None and own and all(s["passed"] for s in own)
+            kind is None and own and all(s["passed"] for s in own if s["metric"] != NEEDS_REVIEW)
             and not any(s["metric"] in JUDGE_METRICS for s in own)
             and expected.get("behaviour")  # there was something for the judge
         ):
@@ -221,6 +234,7 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
         "overall": _tally([all(s["passed"] for s in v) for v in by_result.values()]),
         "excluded": excluded,
         "unjudged": unjudged,
+        "needs_review": needs_review,
         "incomplete": is_incomplete(run, len(results), stored),
         "evaluation_status": run.get("evaluation_status"),
         "evaluation_error": run.get("evaluation_error"),

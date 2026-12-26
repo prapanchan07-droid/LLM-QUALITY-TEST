@@ -87,6 +87,11 @@ def without_later_fields(got: dict) -> dict:
     del got["report"]["failed_parts"]  # T23, see test_root_cause.py
     del got["report"]["single_failures"]  # T16, see test_single_failures.py
     del got["report"]["settings_changed"]  # T17b, see test_continue.py
+    # T29, see test_negation.py: these runs have no reply to read.
+    none = {"replies": 0, "questions": 0, "examples": []}
+    assert got["report"].pop("needs_review") == {"baseline": none, "candidate": none}
+    for summary in got["summaries"].values():
+        assert summary.pop("needs_review") == 0
     assert got["report"].pop("rule_versions") == {"baseline": [2], "candidate": [2]}  # T12b
     for name in NAMES:  # T14, see test_listing.py
         del got["report"][name]

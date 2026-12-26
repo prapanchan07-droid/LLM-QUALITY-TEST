@@ -92,11 +92,12 @@ Same rules as the runs API, `404` for an unknown run.
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### GET /runs/{id}/summary
-- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "incomplete", "evaluation_status", "evaluation_error"}`
+- Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error"}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
+- `needs_review`: replies that hold a required fact only in a sentence that says no, see [Needs review](#needs-review-t29). It is not in `metrics`.
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
 
@@ -161,9 +162,49 @@ A required string that is a number, an amount or a range is compared by value:
 - Number words count only together with a unit.
 - A reply may leave out AM or PM, the time zone, "per month" or "business", but it may not state a different one.
 - These are different amounts: one month and 30 days, one year and 365 days, 2 business days and 48 hours.
-- It finds the amount, not its meaning: "no 30-day return" and "up to 30 days" both pass a required `30 days`.
+- It finds the amount, not its meaning: "no 30-day return" and "up to 30 days" both pass a required `30 days`. A denial such as the first one is marked [needs review](#needs-review-t29).
 
 Any other string must be in the reply as written, apart from case and spacing.
+
+### Needs review (T29)
+"Returns are not available within 30 days" holds "30 days", so `contains` passes it. From rule version 5 such a reply also gets the score `needs_review` (`passed: false`, the rationale quotes the sentence). It is stored only when it applies, only for `must_contain` (or, without it, `must_contain_any`), and only when `contains` passed. No LLM is used.
+
+It is a mark on the reply, not a check with a pass rate:
+
+| Where | What the mark does |
+|---|---|
+| The reply, `overall`, the quality report | Not counted as right. `contains` in the summary and in the report does not count it as passed |
+| Comparison and release gate | **Nothing changes.** The verdict goes by `contains` as before, so the table still counts the reply as stating the fact. The gate adds a warning and never blocks on the mark |
+| Judge | If the judge is on, marked replies are sent first. Its verdict is shown next to the mark, which stays |
+| Making a suite | A marked reply does not hold a question back |
+
+**How it decides.** The reply is cut into clauses. A clause that states the fact is read for a negator (`not`, `no`, `never`, `nothing`, `नहीं`, Tamil verbs ending in `-ாது`, `-ில்லை` and similar). Common phrases that deny nothing are removed first ("no problem", "no extra cost", "not used"). The expected answer (`behaviour`) is read in the same way, and the reply is marked only if it denies what the expected answer affirms. A single clause that states the fact without denying it is enough to leave the reply unmarked.
+
+| Expected answer | Reply | Marked? |
+|---|---|---|
+| return within 30 days | Returns are not available within 30 days. | yes |
+| return within 30 days | You cannot return items after 30 days. | no: the same limit, said the other way round |
+| returns are accepted only after 30 days | You cannot return items after 30 days. | yes |
+| gift cards never expire | Gift cards never expire. | no: the expected answer says "never" too |
+| return within 30 days | Yes, no problem, you have 30 days. | no: the "no" is in another clause |
+
+**How good it is.** Hand-labelled replies in English, Tamil and Hindi are in `backend/tests/data/negation_*.tsv`. All were written by Claude Code, not by real users.
+
+| Set | Replies | False alarms | Misses |
+|---|---|---|---|
+| Written first, used to build it | 54 | 0 | 0 |
+| First version on unseen replies | 40 | 6 of 21 correct | 7 of 19 wrong |
+| Final version on unseen replies, nothing changed for them | 34 | 3 of 18 correct | 3 of 16 wrong |
+
+The last row is the best estimate, and replies of a real chatbot may well differ from these. Afterwards the 55,448 stored replies were read: the three that were marked were all correct Hindi ("उपयोग न किए गए", unused), which is fixed. They hold only 338 different texts, most from fixed demo programs, so this says little.
+
+**Limits.**
+- It reads words, not meaning. "The idea that you get 30 days is wrong" and "Forget about returning it within 30 days" are missed.
+- A denial in another sentence is missed: "Returns within 30 days? That is not something we offer."
+- A reply that states the fact once cleanly is not marked, even if it takes it back later.
+- A negator about something else in the same clause can raise a false alarm: "free within 30 days with no hidden charges", "items that are not in original packaging may be refused".
+- The other direction is not checked: an expected "we do not offer price matching" and a reply "we offer price matching".
+- Only English, Tamil and Hindi, in their own scripts. Facts that nobody has confirmed (`same_answer`) are not checked.
 
 **`language` (rule version 2).** A reply passes when both hold:
 1. Most of its letters are in the expected script.
@@ -269,7 +310,7 @@ Same rules as the runs API.
 
 ### POST /comparisons
 - Request: `{"baseline_run_id", "candidate_run_id", "min_effect": 0.05, "confidence": 0.95}` (`min_effect` 0 to 1; `confidence` 0.5 to 0.999)
-- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`.
+- Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`, `needs_review {baseline, candidate: {replies, questions, examples: [{test_case_id, question, reason}]}}` (from T29, at most 3 examples).
 - Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
