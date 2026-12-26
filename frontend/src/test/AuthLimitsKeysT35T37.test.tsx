@@ -10,6 +10,7 @@ import {
   Run,
   RunReport,
   RunSummary,
+  saveAdminKey,
 } from "../api";
 import { App } from "../App";
 import { AppsPage } from "../components/AppsPage";
@@ -480,5 +481,104 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
     expect(
       await screen.findByTestId("report-errors-oversized")
     ).toHaveTextContent("2 oversized replies (>1 MB)");
+  });
+
+  it("lets local user type full admin key before applying (no Supabase) and shows refusal reason", async () => {
+    const user = userEvent.setup();
+    saveAdminKey("");
+    window.sessionStorage.clear();
+    const getMe = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("Missing admin key", 401))
+      .mockRejectedValueOnce(new ApiError("Wrong admin key", 401))
+      .mockResolvedValueOnce({
+        user_id: null,
+        operator: true,
+        sign_in: false,
+      });
+
+    const client = {
+      getMe,
+      listRuns: vi.fn().mockResolvedValue([]),
+      listApps: vi.fn().mockResolvedValue([]),
+    } as unknown as ApiClient;
+
+    render(<App client={client} mockMode={false} supabaseClient={null} />);
+
+    expect(await screen.findByTestId("sign-in-reason")).toHaveTextContent(
+      "Missing admin key"
+    );
+    const input = screen.getByLabelText("Admin key");
+
+    // Typing one character at a time must NOT re-run GET /me or unmount the field.
+    await user.type(input, "bad-key-123");
+    expect(getMe).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue("bad-key-123");
+
+    // Apply via button; refused key keeps screen in place and shows the API reason.
+    await user.click(screen.getByRole("button", { name: "Apply key" }));
+    await waitFor(() => {
+      expect(getMe).toHaveBeenCalledTimes(2);
+    });
+    expect(await screen.findByTestId("sign-in-reason")).toHaveTextContent(
+      "Wrong admin key"
+    );
+    expect(window.sessionStorage.getItem("qe_admin_key")).toBe("bad-key-123");
+
+    // Replace with valid key and submit with Enter.
+    await user.clear(input);
+    await user.type(input, "full-valid-admin-key{Enter}");
+    await waitFor(() => {
+      expect(getMe).toHaveBeenCalledTimes(3);
+    });
+    expect(window.sessionStorage.getItem("qe_admin_key")).toBe(
+      "full-valid-admin-key"
+    );
+    expect(await screen.findByTestId("sign-in-screen").catch(() => null)).toBeNull();
+  });
+
+  it("offers local admin key below email form when Supabase is configured and accepts full typed key", async () => {
+    const user = userEvent.setup();
+    saveAdminKey("");
+    window.sessionStorage.clear();
+    const fakeSupabase = makeFakeSupabase();
+    const getMe = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("Sign-in is off; enter admin key", 401))
+      .mockResolvedValueOnce({
+        user_id: null,
+        operator: true,
+        sign_in: false,
+      });
+
+    const client = {
+      getMe,
+      listRuns: vi.fn().mockResolvedValue([]),
+      listApps: vi.fn().mockResolvedValue([]),
+    } as unknown as ApiClient;
+
+    render(
+      <App client={client} mockMode={false} supabaseClient={fakeSupabase} />
+    );
+
+    expect(await screen.findByTestId("sign-in-screen")).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+    expect(screen.getByTestId("local-admin-key-form")).toHaveTextContent(
+      /For local setup/i
+    );
+
+    const keyInput = screen.getByLabelText("Admin key");
+    await user.type(keyInput, "local-key-abcdef");
+    expect(getMe).toHaveBeenCalledTimes(1);
+    expect(keyInput).toHaveValue("local-key-abcdef");
+
+    await user.click(screen.getByRole("button", { name: "Apply key" }));
+    await waitFor(() => {
+      expect(getMe).toHaveBeenCalledTimes(2);
+    });
+    expect(window.sessionStorage.getItem("qe_admin_key")).toBe(
+      "local-key-abcdef"
+    );
+    expect(screen.queryByTestId("sign-in-screen")).not.toBeInTheDocument();
   });
 });

@@ -184,7 +184,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
   const operator = me ? me.operator : true;
   const signInMode = Boolean(me?.sign_in);
   const showAuthScreen =
-    !usingMock && (needsPasswordSetup || (!checkingMe && authReason !== null));
+    !usingMock && (needsPasswordSetup || authReason !== null);
 
   return (
     <div className="app-shell">
@@ -295,6 +295,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
             supabase={supabase}
             reason={authReason}
             mode={needsPasswordSetup ? "set-password" : "sign-in"}
+            checking={checkingMe}
             adminKey={adminKey}
             onAdminKeyChange={handleAdminKeyChange}
             onSignedIn={(token) => {

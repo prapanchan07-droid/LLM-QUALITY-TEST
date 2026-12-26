@@ -5,6 +5,7 @@ interface AuthScreenProps {
   supabase: SupabaseClient | null;
   reason?: string | null;
   mode: "sign-in" | "set-password";
+  checking?: boolean;
   adminKey?: string;
   onAdminKeyChange?: (value: string) => void;
   onSignedIn: (accessToken: string) => void;
@@ -15,6 +16,7 @@ export function AuthScreen({
   supabase,
   reason,
   mode,
+  checking = false,
   adminKey = "",
   onAdminKeyChange,
   onSignedIn,
@@ -23,9 +25,16 @@ export function AuthScreen({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [draftAdminKey, setDraftAdminKey] = useState(adminKey);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+
+  function handleApplyAdminKey(e: FormEvent) {
+    e.preventDefault();
+    if (!onAdminKeyChange) return;
+    onAdminKeyChange(draftAdminKey.trim());
+  }
 
   async function handleSignIn(e: FormEvent) {
     e.preventDefault();
@@ -163,7 +172,7 @@ export function AuthScreen({
           {reason}
         </div>
       )}
-      {supabase ? (
+      {supabase && (
         <>
           <p className="muted small-note">
             Sign in with your invited email and password. New accounts are
@@ -202,26 +211,46 @@ export function AuthScreen({
             </button>
           </form>
         </>
-      ) : (
-        <div className="gen-form">
+      )}
+      {onAdminKeyChange && (
+        <form
+          onSubmit={handleApplyAdminKey}
+          className="gen-form"
+          data-testid="local-admin-key-form"
+          style={
+            supabase
+              ? {
+                  marginTop: "1.25rem",
+                  paddingTop: "1rem",
+                  borderTop: "1px solid var(--border, #e2e8f0)",
+                }
+              : undefined
+          }
+        >
           <p className="muted small-note">
-            Supabase sign-in is not configured in this build. If this is a local
-            setup, enter the admin key below.
+            {supabase
+              ? "For local setup (when sign-in is off on the API): enter the admin key below."
+              : "Supabase sign-in is not configured in this build. For local setup, enter the admin key below."}
           </p>
-          {onAdminKeyChange && (
-            <label className="control-label">
-              <span>Admin key</span>
-              <input
-                type="password"
-                aria-label="Admin key"
-                placeholder="Bearer key"
-                autoComplete="off"
-                value={adminKey}
-                onChange={(e) => onAdminKeyChange(e.target.value)}
-              />
-            </label>
-          )}
-        </div>
+          <label className="control-label">
+            <span>Admin key (local setup)</span>
+            <input
+              type="password"
+              aria-label="Admin key"
+              placeholder="Bearer key"
+              autoComplete="off"
+              value={draftAdminKey}
+              onChange={(e) => setDraftAdminKey(e.target.value)}
+            />
+          </label>
+          <button
+            type="submit"
+            className={supabase ? "btn-secondary" : "btn-primary"}
+            disabled={checking}
+          >
+            {checking ? "Checking…" : "Apply key"}
+          </button>
+        </form>
       )}
     </section>
   );
