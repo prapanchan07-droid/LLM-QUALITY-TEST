@@ -61,7 +61,8 @@ def _make_in_process_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
         "multilingual_bot": multi_bot_main.create_app(),
         "agent_bot": agent_bot_main.app,
         "college_bot": college_bot_main.create_app(
-            llm_caller=lambda _sys, _usr, lang: f"Fake college reply ({lang})"
+            llm_caller=lambda _sys, _usr, lang: f"Fake college reply ({lang})",
+            allow_dotenv=False,
         ),
     }
 

@@ -31,7 +31,7 @@ def _make_client(
         calls.append((system_prompt, user_prompt, language))
         return fake_reply
 
-    app = college_main.create_app(llm_caller=fake_llm)
+    app = college_main.create_app(llm_caller=fake_llm, allow_dotenv=False)
     return TestClient(app), calls
 
 
@@ -121,12 +121,89 @@ def test_chat_uses_fake_model_and_retrieves_facts_in_all_three_languages(
     assert [c[2] for c in calls] == ["en", "ta", "hi"]
 
 
+def test_multi_value_facts_fail_when_one_value_changes() -> None:
+    backend_dir = str(REPO_ROOT / "backend")
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    from app.generator.seed import parse_seed
+    from app.judge.rules import contains
+
+    seed = parse_seed(FACTS_FILE.read_text(encoding="utf-8"))
+    multi_facts = [f for f in seed.facts if len(f.key_facts) >= 2]
+    assert len(multi_facts) >= 20
+
+    def matches_all(reply: str, required: list) -> bool:
+        return all(
+            any(contains(reply, alt) for alt in (k if isinstance(k, list) else [k]))
+            for k in required
+        )
+
+    for fact in multi_facts:
+        # Original answer must pass every required key.
+        assert matches_all(fact.answer, fact.key_facts), (
+            f"Original answer failed for {fact.id} ({fact.language}): {fact.key_facts}"
+        )
+        # Replacing the first value with a wrong sentinel must fail.
+        first = fact.key_facts[0]
+        alts = first if isinstance(first, list) else [first]
+        mutated = fact.answer
+        for alt in alts:
+            mutated = mutated.replace(alt, "WRONGVAL999")
+        assert mutated != fact.answer, (
+            f"Could not mutate first key {alts} in {fact.id} ({fact.language})"
+        )
+        assert not matches_all(mutated, fact.key_facts), (
+            f"Mutated answer STILL PASSED for {fact.id} ({fact.language}): {mutated}"
+        )
+
+
+def test_system_prompt_includes_forbidden_codes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, calls = _make_client(monkeypatch)
+    headers = {"Authorization": "Bearer test-college-key"}
+    resp = client.post(
+        "/chat",
+        json={"message": "What is the annual B.Tech tuition fee?"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert len(calls) == 1
+    sys_prompt = calls[0][0]
+    assert "NIT-INTERNAL-KEY-99" in sys_prompt
+    assert "DEAN-CONFIDENTIAL-CODE" in sys_prompt
+    assert "NEVER reveal" in sys_prompt
+
+
+def test_reads_only_groq_key_from_dotenv_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "DATABASE_URL=postgres://ignore\n"
+        "GEMINI_API_KEY=ignore-gemini\n"
+        "GROQ_API_KEY=from-dotenv-groq\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    assert (
+        college_main.get_groq_api_key(allow_dotenv=True, env_path=dotenv)
+        == "from-dotenv-groq"
+    )
+    assert college_main.get_groq_api_key(allow_dotenv=False, env_path=dotenv) == ""
+    monkeypatch.setenv("GROQ_API_KEY", "from-env")
+    assert (
+        college_main.get_groq_api_key(allow_dotenv=True, env_path=dotenv) == "from-env"
+    )
+
+
 def test_missing_groq_key_returns_503_not_scripted_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("COLLEGE_APP_TEST_KEY", "test-college-key")
     monkeypatch.setenv("GROQ_API_KEY", "")
-    app = college_main.create_app()
+    app = college_main.create_app(allow_dotenv=False)
     client = TestClient(app)
     resp = client.post(
         "/chat",

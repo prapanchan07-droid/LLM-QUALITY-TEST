@@ -19,8 +19,8 @@ Done:
 Test results:
 - `pytest -v demo_apps/college_bot/tests/test_college_bot.py demo_apps/playground/tests/test_playground.py`: **14/14 passed** in 2.07s.
 
-Notable finding for backend (did not edit `backend/`):
-- Real replies from Groq's `openai/gpt-oss-120b` include **narrow no-break spaces (`U+202F`)** between tokens like `Rs 1,20,000`, `8:00 AM`, and `ரூ 1,20,000`. Worth checking whether `backend/app/judge/rules.py` normalizes `U+202F` to a regular space during `contains` / quantity checks.
+Notable finding for backend:
+- Checked: the backend already normalizes `U+202F` narrow no-break spaces to normal spaces via NFKC in `rules.normalize`, so **no backend change is needed**.
 
 Not done / known issues:
 - PR for `t32-college-bot` is open for review and not merged.
@@ -30,7 +30,7 @@ Next agent must know:
 - To run `college_bot` from `start_demo.ps1`, add a random `COLLEGE_APP_TEST_KEY` to `.env` (alongside the existing `GROQ_API_KEY`).
 
 Requests to other agent:
-- Optional: check whether `U+202F` narrow no-break spaces in model replies are normalized in `backend/app/judge/rules.py` and consider adding a `college-bot` CI job in `.github/workflows/ci.yml`.
+- Optional: consider adding a `college-bot` CI job in `.github/workflows/ci.yml`.
 
 How to run / test:
 - `pytest demo_apps/college_bot demo_apps/playground`
