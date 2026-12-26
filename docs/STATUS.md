@@ -74,4 +74,6 @@ Status values: todo, in progress, review, done.
 | T35 | done | Claude Code | t35-sign-in (merged, PR #69) | 2026-12-26 |
 | T36 | done | Claude Code | t36-outbound-limits (merged, PR #70) | 2026-12-26 |
 | T37 | done | Claude Code | t37-stored-keys (merged, PR #71) | 2026-12-26 |
+| T35b | done | Antigravity | t35-t37-auth-limits-keys (merged, PR #72) | 2026-12-26 |
+| T38 | review | Antigravity | t38-dashboard-qa-fixes | 2026-12-26 |
 | T39 | review | Claude Code | t38-suite-jobs-cap | 2026-12-26 |

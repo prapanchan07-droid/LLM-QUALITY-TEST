@@ -7,13 +7,15 @@ import {
   UpdateAppConnectionRequest,
   formatApiError,
 } from "../api";
-import { shortId } from "../utils/format";
+import { formatLocalTime, shortId } from "../utils/format";
 
 interface AppsPageProps {
   client: ApiClient;
+  operator?: boolean;
 }
 
 const VALID_KEY_VAR_RE = /^(QE_API_KEY|[A-Za-z0-9_]*_TEST_KEY)$/;
+const NON_OPERATOR_MAX_DAILY_LIMIT = 2000;
 
 type PresetKey = "simple" | "openai" | "x-api-key";
 
@@ -77,7 +79,7 @@ function hasModelPlaceholder(body: Record<string, unknown> | null): boolean {
   );
 }
 
-export function AppsPage({ client }: AppsPageProps) {
+export function AppsPage({ client, operator = true }: AppsPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -120,6 +122,12 @@ export function AppsPage({ client }: AppsPageProps) {
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(
     null
   );
+
+  // Chatbot key (write-only, never stored in browser)
+  const [chatbotKey, setChatbotKey] = useState("");
+  const [keyWorking, setKeyWorking] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [keyMessage, setKeyMessage] = useState<string | null>(null);
 
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const testResultRef = useRef<HTMLDivElement | null>(null);
@@ -188,6 +196,9 @@ export function AppsPage({ client }: AppsPageProps) {
     setSaveMessage(null);
     setSettingsError(null);
     setTestResult(null);
+    setChatbotKey("");
+    setKeyError(null);
+    setKeyMessage(null);
     scrollToSettings();
     try {
       const conn = await client.getAppConnection(appId);
@@ -225,35 +236,49 @@ export function AppsPage({ client }: AppsPageProps) {
     setCreateMessage(null);
     const trimmedName = newName.trim();
     const trimmedUrl = newEndpoint.trim();
-    const trimmedKeyVar = newKeyVar.trim();
+    const trimmedKeyVar = operator ? newKeyVar.trim() : "";
 
-    if (!trimmedName || !trimmedUrl || !trimmedKeyVar) {
-      setCreateError("Enter a name, web address, and key variable name.");
+    if (!trimmedName || !trimmedUrl) {
+      setCreateError("Enter a name and web address.");
       return;
     }
-    if (!VALID_KEY_VAR_RE.test(trimmedKeyVar)) {
+    if (trimmedKeyVar && !VALID_KEY_VAR_RE.test(trimmedKeyVar)) {
       setCreateError(
         "The key variable name must end in _TEST_KEY (or be QE_API_KEY). Do not paste the key itself."
       );
       return;
     }
 
+    const parsedLimit = newDailyLimit.trim()
+      ? Number(newDailyLimit.trim())
+      : undefined;
+    if (
+      !operator &&
+      parsedLimit !== undefined &&
+      !Number.isNaN(parsedLimit) &&
+      parsedLimit > NON_OPERATOR_MAX_DAILY_LIMIT
+    ) {
+      setCreateError(
+        `Daily message limit cannot exceed ${NON_OPERATOR_MAX_DAILY_LIMIT}.`
+      );
+      return;
+    }
+
     setCreating(true);
     try {
-      const parsedLimit = newDailyLimit.trim()
-        ? Number(newDailyLimit.trim())
-        : undefined;
       const created = await client.createApp({
         name: trimmedName,
         endpoint_url: trimmedUrl,
-        auth_env_var: trimmedKeyVar,
+        ...(trimmedKeyVar ? { auth_env_var: trimmedKeyVar } : {}),
         daily_limit:
           parsedLimit !== undefined && !Number.isNaN(parsedLimit)
             ? parsedLimit
             : undefined,
       });
       setCreateMessage(
-        `Added app "${trimmedName}" (${shortId(created.id)}). Put the key in the server's .env as ${trimmedKeyVar}.`
+        trimmedKeyVar
+          ? `Added app "${trimmedName}" (${shortId(created.id)}). Put the key in the server's .env as ${trimmedKeyVar}.`
+          : `Added app "${trimmedName}" (${shortId(created.id)}). Enter the chatbot key below to connect.`
       );
       setNewName("");
       setNewEndpoint("");
@@ -381,12 +406,25 @@ export function AppsPage({ client }: AppsPageProps) {
     const nextDailyLimit = dailyLimitText.trim()
       ? Number(dailyLimitText.trim())
       : null;
+    if (
+      !operator &&
+      nextDailyLimit !== null &&
+      !Number.isNaN(nextDailyLimit) &&
+      nextDailyLimit > NON_OPERATOR_MAX_DAILY_LIMIT
+    ) {
+      return {
+        payload: {},
+        error: `Daily message limit cannot exceed ${NON_OPERATOR_MAX_DAILY_LIMIT}.`,
+      };
+    }
     if (nextDailyLimit !== (current.daily_limit ?? null)) {
       payload.daily_limit = nextDailyLimit;
     }
     if (writeEndpoint.trim()) payload.endpoint_url = writeEndpoint.trim();
     if (writeHealthUrl.trim()) payload.health_url = writeHealthUrl.trim();
-    if (writeAuthEnvVar.trim()) payload.auth_env_var = writeAuthEnvVar.trim();
+    if (operator && writeAuthEnvVar.trim()) {
+      payload.auth_env_var = writeAuthEnvVar.trim();
+    }
 
     return { payload, error: null };
   }
@@ -438,6 +476,46 @@ export function AppsPage({ client }: AppsPageProps) {
     }
   }
 
+  async function handleSaveChatbotKey() {
+    if (!selectedAppId) return;
+    const keyToSend = chatbotKey;
+    if (!keyToSend.trim()) {
+      setKeyError("Enter a chatbot key first.");
+      return;
+    }
+    setKeyWorking(true);
+    setKeyError(null);
+    setKeyMessage(null);
+    try {
+      const updated = await client.setAppKey(selectedAppId, keyToSend);
+      setChatbotKey("");
+      setSettings(updated);
+      setKeyMessage("Chatbot key saved (stored encrypted on the server).");
+    } catch (err: unknown) {
+      setChatbotKey("");
+      setKeyError(formatApiError(err, "Failed to save chatbot key"));
+    } finally {
+      setKeyWorking(false);
+    }
+  }
+
+  async function handleRemoveChatbotKey() {
+    if (!selectedAppId) return;
+    setKeyWorking(true);
+    setKeyError(null);
+    setKeyMessage(null);
+    try {
+      const updated = await client.deleteAppKey(selectedAppId);
+      setChatbotKey("");
+      setSettings(updated);
+      setKeyMessage("Chatbot key removed.");
+    } catch (err: unknown) {
+      setKeyError(formatApiError(err, "Failed to remove chatbot key"));
+    } finally {
+      setKeyWorking(false);
+    }
+  }
+
   const selectedApp = apps.find((a) => a.id === selectedAppId) ?? null;
 
   return (
@@ -446,10 +524,21 @@ export function AppsPage({ client }: AppsPageProps) {
         <div>
           <h2 id="apps-heading">Apps & Connections</h2>
           <p className="legend-note">
-            Never enter an API key here. Enter the <strong>name</strong> of the
-            environment variable (ending in <code>_TEST_KEY</code>) and put the
-            actual key in the server&apos;s <code>.env</code> file under that
-            name.
+            {operator ? (
+              <>
+                Use the <strong>Chatbot key</strong> field in Connection
+                settings to store a key encrypted on the server, or name an
+                environment variable (ending in <code>_TEST_KEY</code>) in the
+                server&apos;s <code>.env</code> file.
+              </>
+            ) : (
+              <>
+                Add your chatbot using a public <code>https://</code> address,
+                then enter its API key in the <strong>Chatbot key</strong>{" "}
+                field in Connection settings. Keys are stored encrypted on the
+                server and never shown again.
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -469,7 +558,7 @@ export function AppsPage({ client }: AppsPageProps) {
 
       <div className="compare-section">
         <h3>Add a chatbot</h3>
-        <form className="gen-form" onSubmit={handleCreateApp}>
+        <form className="gen-form" onSubmit={handleCreateApp} noValidate>
           <div className="gen-grid">
             <label className="control-label">
               <span>App name</span>
@@ -491,23 +580,34 @@ export function AppsPage({ client }: AppsPageProps) {
                 onChange={(e) => setNewEndpoint(e.target.value)}
               />
             </label>
+            {operator && (
+              <label className="control-label">
+                <span>Key variable name (optional, in server .env)</span>
+                <input
+                  type="text"
+                  aria-label="Key variable name"
+                  placeholder="MOCK_APP_TEST_KEY"
+                  value={newKeyVar}
+                  onChange={(e) => setNewKeyVar(e.target.value)}
+                />
+              </label>
+            )}
             <label className="control-label">
-              <span>Key variable name (in server .env)</span>
-              <input
-                type="text"
-                aria-label="Key variable name"
-                placeholder="MOCK_APP_TEST_KEY"
-                value={newKeyVar}
-                onChange={(e) => setNewKeyVar(e.target.value)}
-              />
-            </label>
-            <label className="control-label">
-              <span>Daily message limit (optional)</span>
+              <span>
+                {operator
+                  ? "Daily message limit (optional)"
+                  : `Daily message limit (optional, max ${NON_OPERATOR_MAX_DAILY_LIMIT})`}
+              </span>
               <input
                 type="number"
                 aria-label="Daily message limit"
                 min={1}
-                placeholder="Default (100 a day, none on localhost)"
+                max={operator ? undefined : NON_OPERATOR_MAX_DAILY_LIMIT}
+                placeholder={
+                  operator
+                    ? "Default (100 a day, none on localhost)"
+                    : `Max ${NON_OPERATOR_MAX_DAILY_LIMIT} a day`
+                }
                 value={newDailyLimit}
                 onChange={(e) => setNewDailyLimit(e.target.value)}
               />
@@ -602,6 +702,17 @@ export function AppsPage({ client }: AppsPageProps) {
                     <span className="badge badge-completed">set</span>
                   ) : (
                     <span className="badge badge-failed">missing</span>
+                  )}
+                  {settings.key_saved_at && (
+                    <>
+                      {" "}
+                      <span
+                        className="small-note muted"
+                        data-testid="key-saved-at"
+                      >
+                        (saved {formatLocalTime(settings.key_saved_at)})
+                      </span>
+                    </>
                   )}{" "}
                   • <strong>Sent today:</strong> {settings.sent_today}
                   {settings.daily_limit !== null ? (
@@ -614,6 +725,60 @@ export function AppsPage({ client }: AppsPageProps) {
                     " (no daily limit)"
                   )}
                 </p>
+              </div>
+
+              <div
+                className="summary-card"
+                style={{ marginBottom: "0.75rem" }}
+                data-testid="chatbot-key-section"
+              >
+                <div className="controls">
+                  <label className="control-label" style={{ flex: 1 }}>
+                    <span>Chatbot key (stored encrypted on server)</span>
+                    <input
+                      type="password"
+                      aria-label="Chatbot key"
+                      placeholder="Enter new key (8–500 characters)"
+                      autoComplete="new-password"
+                      value={chatbotKey}
+                      onChange={(e) => setChatbotKey(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={keyWorking || !chatbotKey.trim()}
+                    onClick={handleSaveChatbotKey}
+                  >
+                    {keyWorking ? "Saving…" : "Save key"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={keyWorking || !settings.key_is_set}
+                    onClick={handleRemoveChatbotKey}
+                  >
+                    Remove key
+                  </button>
+                </div>
+                {keyError && (
+                  <div
+                    className="state-box state-error"
+                    role="alert"
+                    style={{ marginTop: "0.5rem" }}
+                  >
+                    {keyError}
+                  </div>
+                )}
+                {keyMessage && (
+                  <div
+                    className="state-box state-info"
+                    role="status"
+                    style={{ marginTop: "0.5rem" }}
+                  >
+                    {keyMessage}
+                  </div>
+                )}
               </div>
 
               <div className="controls" data-testid="connection-presets">
@@ -738,12 +903,15 @@ export function AppsPage({ client }: AppsPageProps) {
                   </label>
                   <label className="control-label">
                     <span>
-                      Daily limit (blank = default: 100 a day, none on localhost)
+                      {operator
+                        ? "Daily limit (blank = default: 100 a day, none on localhost)"
+                        : `Daily limit (max ${NON_OPERATOR_MAX_DAILY_LIMIT} a day)`}
                     </span>
                     <input
                       type="number"
                       aria-label="Connection daily limit"
                       min={1}
+                      max={operator ? undefined : NON_OPERATOR_MAX_DAILY_LIMIT}
                       value={dailyLimitText}
                       onChange={(e) => {
                         setDailyLimitText(e.target.value);
@@ -780,19 +948,21 @@ export function AppsPage({ client }: AppsPageProps) {
                       }}
                     />
                   </label>
-                  <label className="control-label">
-                    <span>Replace key variable name (leave empty to keep)</span>
-                    <input
-                      type="text"
-                      aria-label="Replace key variable name"
-                      placeholder="Kept if left empty"
-                      value={writeAuthEnvVar}
-                      onChange={(e) => {
-                        setWriteAuthEnvVar(e.target.value);
-                        setDirty(true);
-                      }}
-                    />
-                  </label>
+                  {operator && (
+                    <label className="control-label">
+                      <span>Replace key variable name (leave empty to keep)</span>
+                      <input
+                        type="text"
+                        aria-label="Replace key variable name"
+                        placeholder="Kept if left empty"
+                        value={writeAuthEnvVar}
+                        onChange={(e) => {
+                          setWriteAuthEnvVar(e.target.value);
+                          setDirty(true);
+                        }}
+                      />
+                    </label>
+                  )}
                 </div>
 
                 <label className="control-label">
@@ -868,7 +1038,9 @@ export function AppsPage({ client }: AppsPageProps) {
                       <strong>
                         {testResult.ok
                           ? "Connection OK"
-                          : `Connection failed (${testResult.problem ?? "error"})`}
+                          : testResult.problem === "reply_too_large"
+                            ? "Connection failed (reply too large — over 1 MB)"
+                            : `Connection failed (${testResult.problem ?? "error"})`}
                       </strong>
                       {testResult.http_status !== null && (
                         <span className="mono">

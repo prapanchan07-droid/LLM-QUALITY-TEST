@@ -437,10 +437,16 @@ export interface EvaluateRunResponse {
   judge: boolean;
 }
 
+export interface MeResponse {
+  user_id: string | null;
+  operator: boolean;
+  sign_in: boolean;
+}
+
 export interface CreateAppRequest {
   name: string;
   endpoint_url: string;
-  auth_env_var: string;
+  auth_env_var?: string;
   profile?: Record<string, unknown>;
   daily_limit?: number | null;
 }
@@ -461,6 +467,7 @@ export interface AppConnectionSettings {
   requests_per_minute: number | null;
   timeout_s: number;
   key_is_set: boolean;
+  key_saved_at?: string | null;
   daily_limit: number | null;
   sent_today: number;
   left_today: number | null;
@@ -837,6 +844,7 @@ export interface RunReport {
   }>;
   errors: {
     rejected?: number;
+    oversized?: number;
     timeouts: number;
     config_errors: number;
     infra_errors: number;
@@ -853,6 +861,7 @@ export interface RunReport {
 }
 
 export interface ApiClient {
+  getMe(): Promise<MeResponse>;
   listApps(limit?: number): Promise<AppListItem[]>;
   getRunReport(runId: string): Promise<RunReport>;
   fetchRunReportBlob(runId: string, format: "html" | "csv"): Promise<Blob>;
@@ -908,6 +917,8 @@ export interface ApiClient {
     appId: string,
     payload: UpdateAppConnectionRequest
   ): Promise<AppConnectionSettings>;
+  setAppKey(appId: string, key: string): Promise<AppConnectionSettings>;
+  deleteAppKey(appId: string): Promise<AppConnectionSettings>;
   testAppConnection(
     appId: string,
     payload?: ConnectionTestRequest,

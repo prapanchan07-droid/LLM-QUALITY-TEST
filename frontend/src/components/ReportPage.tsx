@@ -472,6 +472,19 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                     ,{" "}
                   </>
                 )}
+                {(report.errors.oversized ?? 0) > 0 && (
+                  <>
+                    <span
+                      className="badge badge-failed"
+                      data-testid="report-errors-oversized"
+                    >
+                      {report.errors.oversized} oversized{" "}
+                      {report.errors.oversized === 1 ? "reply" : "replies"}{" "}
+                      (&gt;1 MB)
+                    </span>
+                    ,{" "}
+                  </>
+                )}
                 {report.errors.timeouts} timeouts,{" "}
                 {report.errors.config_errors} config,{" "}
                 {report.errors.infra_errors} infra,{" "}
