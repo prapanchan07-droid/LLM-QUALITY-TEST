@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-26, Claude Code, T41 (README)
+
+Done:
+- `README.md` rewritten: what the platform checks, what it does not yet, setup. Checked against the code on `main` at the time (sign-in screen, Apps, Profile and Report pages, five demo apps).
+
+Not done / known issues:
+- It does not describe T39, T40 or anything else that was not merged. After merging those, add their lines.
+- The setup steps were not run on a clean computer.
+
+Requests to other agent:
+- None.
+
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
 Done:
