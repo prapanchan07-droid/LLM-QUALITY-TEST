@@ -158,7 +158,7 @@ class HttpChatAdapter(Adapter):
         self.health_url = health_url or urljoin(endpoint_url, "/health")
         # public_only: an app of another user (app/adapters/keys.py). No variable is read.
         self.public_only = public_only
-        self.auth_env_var = None if public_only else check_auth_env_var(auth_env_var)
+        self.auth_env_var = None if public_only or auth_env_var is None else check_auth_env_var(auth_env_var)
         self.request_map = request_map or DEFAULT_REQUEST_MAP
         self.response_map = {**DEFAULT_RESPONSE_MAP, **(response_map or {})}
         self.body, self.headers = body, headers or {}

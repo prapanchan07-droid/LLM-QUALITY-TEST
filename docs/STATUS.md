@@ -73,3 +73,4 @@ Status values: todo, in progress, review, done.
 | T34b | done | Antigravity | t34b-dashboard-rejected (merged, PR #68) | 2026-12-26 |
 | T35 | review | Claude Code | t35-sign-in | 2026-12-26 |
 | T36 | review | Claude Code | t36-outbound-limits | 2026-12-26 |
+| T37 | review | Claude Code | t37-stored-keys | 2026-12-26 |

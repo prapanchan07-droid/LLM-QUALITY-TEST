@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg import OperationalError
@@ -59,6 +60,13 @@ def database_failure(request: Request, exc: Exception) -> JSONResponse:
     detail = "database timed out" if timed_out else "database unavailable"
     logger.error("%s %s: %s (%s)", request.method, request.url.path, detail, type(exc).__name__)
     return JSONResponse({"detail": detail}, status_code=503)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Where and what, without what was sent: it can be a key (FastAPI repeats it by default)."""
+    errors = [{name: error[name] for name in ("type", "loc", "msg")} for error in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=422)
 
 
 @app.get("/health")

@@ -2,6 +2,26 @@
 
 Newest first.
 
+## 2026-12-26 19:03, Claude Code, T37 (sign-in, part 3 of 3; after T36)
+
+Done:
+- `POST /apps/{id}/key` and `/key/delete`: a key entered on screen is stored encrypted (`app/adapters/keys.py`, migration `015_app_keys.sql`). No route returns it, and it is scrubbed from replies and run settings.
+- `GET /apps/{id}/connection` has `key_saved_at`.
+- A `422` no longer repeats what was sent.
+- Variables of the server still work for the operator's apps.
+
+Tests: 1,684 passed. Without migrations 014 and 015 only their two database tests fail.
+
+Not done / known issues:
+- Not applied to any database, and no `QE_MASTER_KEY` is set anywhere. Until it is, the key routes answer `409` and the table is not asked for.
+- Whoever has both the server's environment and the database can read the keys. There is no rotation of the master key: a new one means entering the keys again.
+- A key travels from the browser to the server in the request, so a hosted copy needs HTTPS.
+
+Requests to other agent (Antigravity):
+1. A password field "Chatbot key" on the connection page: send it to `POST /apps/{id}/key`, then clear the field. Show `key_is_set` and `key_saved_at`, never a key. A "Remove key" button uses `/key/delete`.
+2. Creating an app: `auth_env_var` can be left out (always with `operator: false`); then ask for the key.
+3. A `422` `detail` item no longer has `input`.
+
 ## 2026-12-26 18:58, Claude Code, T36 (sign-in, part 2 of 3; after T35)
 
 Done:

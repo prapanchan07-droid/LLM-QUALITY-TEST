@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from psycopg_pool import PoolTimeout
 
 from app.adapters.base import Adapter, NotSent
-from app.adapters.keys import restricted
+from app.adapters.keys import restricted, stored_key
 from app.adapters.settings import connection
 from app.core.repository import Repository
 
@@ -162,6 +162,9 @@ async def counted(repo: Repository, app: dict,
                   factory: Callable[[dict], Adapter]) -> AsyncIterator[Adapter]:
     """An adapter whose requests are counted, spaced and limited."""
     adapter = factory(app)
+    key = await asyncio.to_thread(stored_key, repo, app)  # once for the whole job
+    if key:
+        adapter.read_key = lambda: key
     allowance = Allowance(repo, app)
     adapter.before_request = allowance.take
     try:

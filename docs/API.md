@@ -23,7 +23,7 @@ Invite-only is set in Supabase (turn off new sign-ups and invite users there). T
 CORS allows the `Authorization` header from the dashboard's dev origins.
 
 **Limits for other users (T36).** An app of a user who is not the operator
-- cannot name a variable of the server: `auth_env_var` gets `403`. Its key has to be stored (not built yet in this part);
+- cannot name a variable of the server: `auth_env_var` gets `403`. Its key is entered with `POST /apps/{id}/key`;
 - needs a public `https` address, for `endpoint_url` and `health_url`. Every address that the server name has must be public: not this computer, a private network, a link-local or cloud-internal address. Otherwise `422` when saving. The address is checked again at every request, and the connection goes to the checked address, with the certificate checked for the name. Redirects are not followed and proxy settings of the server are not used.
 
 - takes at most 2,000 messages a day, and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as 2,000;
@@ -44,7 +44,7 @@ Every request is checked (see Authentication and sign-in). All ids are UUIDs. `5
 
 ### POST /apps
 - Request: `{"name", "endpoint_url", "auth_env_var", "profile": {}, "daily_limit": null}`
-- `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`. The operator must give it; other users must not (see [Authentication and sign-in](#authentication-and-sign-in-t08-t35)).
+- `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`. Other users must not give it, and the operator may leave it out if keys can be stored. See `POST /apps/{id}/key` (see [Authentication and sign-in](#authentication-and-sign-in-t08-t35)).
 - `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
 - `profile` may also hold what the app is for (`purpose`, `languages`, `secret_phrases` and so on), see [The profile of an app](#the-profile-of-an-app-t18).
 - Response: `201 {"id"}`; `422` for a wrong setting
@@ -274,7 +274,15 @@ An error reply that is too large keeps its status (`HTTP 403`, `HTTP 500`); only
 The default settings fit the demo apps: a JSON object with `message` and `language`, the key as `Authorization: Bearer <key>`, and the answer in `reply`. For another chatbot, change the settings until the connection test says that it works.
 
 ### GET /apps/{id}/connection
-All settings of the table below, plus `key_is_set` (the server has a key for this app), `daily_limit`, `sent_today` and `left_today` (`null`: no limit). Never the address, `health_url`, the key or the name of its variable. `404` unknown app.
+All settings of the table below, plus `key_is_set` (the server has a key for this app), `key_saved_at` (when the stored key was saved, or `null`), `daily_limit`, `sent_today` and `left_today` (`null`: no limit). Never the address, `health_url`, the key or the name of its variable. `404` unknown app.
+
+### POST /apps/{id}/key
+Body `{"key": "..."}`, 8 to 500 plain characters (T37). Stores the app's key encrypted, in place of the one before, and returns the same as `GET /apps/{id}/connection`. A stored key is used before a variable named by `auth_env_var`. No route returns a key. `409` if the server has no `QE_MASTER_KEY`. `422` for a key that cannot be sent in a header, or one that the connection settings hold.
+
+### POST /apps/{id}/key/delete
+Removes the stored key. Same response and `409`.
+
+A `422` for an invalid request lists `type`, `loc` and `msg` of each error. It no longer repeats what was sent (`input`), which could be a key.
 
 ### POST /apps/{id}/connection
 Changes the settings named in the body and keeps the others. `null` puts a setting back to its default. Returns the same as `GET`, so never put a secret into a setting. `422` with the reason if one of them is wrong; then nothing is changed. Jobs that are running keep their old settings, apart from the daily limit.

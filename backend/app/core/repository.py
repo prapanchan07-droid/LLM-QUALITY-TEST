@@ -77,6 +77,9 @@ class Repository(Protocol):
     def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict,
                    daily_limit: int | None = None, owner_id: str | None = None) -> str: ...
     def owner_of(self, kind: str, target_id: str) -> dict | None: ...
+    def set_app_key(self, app_id: str, nonce: bytes, ciphertext: bytes) -> None: ...
+    def get_app_key(self, app_id: str) -> dict | None: ...
+    def delete_app_key(self, app_id: str) -> None: ...
     def update_app(self, app_id: str, fields: dict) -> None: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
@@ -351,6 +354,25 @@ class PostgresRepository:
     def owner_of(self, kind, target_id):
         """{"owner_id"}, or None if there is no such thing."""
         return self._one(_OWNER[kind], (target_id,))
+
+    # Encrypted keys of apps: see app/adapters/keys.py.
+
+    @_retry_dropped
+    def set_app_key(self, app_id, nonce, ciphertext):
+        with connection() as conn:
+            conn.execute(
+                "insert into app_keys (app_id, nonce, ciphertext) values (%s, %s, %s) on conflict (app_id) "
+                "do update set nonce = excluded.nonce, ciphertext = excluded.ciphertext, updated_at = now()",
+                (app_id, nonce, ciphertext))
+
+    def get_app_key(self, app_id):
+        """{"nonce", "ciphertext", "updated_at"} or None."""
+        return self._one("select nonce, ciphertext, updated_at from app_keys where app_id = %s", (app_id,))
+
+    @_retry_dropped
+    def delete_app_key(self, app_id):
+        with connection() as conn:
+            conn.execute("delete from app_keys where app_id = %s", (app_id,))
 
     @_retry_dropped
     def update_app(self, app_id, fields):

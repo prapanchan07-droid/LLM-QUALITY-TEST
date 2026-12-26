@@ -7,12 +7,12 @@ import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 
 from app.adapters.base import NotSent
 from app.adapters.connection_check import result, try_out
 from app.adapters.http_chat import check_auth_env_var, scrub
-from app.adapters.keys import app_key, restricted
+from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, seal, variable_key
 from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
@@ -64,7 +64,7 @@ MAX_DAILY_LIMIT = 1_000_000
 class AppIn(BaseModel):
     name: str = Field(min_length=1)
     endpoint_url: HttpUrl
-    auth_env_var: str | None = None  # the operator's apps only, who must give it
+    auth_env_var: str | None = None  # the operator's apps only; others store a key (POST /apps/{id}/key)
     profile: dict = Field(default_factory=dict)
     daily_limit: int | None = Field(None, ge=0, le=MAX_DAILY_LIMIT)
 
@@ -127,14 +127,14 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
              caller: Caller = Depends(current_caller)) -> dict:
     if not caller.operator and body.auth_env_var:
         raise HTTPException(403, NO_VARIABLES)
-    if caller.operator and not body.auth_env_var:
-        raise HTTPException(422, "auth_env_var is required")
+    if caller.operator and not body.auth_env_var and not master_key():
+        raise HTTPException(422, "auth_env_var is required: " + NO_MASTER_KEY)
     try:
         profile = new_profile(body.profile)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     if profile.get("http"):
-        key = app_key({"auth_env_var": body.auth_env_var})
+        key = variable_key({"auth_env_var": body.auth_env_var})
         profile["http"] = _checked_settings({}, profile["http"], key)
     if not caller.operator:
         _public(body.endpoint_url, (profile.get("http") or {}).get("health_url"))
@@ -164,9 +164,11 @@ def require_app(repo: Repository, app_id: UUID) -> dict:
 
 def _connection(repo: Repository, app: dict) -> dict:
     """The settings in full. Never the address, the key or its variable's name."""
-    key = app_key(app)
+    key = app_key(repo, app)
+    saved = repo.get_app_key(str(app["id"])) if master_key() else None
     settings = connection(app).model_dump(mode="json", exclude={"health_url"})
-    return {**scrub(settings, key or ""), "key_is_set": bool(key), **limits(repo, app)}
+    return {**scrub(settings, key or ""), "key_is_set": bool(key),
+            "key_saved_at": saved and saved["updated_at"], **limits(repo, app)}
 
 
 @router.get("/apps/{app_id}/connection")
@@ -205,7 +207,7 @@ def post_connection(
               if name in ConnectionIn.model_fields}
     if body.model_extra:
         stored = (app.get("profile") or {}).get("http")
-        key = app_key({**app, "auth_env_var": fields.get("auth_env_var", app["auth_env_var"])})
+        key = app_key(repo, {**app, "auth_env_var": fields.get("auth_env_var", app["auth_env_var"])})
         fields["profile"] = {"http": _checked_settings(stored, body.model_extra, key)}
     if restricted(app):  # only what changes: a saved address is checked at every request anyway
         new = (body.model_extra or {}).get("health_url")
@@ -214,6 +216,43 @@ def post_connection(
     if fields:
         repo.update_app(str(app_id), fields)
     return _connection(repo, {**app, **fields})
+
+
+class KeyIn(BaseModel):
+    """SecretStr: it cannot end up in a log or an error message by accident."""
+
+    key: SecretStr
+
+    @field_validator("key")
+    @classmethod
+    def _sendable(cls, value: SecretStr) -> SecretStr:
+        text = value.get_secret_value().strip()
+        if not (8 <= len(text) <= 500 and text.isascii() and text.isprintable()):
+            raise ValueError("a key has 8 to 500 plain characters")  # never say what was given
+        return SecretStr(text)
+
+
+@router.post("/apps/{app_id}/key")
+def post_key(app_id: UUID, body: KeyIn, repo: Repository = Depends(get_repository)) -> dict:
+    """Store the key of an app, encrypted, in place of the one before. No route returns it."""
+    app = require_app(repo, app_id)
+    if not master_key():
+        raise HTTPException(409, NO_MASTER_KEY)
+    key = body.key.get_secret_value()
+    stored = (app.get("profile") or {}).get("http") or {}
+    if scrub(stored, key) != stored:
+        raise HTTPException(422, "the connection settings hold this key. Take it out of them first")
+    repo.set_app_key(str(app_id), *seal(str(app_id), key))
+    return _connection(repo, app)
+
+
+@router.post("/apps/{app_id}/key/delete")
+def post_key_delete(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    app = require_app(repo, app_id)
+    if not master_key():
+        raise HTTPException(409, NO_MASTER_KEY)
+    repo.delete_app_key(str(app_id))
+    return _connection(repo, app)
 
 
 class MessageIn(BaseModel):

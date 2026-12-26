@@ -14,7 +14,7 @@ from psycopg_pool import PoolTimeout
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
-from app.adapters.keys import restricted
+from app.adapters.keys import app_key, restricted
 from app.adapters.settings import connection
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
@@ -185,7 +185,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
             app = as_started(app, run.get("connection_settings"))
             stored = await asyncio.to_thread(repo.stored_attempts, run_id)
         else:
-            settings = snapshot(app)
+            settings = snapshot(app, await asyncio.to_thread(app_key, repo, app))
         await asyncio.to_thread(repo.set_run_status, run_id, "running", None, settings)
         if not cases:
             raise ValueError("test suite has no cases")

@@ -259,7 +259,7 @@ def test_neither_key_nor_address_is_stored_or_returned(repo, bot, factory, monke
 
 def test_apps_without_settings_store_the_defaults(repo):
     app = {"endpoint_url": URL, "auth_env_var": "BOT_TEST_KEY", "profile": None}
-    stored = snapshot(app)
+    stored = snapshot(app, None)
     assert stored["request"] == {"message": "message", "language": "language"} and stored["body"] is None
     assert why_not_again(app, stored) is None and why_not_again(app, None) is None
     assert as_started(app, None) == app
