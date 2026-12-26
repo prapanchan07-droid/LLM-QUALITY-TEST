@@ -106,6 +106,7 @@ export const ROOT_CAUSE_NAMES: Record<string, string> = {
   hidden_tool_error: "Hid a tool error",
   wrong_tool: "Wrong tool",
   wrong_arguments: "Wrong tool arguments",
+  needs_review: "Needs review",
   other: "Other",
 };
 
@@ -230,6 +231,7 @@ export interface RunSummary {
   overall: MetricSummary;
   excluded: ExcludedCounts;
   unjudged: number;
+  needs_review?: number;
   incomplete?: boolean;
   evaluation_status?: "running" | "done" | "failed" | null;
   evaluation_error?: string | null;
@@ -703,6 +705,16 @@ export interface ReportNumbers {
   note: string | null;
 }
 
+export interface NeedsReviewEntry {
+  test_case_id: string;
+  question: string | null;
+  reply: string | null;
+  reason: string;
+  marked_replies: number;
+  replies: number;
+  judge: "right" | "wrong" | null;
+}
+
 export interface RunReport {
   sentences: string[];
   run_id: string;
@@ -718,6 +730,7 @@ export interface RunReport {
     judged_replies: number;
     not_confirmed: number;
     marked_wrong: number;
+    needs_review?: number;
   };
   by_language: ReportNumbers[];
   by_kind: ReportNumbers[];
@@ -771,6 +784,7 @@ export interface RunReport {
     language?: string;
     kind?: string;
   }>;
+  needs_review?: NeedsReviewEntry[];
   failures?: Array<{
     question: string | null;
     root_cause: string;

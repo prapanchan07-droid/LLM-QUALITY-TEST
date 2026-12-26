@@ -327,6 +327,53 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
             )}
           </div>
 
+          {((report.needs_review && report.needs_review.length > 0) ||
+            (report.headline.needs_review ?? 0) > 0) && (
+            <div className="compare-section" data-testid="report-needs-review">
+              <h3>
+                Needs review (
+                {report.headline.needs_review ??
+                  report.needs_review?.length ??
+                  0}{" "}
+                reply/replies)
+              </h3>
+              <p className="legend-note">
+                These replies contain a required fact inside a sentence that may
+                deny it. A person should read them.
+              </p>
+              {report.needs_review && report.needs_review.length > 0 && (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Question</th>
+                        <th>Reply</th>
+                        <th>Reason</th>
+                        <th>Marked</th>
+                        <th>Judge</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.needs_review.map((nr) => (
+                        <tr key={nr.test_case_id}>
+                          <td>{nr.question ?? shortId(nr.test_case_id)}</td>
+                          <td className="small-note">{nr.reply ?? "—"}</td>
+                          <td className="small-note">{nr.reason}</td>
+                          <td className="mono">
+                            {nr.marked_replies} of {nr.replies}
+                          </td>
+                          <td className="mono">
+                            {nr.judge === null ? "not asked" : nr.judge}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="compare-section" data-testid="report-held-back">
             <h3>Held-back questions ({report.held_back.length})</h3>
             <p className="legend-note">

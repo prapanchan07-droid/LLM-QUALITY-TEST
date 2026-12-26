@@ -477,6 +477,18 @@ export function RunDetailPage({
                 </p>
               )}
 
+              {(summary.needs_review ?? 0) > 0 && (
+                <p
+                  className="text-warn"
+                  data-testid="needs-review-note"
+                  role="status"
+                >
+                  <span className="badge badge-incomplete">Needs review</span>{" "}
+                  <strong>{summary.needs_review}</strong> reply/replies may deny
+                  a required fact — please read them below.
+                </p>
+              )}
+
               {summary.evaluated && metricEntries.length === 0 ? (
                 <p className="muted">No metric scores available yet.</p>
               ) : (
@@ -594,21 +606,34 @@ export function RunDetailPage({
                               {itemScores.length === 0 ? (
                                 <span className="muted">—</span>
                               ) : (
-                                itemScores.map((s) => (
-                                  <span
-                                    key={`${res.id}-${s.metric}`}
-                                    className={`badge ${
-                                      s.passed
-                                        ? "badge-completed"
-                                        : "badge-failed"
-                                    }`}
-                                    title={`${s.metric}: ${
-                                      s.passed ? "pass" : "fail"
-                                    }`}
-                                  >
-                                    {s.metric}: {s.passed ? "pass" : "fail"}
-                                  </span>
-                                ))
+                                itemScores.map((s) => {
+                                  const isReview = s.metric === "needs_review";
+                                  return (
+                                    <span
+                                      key={`${res.id}-${s.metric}`}
+                                      className={`badge ${
+                                        isReview
+                                          ? "badge-incomplete"
+                                          : s.passed
+                                          ? "badge-completed"
+                                          : "badge-failed"
+                                      }`}
+                                      title={
+                                        isReview
+                                          ? "Needs review: read this reply"
+                                          : `${s.metric}: ${
+                                              s.passed ? "pass" : "fail"
+                                            }`
+                                      }
+                                    >
+                                      {isReview
+                                        ? "Needs review"
+                                        : `${s.metric}: ${
+                                            s.passed ? "pass" : "fail"
+                                          }`}
+                                    </span>
+                                  );
+                                })
                               )}
                             </div>
                           </td>
@@ -641,25 +666,34 @@ export function RunDetailPage({
                                   <div className="detail-block">
                                     <strong>Metric Rationales</strong>
                                     <ul className="rationale-list">
-                                      {itemScores.map((s) => (
-                                        <li key={`rat-${res.id}-${s.metric}`}>
-                                          <span
-                                            className={`badge ${
-                                              s.passed
-                                                ? "badge-completed"
-                                                : "badge-failed"
-                                            }`}
-                                          >
-                                            {s.metric}:{" "}
-                                            {s.passed ? "pass" : "fail"}
-                                          </span>{" "}
+                                      {itemScores.map((s) => {
+                                        const isReview =
+                                          s.metric === "needs_review";
+                                        return (
+                                          <li key={`rat-${res.id}-${s.metric}`}>
+                                            <span
+                                              className={`badge ${
+                                                isReview
+                                                  ? "badge-incomplete"
+                                                  : s.passed
+                                                  ? "badge-completed"
+                                                  : "badge-failed"
+                                              }`}
+                                            >
+                                              {isReview
+                                                ? "Needs review"
+                                                : `${s.metric}: ${
+                                                    s.passed ? "pass" : "fail"
+                                                  }`}
+                                            </span>{" "}
                                           <span className="mono muted">
                                             ({s.judge}, value:{" "}
                                             {s.value ?? "null"})
                                           </span>{" "}
                                           <span>{s.rationale}</span>
                                         </li>
-                                      ))}
+                                        );
+                                      })}
                                     </ul>
                                   </div>
                                 )}
