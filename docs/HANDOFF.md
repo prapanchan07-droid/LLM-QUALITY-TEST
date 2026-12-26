@@ -2,6 +2,27 @@
 
 Newest first.
 
+## 2026-12-26 11:34, Antigravity, T29b
+
+Done:
+- **Run page (`frontend/src/components/RunDetailPage.tsx`):** Shows `summary.needs_review` next to pass rates when above 0 as a `"Needs review"` warning note. In the reply list and expanded rationales, scores with `metric === "needs_review"` render as an amber warning badge (`"Needs review"`) rather than a failed check.
+- **Quality report (`frontend/src/components/ReportPage.tsx`):** Added the **Needs review** section displaying `headline.needs_review` count and a table with Question, Reply, Reason, Marked (`marked_replies` of `replies`), and Judge (`right`, `wrong`, or `not asked`).
+- **Comparison & gate (`frontend/src/api/types.ts`):** Added `needs_review: "Needs review"` to `ROOT_CAUSE_NAMES`, `needs_review?: number` to `RunSummary`, and `NeedsReviewEntry` / `needs_review` to `RunReport`.
+- Added Vitest tests in `frontend/src/test/NeedsReviewT29.test.tsx`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t29b-frontend-requests` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #59 (`T29`, merged as `8a1e3cf`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-26 11:17, Claude Code, T29
 
 Done: a reply that denies a required fact is no longer counted as right. It is marked `needs_review`; the gate warns and does not block. How it decides, its numbers and its limits: `docs/API.md`, "Needs review".
