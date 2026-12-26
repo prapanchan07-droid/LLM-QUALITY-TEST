@@ -315,6 +315,10 @@ th {
   background: #111827;
   color: #e5e7eb;
   border-radius: 6px;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   overflow-x: auto;
   font-size: 0.8rem;
 }
