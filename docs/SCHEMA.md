@@ -25,6 +25,8 @@ All tables except `jobs`, `app_usage` and `profile_drafts` have `id uuid` (prima
 
 **Keys (015, T37).** `app_keys`: app_id uuid (primary key, -> apps, on delete cascade), nonce bytea, ciphertext bytea, updated_at. The app's key encrypted with AES-256-GCM; the app id is the associated data, and the master key (`QE_MASTER_KEY`) is never in the database. Row level security on, no policies. No `id` or `created_at`.
 
+**Corrections of the judge (016, T42).** `judge_corrections`: result_id uuid (-> results, on delete cascade), metric text, reason text (1 to 500 characters), judge text, judge_passed boolean, judge_rationale text, created_at; primary key (result_id, metric). The verdict that the owner called wrong, as it was then; the owner's label is the opposite of `judge_passed`. No release decision reads it. Row level security is on.
+
 `gate_verdicts.comparison_set` (T08) holds `comparison_id`, `baseline_run_id`, `candidate_run_id`, `policy` and `warnings`. No migration was needed.
 
 `comparison_reports.report.root_causes` (T12a) holds `baseline`, `candidate` and `change` (failed cases per label), `grew_most`, and `cases` with a `root_cause` for every failed case. Labels: `empty_reply`, `leaked_instruction`, `off_topic_answer` (from T19b), `wrong_language`, `missing_fact`, `unsteady_answer` (from T18), `unsupported_claim`, `availability`, `other`, `config_or_infra`. The rules are in `docs/API.md`. They are computed from `scores`, `results.error` and `test_cases.category`, so no migration was needed. Older reports do not have the key; comparing the same runs again adds it.
@@ -36,5 +38,3 @@ All tables except `jobs`, `app_usage` and `profile_drafts` have `id uuid` (prima
 **Settings of a run (011, T17b).** `runs.connection_settings` is written once, when the run starts. It holds the connection settings of the app with their defaults. `endpoint_url` in it is not the address but a fingerprint (the first 12 characters of its SHA-256), which only shows whether the address changed. The key is replaced by `[REDACTED]` if a setting should contain it, and the name of the key's variable and `health_url` are left out. Null for older runs. `comparison_reports.report.settings_changed` lists what differs between two runs.
 
 `schema_migrations` (filename, applied_at) is created by `scripts/apply_migration.py`.
-
-**Corrections of the judge (016, T42).** `judge_corrections`: result_id uuid (-> results, on delete cascade), metric text, reason text (1 to 500 characters), judge text, judge_passed boolean, judge_rationale text, created_at; primary key (result_id, metric). The verdict that the owner called wrong, as it was then; the owner's label is the opposite of `judge_passed`. No release decision reads it. Row level security is on.
