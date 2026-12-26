@@ -29,6 +29,10 @@ class TooManyRuns(ValueError):
     """The owner has as many runs going as is allowed."""
 
 
+class TooManyGenerations(ValueError):
+    """The owner has as many suites being made as is allowed."""
+
+
 @dataclass(frozen=True)
 class Scope:
     """Whose things a list shows."""
@@ -94,7 +98,8 @@ class Repository(Protocol):
     def list_versions(self, app_id: str) -> list[dict]: ...
     def get_version(self, version_id: str) -> dict | None: ...
     def find_version(self, app_id: str, label: str) -> dict | None: ...
-    def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict]) -> str: ...
+    def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict],
+                     owner_id: str | None = None, max_generating: int | None = None) -> str: ...
     def get_suite(self, suite_id: str) -> dict | None: ...
     def find_suite(self, app_id: str, name: str) -> dict | None: ...
     def list_suites(self, app_id: str) -> list[dict]: ...
@@ -224,6 +229,17 @@ def _require_room(conn, owner_id: str, max_active: int, run_id: str) -> None:
     if going >= max_active:
         raise TooManyRuns(f"you have {going} runs going, and at most {max_active} may go at once. "
                           "Wait until one of them has finished")
+
+
+def _require_free_generator(conn, owner_id: str, max_generating: int) -> None:
+    """Raises TooManyGenerations."""
+    going = conn.execute(
+        "select count(*) from test_suites s join apps a on a.id = s.app_id "
+        "where a.owner_id = %s and s.generation_status = 'running'", (owner_id,)).fetchone()[0]
+    if going >= max_generating:
+        raise TooManyGenerations(
+            f"you have {going} test suite{'s' if going > 1 else ''} being made, and at most "
+            f"{max_generating} may be made at once. Wait until that has finished")
 
 
 def _results(rationale: str, more: str = "") -> str:
@@ -462,14 +478,24 @@ class PostgresRepository:
             "select * from app_versions where app_id = %s and label = %s", (app_id, label)
         )
 
-    def create_suite(self, app_id, name, pack, cases):
-        """The suite and its cases are written in one transaction."""
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
+        """The suite and its cases are written in one transaction.
+        With `owner_id` the suite starts as being made: TooManyGenerations if
+        `max_generating` suites of the owner are being made already."""
         with connection() as conn, conn.transaction():
+            if owner_id is not None:
+                _wait_for_owner(conn, owner_id)
+                _require_free_generator(conn, owner_id, max_generating)
             suite_id = self._insert(
                 "test_suites", {"app_id": app_id, "name": name, "pack": pack}, conn
             )
             for case in cases:
                 self._insert("test_cases", {"suite_id": suite_id, **case}, conn)
+            if owner_id is not None:  # in the same transaction, so the next one counts it
+                conn.execute(
+                    f"{_JOB_STARTS}update test_suites set generation_status = 'running' where id = %s",
+                    ("generation", suite_id, suite_id),
+                )
         return suite_id
 
     def get_suite(self, suite_id):

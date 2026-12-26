@@ -14,8 +14,9 @@ from app.adapters.connection_check import try_out
 from app.adapters.http_chat import MAX_REPLY_BYTES, TOO_LARGE, HttpChatAdapter
 from app.core.allowance import USER_DAILY_LIMIT, Allowance, limits
 from app.core.evaluator import score_rules
-from app.core.repository import TooManyRuns
+from app.core.repository import TooManyGenerations, TooManyRuns
 from app.core.runner import create_run
+from app.generator.build import Options, create_suite_shell
 from app.judge.rules import classify_error, nothing_answered
 from test_access import ANNA, OWNER, as_admin, as_user, repo, sign_in  # noqa: F401
 
@@ -238,3 +239,37 @@ def test_the_operator_may_start_more(sign_in, repo):
     version, suite = a_suite(repo, app)
     for _ in range(5):
         create_run(repo, version, suite)
+
+
+def shell(repo, app_id):
+    """A suite that stays "running", as nothing fills it."""
+    return create_suite_shell(repo, app_id, None, Options(seed_text="Q: a?\nA: 1.", use_llm=False))
+
+
+def test_one_suite_is_made_at_a_time_over_all_apps(sign_in, repo, monkeypatch):
+    one, two = of_anna(repo), of_anna(repo)
+    first = shell(repo, one)
+    for app in (one, two):
+        with pytest.raises(TooManyGenerations):
+            shell(repo, app)
+    refused = as_user(ANNA).post(f"/apps/{two}/generate-suite", json={"seed_text": "Q: a?\nA: 1."})
+    assert refused.status_code == 429 and "1 test suite being made" in refused.json()["detail"]
+    assert len(repo.suites) == 1  # a refused request leaves nothing behind
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.api.routes.fill_in_background", nothing)
+    for status in ("done", "failed"):  # either way it is over
+        repo.set_suite_generation(first, status)
+        first = shell(repo, two)
+    repo.set_suite_generation(first, "done")
+    assert as_user(ANNA).post(f"/apps/{two}/generate-suite", json={"seed_text": "Q: a?\nA: 1."}).status_code == 202
+
+
+def test_the_operator_may_make_several_suites(sign_in, repo):
+    hers = of_anna(repo)
+    shell(repo, hers)
+    mine = repo.create_app("mine", "https://m.example.com", "QE_API_KEY", {}, owner_id=OWNER)
+    for _ in range(3):  # hers do not count against the operator, and there is no cap
+        shell(repo, mine)

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
-from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyRuns
+from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyGenerations, TooManyRuns
 from app.core.root_cause import ON_SOURCES
 
 
@@ -160,10 +160,18 @@ class FakeRepository:
     def find_version(self, app_id, label):
         return self._find(self.versions, app_id=app_id, label=label)
 
-    def create_suite(self, app_id, name, pack, cases):
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
+        if owner_id is not None:
+            going = sum(s.get("generation_status") == "running"
+                        and self.apps[s["app_id"]].get("owner_id") == owner_id for s in self.suites.values())
+            if going >= max_generating:
+                raise TooManyGenerations(f"you have {going} test suite being made, and at most "
+                                         f"{max_generating} may be made at once")
         suite_id = self._add(self.suites, dict(app_id=app_id, name=name, pack=pack))
         for case in cases:
             self._add(self.cases, {"suite_id": suite_id, **case})
+        if owner_id is not None:
+            self.set_suite_generation(suite_id, "running")
         return suite_id
 
     def get_suite(self, suite_id):

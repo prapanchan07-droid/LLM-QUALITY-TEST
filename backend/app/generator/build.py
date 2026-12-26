@@ -20,6 +20,7 @@ from jsonschema import Draft202012Validator
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import sources_in, sources_path
+from app.adapters.keys import restricted
 from app.core.allowance import counted
 from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
@@ -243,14 +244,22 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     return warnings
 
 
+# Over all chatbots of a user who is not the operator (T38).
+MAX_ACTIVE_GENERATIONS = 1
+
+
 def create_suite_shell(repo: Repository, app_id: str, name: str | None, options: Options) -> str:
-    """An empty suite marked as being generated, so progress can be followed."""
+    """An empty suite marked as being generated, so progress can be followed.
+    TooManyGenerations: the app's owner has as many being made as is allowed."""
     options.validate()
-    if repo.get_app(app_id) is None:
+    app = repo.get_app(app_id)
+    if app is None:
         raise GeneratorError("app not found")
     if options.seed_text is None and not options.allow_external_llm and not repo.list_facts(app_id):
         raise GeneratorError(NO_FACTS)
-    suite_id = repo.create_suite(app_id, name or f"generated (seed {options.seed})", "generated", [])
+    cap = ({"owner_id": str(app["owner_id"]), "max_generating": MAX_ACTIVE_GENERATIONS}
+           if restricted(app) else {})
+    suite_id = repo.create_suite(app_id, name or f"generated (seed {options.seed})", "generated", [], **cap)
     repo.set_suite_generation(suite_id, "running")
     return suite_id
 
