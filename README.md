@@ -111,6 +111,7 @@ Copy `.env.example` to `.env` (git-ignored) and fill in values locally. Never co
 | `GROQ_API_KEY` | Free-tier Groq API key: suite generation and drafts of a profile |
 | `OPENROUTER_API_KEY` | Free-tier OpenRouter API key: the same when Groq fails |
 | `QE_ADMIN_KEY` | Admin Bearer key required on every API route except `/health` |
+| `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET` | Sign-in (optional, see [docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)) |
 | `QE_API_KEY` | Placeholder test key name for apps under test |
 | `MOCK_APP_TEST_KEY` | Test key for `demo_apps/mock_app` |
 | `RAG_APP_TEST_KEY` | Test key for `demo_apps/rag_bot` |
@@ -249,7 +250,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 - **Single messages only:** No conversations of several turns, no streamed replies, and no key inside the address.
 - **Replies from several days:** A run that the daily message limit stopped can be continued the next day. The chatbot may have changed in between. The run, the comparison and the gate say from which days the replies come, but nothing can check whether it changed.
 - **Changes inside the chatbot are invisible:** A comparison lists the connection settings that differ, such as a prompt or model in the message template. What was changed in the chatbot itself is only visible in its answers.
-- **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
+- **Accounts are not switched on:** By default the API serves its own computer only, with one shared `QE_ADMIN_KEY`. Sign-in with Supabase (one owner per app, no teams or roles) is built but needs setting up ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)); the dashboard has no sign-in screen yet.
 - **GitHub Action proven only inside one runner:** `.github/workflows/gate-demo.yml` runs the action live against an API, a Postgres and the mock app in the same GitHub runner. It has not been run against a deployed server, over https or with a repository secret. For your own app you need an API that the runner can reach (`gate-example.yml` is a template).
 - **Latency is reported only:** It never blocks a release, because it varies between identical runs. An app that becomes slow is caught only when replies exceed the timeout (30 s by default). The demo apps' `slow` fault adds 5 s, so the gate shows it only when the run uses a shorter timeout.
 - **A language switch on one question blocks a release:** if every reply to a question was in its language before and none is now (`broken_language`). A chatbot that picks the language at random can trigger this by chance, mostly with a large suite ([numbers](docs/API.md#single-failures-t16)).
@@ -276,7 +277,7 @@ No secrets are passed to CI. All tests use fakes, offline fallbacks, and the thr
 ## Security notes
 
 - **Test keys only:** The key of a target app comes from the environment, is sent only to that app, and is never stored or returned. Never point the platform at a production key or real customer endpoint.
-- **Admin key:** Set `QE_ADMIN_KEY` before exposing the API beyond loopback. The dashboard stores the key in memory and `sessionStorage` only (never `localStorage`, the repo, or the bundle).
+- **Admin key:** Without sign-in the API refuses other computers. Set `QE_ADMIN_KEY` anyway if anything on this machine forwards requests to it. The dashboard stores the key in memory and `sessionStorage` only (never `localStorage`, the repo, or the bundle).
 - **Synthetic or public data only:** Free-tier LLM providers may keep what they receive. That is test cases and replies, and for a draft of the profile also documents, a system prompt and tool descriptions. Never use personal or internal texts. Secret phrases that are saved in the profile are removed before anything is sent.
 - **Documents are data:** A document is not stored, only the facts with their sentences. Instructions hidden in it are left out or ignored, and nothing counts before a person confirms it.
 - **Never commit `.env`:** `.env` is git-ignored; keep `.env.example` with empty placeholders only.

@@ -4,7 +4,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg import OperationalError
@@ -12,7 +12,8 @@ from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 
 from app.api import profile
-from app.api.auth import AdminKeyMiddleware, warn_if_open
+from app.api.access import guard
+from app.api.auth import AuthMiddleware, Caller, current_caller, warn_if_open
 from app.api.routes import router
 from app.core.jobs import Watcher
 from app.core.repository import PostgresRepository
@@ -36,7 +37,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="LLM Quality Engineering Platform", lifespan=lifespan)
 # Added first so that CORS wraps it: a 401 still carries the CORS headers, and
 # preflight requests (which have no key) are answered by CORS.
-app.add_middleware(AdminKeyMiddleware)
+app.add_middleware(AuthMiddleware)
 # The dashboard's dev server only.
 app.add_middleware(
     CORSMiddleware,
@@ -45,8 +46,9 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
     allow_credentials=False,
 )
-app.include_router(router)
-app.include_router(profile.router)
+# The guard: with sign-in, only the caller's own things (app/api/access.py).
+app.include_router(router, dependencies=[Depends(guard)])
+app.include_router(profile.router, dependencies=[Depends(guard)])
 
 
 @app.exception_handler(OperationalError)  # after any retry
@@ -62,3 +64,9 @@ def database_failure(request: Request, exc: Exception) -> JSONResponse:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/me")
+def me(caller: Caller = Depends(current_caller)) -> dict:
+    """For the dashboard: whether sign-in is on, and what to show."""
+    return {"user_id": caller.user_id, "operator": caller.operator, "sign_in": caller.user_id is not None}

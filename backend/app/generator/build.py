@@ -287,6 +287,8 @@ async def _from_profile(repo: Repository, app: dict, options: Options, client: L
     app_id = str(app["id"])
     rows = repo.list_facts(app_id)
     if not rows:
+        if not options.allow_external_llm:  # they were removed since the suite was asked for
+            raise GeneratorError(NO_FACTS)
         if not repo.start_draft(app_id):
             raise GeneratorError("the profile of this app is being drafted: try again when that is done")
         await learn(repo, app, None, options.max_llm_calls, min(MAX_MESSAGES, options.size // 2),
