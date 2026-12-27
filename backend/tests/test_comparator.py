@@ -256,11 +256,11 @@ def test_warnings_for_dataset_judge_and_missing_cases(repo, ids):
     assert report["cases_compared"] == 37
 
 
-def judged(repo, run_id, passes, judge):
+def judged(repo, run_id, passes, judge, metric="faithfulness"):
     """Add a verdict to every result; `judge` maps its position to a model."""
     rows = [{**s} for s in repo.list_scores(run_id)]
     for i, result in enumerate(repo.list_results(run_id)):
-        rows.append({"result_id": result["id"], "metric": "correctness", "value": 1.0,
+        rows.append({"result_id": result["id"], "metric": metric, "value": 1.0,
                      "passed": i < passes, "judge": judge(i), "rationale": "",
                      "rule_version": RULE_VERSION})
     repo.replace_scores(run_id, rows)
@@ -284,8 +284,9 @@ def test_judge_metrics_need_one_and_the_same_judge(repo, ids, base_judge, cand_j
 
     report = compare_runs(repo, baseline, candidate)
 
-    metric = report["metrics"]["correctness"]
+    metric = report["metrics"]["faithfulness"]
     assert metric["verdict"] == verdict and metric["delta"] < 0
+    assert metric["groups_scored"] >= 30
     # Rules do not depend on the judge.
     assert report["metrics"]["contains"]["verdict"] == "no_change"
     gate = evaluate_gate(report)

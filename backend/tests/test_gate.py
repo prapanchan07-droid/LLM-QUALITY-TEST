@@ -101,6 +101,13 @@ def test_a_pass_that_rests_on_few_steady_questions_says_so():
 
 
 worse = metric("regression", -0.4)
+
+
+def judged_metric(groups, cases=None, verdict="regression"):
+    return {**metric(verdict, -0.4 if verdict == "regression" else 0.0, cases=cases or groups),
+            "groups_scored": groups}
+
+
 few = metric("inconclusive", 0.0, cases=4)
 flaky = lambda n, before=0: {
     "contains": metric(flaky_in=[["candidate"]] * n + [["baseline"]] * before)}
@@ -112,9 +119,13 @@ TABLE = [
     ("improvement", report({"contains": metric("improvement", 0.4)}), {}, "pass", []),
     ("latency never gates", report({"contains": metric(), "latency": worse}), {}, "pass", []),
     ("latency cannot be inconclusive", report({"contains": metric(), "latency": few}), {}, "pass", []),
-    ("judge regression, 10 cases", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=10)}), {}, "block", ["judge_regression"]),
-    ("judge regression, 9 cases", report({"contains": metric(), "faithfulness": metric("regression", -0.4, cases=9)}), {}, "pass", []),
-    ("judge threshold raised", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=15)}), {"min_judged_cases": 20}, "pass", []),
+    ("faithfulness regression, 30 groups", report({"contains": metric(), "faithfulness": judged_metric(30)}), {}, "block", ["judge_regression"]),
+    ("faithfulness regression, 29 groups", report({"contains": metric(), "faithfulness": judged_metric(29, cases=60)}), {}, "pass", []),
+    ("correctness never blocks", report({"contains": metric(), "correctness": judged_metric(100)}), {}, "pass", []),
+    ("nor when a policy lists only it", report({"contains": metric(), "correctness": judged_metric(100)}), {"judge_metrics": ["correctness"]}, "pass", []),
+    ("faithfulness left out by a policy", report({"contains": metric(), "faithfulness": judged_metric(100)}), {"judge_metrics": []}, "pass", []),
+    ("judge threshold raised", report({"contains": metric(), "faithfulness": judged_metric(35)}), {"min_judged_groups": 40}, "pass", []),
+    ("case threshold raised", report({"contains": metric(), "faithfulness": judged_metric(35)}), {"min_judged_cases": 50}, "pass", []),
     ("judge too few is not inconclusive", report({"contains": metric(), "correctness": few}), {}, "pass", []),
     ("inconclusive", report({"contains": metric(), "language": few}), {}, "block", ["inconclusive"]),
     ("inconclusive warn", report({"language": few}), {"on_inconclusive": "warn"}, "pass", []),
@@ -186,6 +197,36 @@ def test_a_report_without_run_facts_cannot_be_gated():
     del old["runs"]
     with pytest.raises(GateError):
         evaluate(old)
+
+
+def test_a_worse_correctness_is_the_first_warning():
+    base = {**report({"contains": metric(), "correctness": judged_metric(100)}), "warnings": ["something else"],
+            "single_failures": None}
+    result = gate_module.evaluate(base)
+    assert result["verdict"] == "pass" and result["reasons"] == []
+    first = result["warnings"][0]
+    assert first.startswith("READ BEFORE YOU RELEASE: 'correctness'") and "-40 points" in first
+    assert "does not block" in first and "something else" in result["warnings"]
+    # Also when a policy does not list it, and also with too few groups to block anything.
+    assert gate_module.evaluate(base, {"judge_metrics": []})["warnings"][0] == first
+    steady = {**base, "metrics": {"contains": metric(), "correctness": judged_metric(100, verdict="no_change")}}
+    assert not any("READ BEFORE" in w for w in gate_module.evaluate(steady)["warnings"])
+
+
+def test_a_faithfulness_regression_under_30_groups_says_why_it_passes():
+    result = gate_module.evaluate({**report({"contains": metric(), "faithfulness": judged_metric(12, cases=40)}),
+                                   "single_failures": None})
+    assert result["verdict"] == "pass"
+    text = " ".join(result["warnings"])
+    assert "'faithfulness'" in text and "Reported, not gated" in text
+    assert "40 judged case(s) about 12 facts or topics" in text and "about 30" in text
+
+
+def test_the_judge_minimum_cannot_be_lowered():
+    assert DEFAULT_POLICY["min_judged_groups"] == 30
+    with pytest.raises(GateError, match="min_judged_groups"):
+        make_policy({"min_judged_groups": 29})
+    assert make_policy({"min_judged_groups": 50})["min_judged_groups"] == 50
 
 
 # --- API and CLI against the mock app ----------------------------------------

@@ -2389,3 +2389,10 @@ Not done / known issues: docs/SRS.md and task briefs are missing; folder is not 
 Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
+
+
+## 2026-12-27, Claude Code, T45 (the judge rule)
+Done: only `faithfulness` can block, from 30 judged facts or topics; a worse `correctness` is the first warning of a gate. Waits for the user's approval.
+Next agent must know: the generated demo suites have to be large for faithfulness ever to block (30 topics with retrieved text, judged in both runs).
+Requests to other agent (Antigravity, dashboard), all optional: `min_judged_groups` (30, not lower) can be offered next to `min_judged_cases`; a warning that starts `READ BEFORE YOU RELEASE` should stand out.
+How to run / test: `cd backend && python -m pytest tests/test_gate.py`

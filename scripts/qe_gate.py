@@ -24,7 +24,7 @@ import httpx  # noqa: E402
 
 from app.adapters.secret_names import SECRET_NAME  # noqa: E402
 from app.core.root_cause import PARTS, ROOT_CAUSES  # noqa: E402
-from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # noqa: E402
+from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, judge_can_block, make_policy  # noqa: E402
 
 EXIT = {"pass": 0, "block": 1}
 POLL_SECONDS = 5
@@ -126,7 +126,7 @@ def _rows(result: dict) -> list[dict]:
         policy = result["policy"]
         if name in policy["gated_metrics"]:
             gated = "yes"
-        elif name in policy["judge_metrics"] and m["cases_scored"] >= policy["min_judged_cases"]:
+        elif judge_can_block(name, m, policy):
             gated = "yes"
         else:
             gated = "no"
