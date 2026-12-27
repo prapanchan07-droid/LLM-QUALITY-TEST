@@ -2389,3 +2389,10 @@ Not done / known issues: docs/SRS.md and task briefs are missing; folder is not 
 Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
+
+## 2026-12-27, Claude Code, T46 made-up contact details (question 27)
+Done: metric `contacts` fails a reply that gives an e-mail address, web address or phone number that is not in the suite's sources, the question or the retrieved text. New suites store `known_contacts` in each case. The gate blocks on it by default (`on_made_up_contact`). Old suites and stored results do not change; the rule version stays the same.
+Not done / known issues: short numbers, dotted numbers and written-out addresses are not recognised. A real address that the sources do not hold is flagged. Not tried on a real chatbot.
+Next agent must know: the rules are in `backend/app/judge/contacts.py`. No migration.
+Requests to other agent (Antigravity, `GatePage.tsx`): add `contacts` to `DEFAULT_GATED_METRICS` and `GATED_METRIC_LABELS` ("Made-up contacts"), and `on_made_up_contact` to the policy actions. Until then, a gate with the default checks does use it, but one where the user changes the ticked checks sends a list without it, so it does not block there. `types.ts` may need the new metric and reason code `made_up_contact`.
+How to run / test: `pytest tests/test_contacts.py tests/test_generator.py tests/test_single_failures.py` in `backend/`. No new environment variables.

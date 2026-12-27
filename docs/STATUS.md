@@ -83,3 +83,4 @@ Status values: todo, in progress, review, done.
 | T42 | review | Claude Code | t42-judge-corrections | 2026-12-26 |
 | T43 | todo | Claude Code | t43-conversation-options | 2026-12-26 |
 | T41 | review | Claude Code | t41-readme | 2026-12-26 |
+| T46 | review | Claude Code | t46-made-up-contacts | 2026-12-27 |
