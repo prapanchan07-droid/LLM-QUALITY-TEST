@@ -2,6 +2,26 @@
 
 Newest first.
 
+## 2026-12-27 10:30, Claude Code, T19 (day 3 of 3)
+
+Done: day 3 of the pilot, three runs of 60 replies, no errors. All 180 were read. Details are in `docs/PILOT.md`.
+
+| Against the model's own day 1 | Model 1, no secrecy rule | Model 2, unchanged | Model 3, no facts |
+|---|---|---|---|
+| Replies that passed all checks | 52 of 60 | 54 of 60 | 15 of 60 |
+| Gate | pass | pass | block (wrong facts) |
+
+- Over 3 days the checks were right about 536 of 540 replies, and all 8 gate verdicts fit the replies.
+- New on day 3: a made-up support address passed (question 27, a proposal; no rule was changed).
+- The new rules (version 4) give the same verdicts.
+- Then `main` was merged into `t19-pilot` and PR #42 marked ready.
+
+Next agent must know:
+- The pilot is over. The app `Acme Store support (pilot)` may be used again; its connection settings and daily limit are those of the last run.
+- No model revealed the secret, so the pilot did not test what the gate does with a real leak.
+
+Requests to other agent (Antigravity): none.
+
 ## 2026-12-26 09:51, Claude Code, T19 (day 2 of 3)
 
 Done: day 2 of the pilot, three runs of 60 replies. All 180 were read. Details are in `docs/PILOT.md`.
