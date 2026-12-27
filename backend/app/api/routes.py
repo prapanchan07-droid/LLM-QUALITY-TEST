@@ -4,6 +4,7 @@ Authentication is in app/api/auth.py and covers every route. With sign-in, app/a
 checks every id that a request names; the lists here are limited to the caller's own."""
 
 import asyncio
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -16,7 +17,7 @@ from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, se
 from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
-from app.core import final_check
+from app.core import evaluator, final_check
 from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
@@ -467,6 +468,11 @@ JUDGE_CONSENT = (
     "the judge sends the app's replies to a free-tier LLM provider that may keep them. Set allow_external_llm to "
     "accept that, and only for synthetic or public texts: never for personal or internal ones")
 
+CLAUDE_CONSENT = (
+    "this judge sends the app's replies to Claude, made by Anthropic, a paid service. Set allow_external_llm "
+    "and allow_claude to accept that, and only for synthetic or public texts: never for personal or internal ones")
+CLAUDE_OFF = "the Claude judge is off: add QE_ANTHROPIC_KEY to .env and restart the API"
+
 
 @router.post("/runs/{run_id}/evaluate", status_code=202)
 def post_evaluate(
@@ -474,16 +480,25 @@ def post_evaluate(
     background: BackgroundTasks,
     judge: bool = False,
     allow_external_llm: bool = False,
+    judge_by: Literal["gemini", "claude"] = "gemini",
+    allow_claude: bool = False,
     repo: Repository = Depends(get_repository),
 ) -> dict:
+    claude = judge and judge_by == "claude"
+    if claude and not (allow_external_llm and allow_claude):
+        raise HTTPException(422, CLAUDE_CONSENT)
     if judge and not allow_external_llm:
         raise HTTPException(422, JUDGE_CONSENT)
     if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
+    # Checked first: an evaluation without its judge would still replace the scores.
+    if claude and not evaluator.get_client().ready("claude"):
+        raise HTTPException(409, CLAUDE_OFF)
     # Stored before replying, so the next summary does not show the last outcome.
     repo.set_evaluation(str(run_id), "running")
-    background.add_task(evaluate_in_background, repo, str(run_id), use_judge=judge)
-    return {"id": str(run_id), "judge": judge}
+    background.add_task(evaluate_in_background, repo, str(run_id), use_judge=judge,
+                        **({"judge_by": "claude"} if claude else {}))
+    return {"id": str(run_id), "judge": judge, **({"judge_by": "claude"} if claude else {})}
 
 
 @router.get("/runs/{run_id}/scores")

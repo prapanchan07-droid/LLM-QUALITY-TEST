@@ -284,7 +284,8 @@ def _evaluate(report: dict, policy: dict) -> dict:
         what = f"'{name}' ({METRIC_MEANING.get(name, name)}) got worse: {_change(metric, confidence)}"
         if name in policy["gated_metrics"]:
             apply("block", "regression", "high", what, name)
-        elif name in policy["judge_metrics"] and metric["cases_scored"] >= policy["min_judged_cases"]:
+        elif (name in policy["judge_metrics"] and metric["cases_scored"] >= policy["min_judged_cases"]
+              and metric.get("calibrated", True)):  # missing: a checked judge, or an older comparison
             apply("block", "judge_regression", "high", what, name)
         else:
             warnings.append(f"{what}. Reported, not gated.")

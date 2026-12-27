@@ -1,4 +1,5 @@
-# Free tiers only. Model names and limits change often: edit them here.
+# Free tiers, except claude, which is paid and off without QE_ANTHROPIC_KEY.
+# Model names and limits change often: edit them here.
 # Checked against provider docs on 2026-12-23. Gemini and Groq free-plan
 # per-minute limits could not be confirmed, so these values are deliberately low.
 
@@ -37,6 +38,25 @@ providers:
       # Only "openrouter/free" or ids ending ":free" are accepted.
       judge: openrouter/free
       generate: openrouter/free
+
+  # Paid, and only for the judge when an evaluation asks for it (judge_by=claude).
+  # It is never a fallback, also if it is put into `order` above.
+  - name: claude
+    requests_per_minute: 10
+    max_output_tokens: 16000   # hidden thinking counts too
+    effort: medium             # low, medium, high, xhigh or max
+    # The most that this installation may ever spend, counted in .llm_cache/.
+    # Set a spend limit in the Anthropic Console as well: it is the sure one.
+    spend_cap_usd: 5.0
+    # USD per million tokens, input and output, from
+    # platform.claude.com/docs/en/about-claude/pricing on 2026-12-27.
+    # Haiku 5.5 is dearer for prompts over 100,000 tokens; the judge's are far smaller.
+    prices_usd_per_mtok:
+      claude-opus-5-6: [4.0, 20.0]
+      claude-sonnet-5-6: [2.0, 10.0]
+      claude-haiku-5-5: [0.10, 0.50]
+    models:
+      judge: claude-opus-5-6
 
 temperature:
   judge: 0.0
