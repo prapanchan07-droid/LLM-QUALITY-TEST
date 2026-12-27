@@ -4,9 +4,11 @@ import json
 import sys
 from pathlib import Path
 
+import anthropic
+import httpx2
 import pytest
 
-from app.core.llm_client import Budget, LLMClient
+from app.core.llm_client import Budget, LLMClient, build_client
 from app.core.providers import FakeProvider
 from app.judge.llm_judge import SYSTEM
 
@@ -15,6 +17,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import ask_judge  # noqa: E402
 import score_labels  # noqa: E402
+from app.config import get_settings  # noqa: E402
+from test_claude_judge import Anthropic, message  # noqa: E402
 
 
 def items_file(tmp_path, count=12, chunks=()):
@@ -188,3 +192,82 @@ def test_a_missing_key_or_env_file_is_an_error(tmp_path, built, capsys):
     assert ask_judge.main(args) == 2
     assert "QE_ANTHROPIC_KEY" in capsys.readouterr().err
     assert ask_judge.main([*args, "--env-file", str(tmp_path / "none")]) == 2
+
+
+HAIKU = "claude-haiku-5-5"
+
+
+@pytest.fixture
+def real(monkeypatch, tmp_path):
+    """main() with the providers and prices of models.yaml, and a stand-in for
+    Anthropic's API behind the Claude one."""
+    monkeypatch.setenv("QE_ANTHROPIC_KEY", "sk-test-key")
+    made = {"api": Anthropic(), "cap": None}
+
+    def build(cache_dir):
+        get_settings.cache_clear()  # it may hold the keys of an earlier test
+        client = build_client(cache_dir=tmp_path / "cache")
+        provider = next(p for p in client.providers if p.name == "claude")
+        provider._http_client = anthropic.DefaultHttpxClient(
+            transport=httpx2.MockTransport(lambda request: made["api"](request)))
+        provider.spend_cap_usd = made["cap"] or provider.spend_cap_usd
+        made["client"] = client
+        return client
+
+    monkeypatch.setattr(ask_judge, "build_client", build)
+    monkeypatch.setattr(ask_judge, "FOLDER", tmp_path)
+    made["args"] = ["--judge", "claude", "--allow-external-llm", "--items", str(items_file(tmp_path, 12))]
+    yield made
+    get_settings.cache_clear()
+
+
+def test_a_cheaper_model_is_asked_and_priced(tmp_path, real, capsys):
+    assert ask_judge.main([*real["args"], "--model", HAIKU, "--max-calls", "1"]) == 1
+    assert [b["model"] for b in real["api"].sent] == [HAIKU]
+    out = tmp_path / f"verdicts-{HAIKU}.jsonl"
+    assert len(ids(out)) == 5 and ask_judge.read_verdicts(out)[0]["asked"] == f"claude:{HAIKU}"
+    # 1000 tokens at $0.10 and 200 at $0.50 for a million.
+    said = capsys.readouterr().out
+    assert "1000 in, 200 out. Their price: $0.000200" in said
+    assert real["client"].budget.spent_usd("claude") == pytest.approx(0.0002)
+
+
+@pytest.mark.parametrize("model, cap, sent", [(HAIKU, 0.05, 1), ("claude-opus-5-6", 0.05, 0), (HAIKU, 0.001, 0)])
+def test_the_spending_cap_counts_at_the_price_of_the_chosen_model(real, model, cap, sent, capsys):
+    real["cap"] = cap
+    ask_judge.main([*real["args"], "--model", model, "--max-calls", "1"])
+    assert len(real["api"].sent) == sent
+    assert ("spending cap" in capsys.readouterr().out) == (sent == 0)
+
+
+@pytest.mark.parametrize("judge, model", [("claude", "claude-unpriced-1"), ("gemini", HAIKU)])
+def test_a_model_without_a_price_is_refused(monkeypatch, real, judge, model, capsys):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    args = ["--judge", judge, *real["args"][2:], "--model", model]
+    assert ask_judge.main(args) == 2
+    assert "needs a price" in capsys.readouterr().err
+    assert not real["api"].sent
+
+
+@pytest.mark.parametrize("status", [401, 429, 529])
+def test_one_call_is_one_request_and_says_why_it_failed(real, status, capsys):
+    sent = []
+
+    def refused(request):
+        sent.append(request)
+        return httpx2.Response(status, json={"type": "error", "error": {
+            "type": "some_error", "message": "no, sk-test-key"}})
+
+    real["api"] = refused
+    assert ask_judge.main([*real["args"], "--model", HAIKU, "--max-calls", "1"]) == 1
+    said = capsys.readouterr()
+    assert len(sent) == 1
+    assert f"claude: HTTP {status} (some_error: no, ***)" in said.out
+    assert "sk-test-key" not in said.out + said.err
+
+
+def test_an_answer_that_cannot_be_used_is_shown(real, capsys):
+    real["api"] = Anthropic(message("I would rather not", model=HAIKU))
+    assert ask_judge.main([*real["args"], "--model", HAIKU, "--max-calls", "1"]) == 1
+    said = capsys.readouterr().out
+    assert len(real["api"].sent) == 1 and "could not be used. It began: I would rather not" in said

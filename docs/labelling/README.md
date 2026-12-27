@@ -26,6 +26,7 @@ python scripts/ask_judge.py --judge claude --allow-external-llm --env-file "..\L
 - It writes `verdicts-gemini.jsonl` or `verdicts-claude.jsonl` here. Run it again to go on: a reply with a verdict is not asked about again.
 - **Gemini:** 100 replies are 20 requests, which is the free tier's whole day for this model. If anything else used some of that day, it stops and the rest follows the next day.
 - **Claude is paid** and needs `QE_ANTHROPIC_KEY`. It stops before a request that could pass `spend_cap_usd` (`models.yaml`).
+- **A cheaper Claude model:** add `--model claude-haiku-5-5` (or `claude-sonnet-5-6`), one with a price in `models.yaml`. Its verdicts go to `verdicts-<model>.jsonl`, its price counts against the same cap, and `--max-calls 1` sends one request with no retry. Each run prints its tokens and their price.
 - `--env-file` takes only the judge's key from that file and uses that folder's counts of requests and money. `--max-calls` (20) limits one run.
 
 ## Score

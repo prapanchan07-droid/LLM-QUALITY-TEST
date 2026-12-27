@@ -2444,3 +2444,4 @@ How to run / test: `pytest tests/test_score_labels.py` in `backend/`. No new env
 - It stops at `--max-calls` (20), at a daily limit, at Claude's spending cap and after two requests in a row without any answer from the provider.
 - **Not run on a real judge.** Tested with fake replies only. Command in [labelling/README.md](labelling/README.md).
 - 100 replies are 20 Gemini requests, a whole free day: run it after the T11 repeats are finished.
+- `--model` picks another priced Claude model; the cap counts at its price. The run prints its tokens, their price and, if a request failed, the provider's own error words with the key blanked (shown only, never stored). A venv in the worktree needs `pip install -r backend/requirements.txt`.
