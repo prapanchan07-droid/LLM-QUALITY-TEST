@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiClient,
   AppVersionItem,
@@ -14,6 +14,9 @@ interface FinalCheckPanelProps {
   suiteId: string;
   heldOutHint: number;
 }
+
+export const FINAL_CHECK_POLL_MS = 5000;
+const MAX_POLL_ERRORS = 3;
 
 function heldOutByLabel(heldOutBy: string | null | undefined): string {
   if (heldOutBy === "topic") return "hidden topics";
@@ -45,71 +48,172 @@ export function FinalCheckPanel({
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const suiteRef = useRef(suiteId);
+  suiteRef.current = suiteId;
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [ov, verList] = await Promise.all([
-        typeof client.listFinalChecks === "function"
-          ? client.listFinalChecks(suiteId)
-          : Promise.resolve(null),
-        typeof client.listAppVersions === "function" && appId
-          ? client.listAppVersions(appId)
-          : Promise.resolve([]),
-      ]);
-      setOverview(ov);
-      setVersions(verList);
-      if (verList.length > 0) {
-        setVersionId((prev) =>
-          verList.some((v) => v.id === prev) ? prev : verList[0].id
-        );
+  const refreshOverview = useCallback(
+    async (targetSuiteId: string) => {
+      if (typeof client.listFinalChecks !== "function") return;
+      const ov = await client.listFinalChecks(targetSuiteId);
+      if (suiteRef.current === targetSuiteId) {
+        setOverview(ov);
       }
-    } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to load final checks"));
-    } finally {
-      setLoading(false);
-    }
-  }, [client, appId, suiteId]);
+    },
+    [client]
+  );
+
+  const loadData = useCallback(
+    async (isActive: () => boolean) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const [ov, verList] = await Promise.all([
+          typeof client.listFinalChecks === "function"
+            ? client.listFinalChecks(suiteId)
+            : Promise.resolve(null),
+          typeof client.listAppVersions === "function" && appId
+            ? client.listAppVersions(appId)
+            : Promise.resolve([]),
+        ]);
+        if (!isActive()) return;
+        setOverview(ov);
+        setVersions(verList);
+        if (verList.length > 0) {
+          setVersionId((prev) =>
+            verList.some((v) => v.id === prev) ? prev : verList[0].id
+          );
+        }
+      } catch (err: unknown) {
+        if (isActive()) {
+          setError(formatApiError(err, "Failed to load final checks"));
+        }
+      } finally {
+        if (isActive()) setLoading(false);
+      }
+    },
+    [client, appId, suiteId]
+  );
 
   useEffect(() => {
+    let active = true;
     setActiveCheck(null);
     setBaselineCheckId("");
-    loadData();
+    setOverview(null);
+    setError(null);
+    loadData(() => active);
+    return () => {
+      active = false;
+    };
   }, [loadData]);
+
+  // Poll active running check until it finishes (done or failed), or polling keeps failing.
+  const activeCheckId = activeCheck?.id ?? null;
+  const activeCheckStatus = activeCheck?.status ?? null;
+  useEffect(() => {
+    if (
+      !activeCheckId ||
+      activeCheckStatus !== "running" ||
+      typeof client.getFinalCheck !== "function"
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let consecutiveErrors = 0;
+    let timerId: number | undefined;
+    const pollSuiteId = suiteId;
+    const pollCheckId = activeCheckId;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timerId = window.setTimeout(runPoll, FINAL_CHECK_POLL_MS);
+    };
+
+    const runPoll = async () => {
+      if (cancelled || suiteRef.current !== pollSuiteId) return;
+      try {
+        const updated = await client.getFinalCheck(pollSuiteId, pollCheckId);
+        if (cancelled || suiteRef.current !== pollSuiteId) return;
+        consecutiveErrors = 0;
+        setActiveCheck(updated);
+        if (updated.status === "done" || updated.status === "failed") {
+          try {
+            await refreshOverview(pollSuiteId);
+          } catch {
+            // Keep the finished check visible even if list refresh fails.
+          }
+          return;
+        }
+        scheduleNext();
+      } catch (err: unknown) {
+        if (cancelled || suiteRef.current !== pollSuiteId) return;
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_POLL_ERRORS) {
+          setError(
+            `${formatApiError(
+              err,
+              "Failed to check final check status"
+            )} Polling stopped after ${MAX_POLL_ERRORS} failed attempts.`
+          );
+          return;
+        }
+        scheduleNext();
+      }
+    };
+
+    scheduleNext();
+
+    return () => {
+      cancelled = true;
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    };
+  }, [activeCheckId, activeCheckStatus, suiteId, client, refreshOverview]);
 
   async function handleRunFinalCheck() {
     if (!versionId) {
       setError("Choose an app version first.");
       return;
     }
+    const targetSuiteId = suiteId;
     setRunning(true);
     setError(null);
     try {
-      const detail = await client.runFinalCheck(suiteId, {
+      const detail = await client.runFinalCheck(targetSuiteId, {
         app_version_id: versionId,
         baseline_check_id: baselineCheckId || undefined,
         repeats,
       });
+      if (suiteRef.current !== targetSuiteId) return;
       setActiveCheck(detail);
-      if (typeof client.listFinalChecks === "function") {
-        const refreshed = await client.listFinalChecks(suiteId);
-        setOverview(refreshed);
+      try {
+        await refreshOverview(targetSuiteId);
+      } catch {
+        // Non-fatal
       }
     } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to run final check"));
+      if (suiteRef.current === targetSuiteId) {
+        setError(formatApiError(err, "Failed to run final check"));
+      }
     } finally {
-      setRunning(false);
+      if (suiteRef.current === targetSuiteId) {
+        setRunning(false);
+      }
     }
   }
 
   async function handleOpenCheck(checkId: string) {
+    const targetSuiteId = suiteId;
     setError(null);
     try {
-      const detail = await client.getFinalCheck(suiteId, checkId);
+      const detail = await client.getFinalCheck(targetSuiteId, checkId);
+      if (suiteRef.current !== targetSuiteId) return;
       setActiveCheck(detail);
     } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to load final check"));
+      if (suiteRef.current === targetSuiteId) {
+        setError(formatApiError(err, "Failed to load final check"));
+      }
     }
   }
 
@@ -212,7 +316,11 @@ export function FinalCheckPanel({
           </div>
 
           {error && (
-            <div className="state-box state-error" role="alert">
+            <div
+              className="state-box state-error"
+              role="alert"
+              data-testid="final-check-error"
+            >
               {error}
             </div>
           )}
@@ -243,7 +351,9 @@ export function FinalCheckPanel({
                   </span>
                 )}
               </div>
-              {activeCheck.note && <p style={{ margin: 0 }}>{activeCheck.note}</p>}
+              {activeCheck.note && (
+                <p style={{ margin: 0 }}>{activeCheck.note}</p>
+              )}
               {activeCheck.verdict === "too few to judge" && (
                 <p
                   className="small-note"

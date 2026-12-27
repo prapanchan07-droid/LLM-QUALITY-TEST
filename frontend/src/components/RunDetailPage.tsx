@@ -56,6 +56,7 @@ export function RunDetailPage({
   const [markReason, setMarkReason] = useState("");
   const [markWorking, setMarkWorking] = useState(false);
   const [markError, setMarkError] = useState<string | null>(null);
+  const [markErrorKey, setMarkErrorKey] = useState<string | null>(null);
 
   useEffect(() => {
     setUseJudge(false);
@@ -214,12 +215,15 @@ export function RunDetailPage({
 
   async function handleSaveCorrection(resultId: string, metric: string) {
     const trimmed = markReason.trim();
+    const key = `${resultId}:${metric}`;
     if (!trimmed) {
       setMarkError("Enter a short reason why this verdict is wrong.");
+      setMarkErrorKey(key);
       return;
     }
     setMarkWorking(true);
     setMarkError(null);
+    setMarkErrorKey(null);
     try {
       const saved = await client.createRunCorrection(runId, {
         result_id: resultId,
@@ -243,16 +247,20 @@ export function RunDetailPage({
       );
       setMarkingKey(null);
       setMarkReason("");
+      setMarkErrorKey(null);
     } catch (err: unknown) {
       setMarkError(formatApiError(err, "Could not save correction"));
+      setMarkErrorKey(key);
     } finally {
       setMarkWorking(false);
     }
   }
 
   async function handleDeleteCorrection(resultId: string, metric: string) {
+    const key = `${resultId}:${metric}`;
     setMarkWorking(true);
     setMarkError(null);
+    setMarkErrorKey(null);
     try {
       await client.deleteRunCorrection(runId, { result_id: resultId, metric });
       setScores((prev) =>
@@ -264,6 +272,7 @@ export function RunDetailPage({
       );
     } catch (err: unknown) {
       setMarkError(formatApiError(err, "Could not take back mark"));
+      setMarkErrorKey(key);
     } finally {
       setMarkWorking(false);
     }
@@ -836,12 +845,25 @@ export function RunDetailPage({
                                                         setMarkingKey(key);
                                                         setMarkReason("");
                                                         setMarkError(null);
+                                                        setMarkErrorKey(null);
                                                       }}
                                                     >
                                                       This verdict is wrong
                                                     </button>
                                                   )}
                                                 </span>
+                                              )}
+                                            {!isEditing &&
+                                              markError &&
+                                              markErrorKey === key && (
+                                                <div
+                                                  className="state-box state-error"
+                                                  role="alert"
+                                                  data-testid={`correction-error-${res.id}-${s.metric}`}
+                                                  style={{ marginTop: "0.4rem" }}
+                                                >
+                                                  {markError}
+                                                </div>
                                               )}
                                             {isEditing && (
                                               <div
@@ -892,19 +914,21 @@ export function RunDetailPage({
                                                       setMarkingKey(null);
                                                       setMarkReason("");
                                                       setMarkError(null);
+                                                      setMarkErrorKey(null);
                                                     }}
                                                   >
                                                     Cancel
                                                   </button>
                                                 </div>
-                                                {markError && (
-                                                  <div
-                                                    className="state-box state-error"
-                                                    role="alert"
-                                                  >
-                                                    {markError}
-                                                  </div>
-                                                )}
+                                                {markError &&
+                                                  markErrorKey === key && (
+                                                    <div
+                                                      className="state-box state-error"
+                                                      role="alert"
+                                                    >
+                                                      {markError}
+                                                    </div>
+                                                  )}
                                               </div>
                                             )}
                                           </li>

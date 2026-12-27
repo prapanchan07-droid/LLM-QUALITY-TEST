@@ -1000,6 +1000,13 @@ export const MOCK_SUITES_BY_APP: Record<string, SuiteListItem[]> = {
       generation_status: "done",
     },
     {
+      id: "held-out-pack-v1",
+      name: "Held-out Pack v1",
+      created_at: "2026-12-27T09:00:00Z",
+      cases: { included: 120, excluded: 4, held_out: 36 },
+      generation_status: "done",
+    },
+    {
       id: "empty-suite",
       name: "Empty Suite",
       created_at: "2026-12-23T11:50:00Z",

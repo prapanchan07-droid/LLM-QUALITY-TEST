@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +13,10 @@ import {
   SuiteListItem,
 } from "../api";
 import { CasesPage, formatSuiteLabel } from "../components/CasesPage";
+import {
+  FINAL_CHECK_POLL_MS,
+  FinalCheckPanel,
+} from "../components/FinalCheckPanel";
 import { GenerateSuitePage } from "../components/GenerateSuitePage";
 import { RunDetailPage } from "../components/RunDetailPage";
 
@@ -338,5 +342,255 @@ describe("T40 held-out questions & T42 judge corrections", () => {
     expect(
       screen.queryByTestId("correction-badge-res-1-correctness")
     ).not.toBeInTheDocument();
+  });
+
+  it("shows error when 'Take back mark' fails even though edit form is closed", async () => {
+    const user = userEvent.setup();
+    const markedScores: ScoreRow[] = [
+      {
+        ...SAMPLE_SCORES[0],
+        correction: {
+          passed: true,
+          reason: "Already marked",
+          created_at: "2026-12-27T10:00:00Z",
+          judge_passed: false,
+        },
+      },
+      SAMPLE_SCORES[1],
+    ];
+    const client = {
+      getRun: vi.fn().mockResolvedValue(SAMPLE_RUN),
+      getRunResults: vi.fn().mockResolvedValue(SAMPLE_RESULTS),
+      getRunScores: vi.fn().mockResolvedValue(markedScores),
+      getRunSummary: vi.fn().mockResolvedValue(SAMPLE_SUMMARY),
+      listSuiteCases: vi.fn().mockResolvedValue({
+        total: 0,
+        limit: 50,
+        offset: 0,
+        cases: [],
+      }),
+      listRunCorrections: vi
+        .fn()
+        .mockResolvedValue({ available: true, corrections: [] }),
+      deleteRunCorrection: vi
+        .fn()
+        .mockRejectedValue(new Error("Database unavailable")),
+    } as unknown as ApiClient;
+
+    render(
+      <RunDetailPage client={client} runId={SAMPLE_RUN.id} onBack={() => {}} />
+    );
+    await user.click(await screen.findByRole("button", { name: /Details/i }));
+    await user.click(screen.getByRole("button", { name: "Take back mark" }));
+
+    expect(
+      await screen.findByTestId("correction-error-res-1-correctness")
+    ).toHaveTextContent("Database unavailable");
+  });
+
+  it("polls running final check until done, refreshes list, and stops polling", async () => {
+    vi.useFakeTimers();
+    try {
+      const listFinalChecks = vi
+        .fn()
+        .mockResolvedValueOnce({
+          held_out: 36,
+          topics: 12,
+          held_out_by: "wording",
+          can_judge: true,
+          checks: [],
+        })
+        .mockResolvedValueOnce({
+          held_out: 36,
+          topics: 12,
+          held_out_by: "wording",
+          can_judge: true,
+          checks: [
+            {
+              id: "chk-live-1",
+              app_version_id: "ver-1",
+              created_at: "2026-12-27T10:00:00Z",
+              status: "running",
+              baseline_check_id: null,
+            },
+          ],
+        })
+        .mockResolvedValue({
+          held_out: 36,
+          topics: 12,
+          held_out_by: "wording",
+          can_judge: true,
+          checks: [
+            {
+              id: "chk-live-1",
+              app_version_id: "ver-1",
+              created_at: "2026-12-27T10:00:00Z",
+              status: "done",
+              baseline_check_id: null,
+            },
+          ],
+        });
+
+      const runFinalCheck = vi.fn().mockResolvedValue({
+        id: "chk-live-1",
+        status: "running",
+        verdict: null,
+        counts: null,
+      });
+
+      const getFinalCheck = vi
+        .fn()
+        .mockResolvedValueOnce({
+          id: "chk-live-1",
+          status: "running",
+          verdict: null,
+          counts: null,
+        })
+        .mockResolvedValueOnce({
+          id: "chk-live-1",
+          status: "done",
+          verdict: "pass",
+          note: "All good.",
+          counts: {
+            candidate: {
+              attempts: 36,
+              passed: 35,
+              failed: 1,
+              not_scored: 0,
+              metrics: {},
+            },
+          },
+        });
+
+      const client = {
+        listFinalChecks,
+        listAppVersions: vi
+          .fn()
+          .mockResolvedValue([{ id: "ver-1", label: "v1", notes: "" }]),
+        runFinalCheck,
+        getFinalCheck,
+      } as unknown as ApiClient;
+
+      render(
+        <FinalCheckPanel
+          client={client}
+          appId="app-1"
+          suiteId="suite-ho"
+          heldOutHint={36}
+        />
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const runBtn = screen.getByRole("button", { name: "Run final check" });
+      await act(async () => {
+        runBtn.click();
+        await Promise.resolve();
+      });
+
+      expect(screen.getByTestId("final-check-result")).toHaveTextContent(
+        "Status: running"
+      );
+
+      // First poll: still running
+      await act(async () => {
+        vi.advanceTimersByTime(FINAL_CHECK_POLL_MS);
+        await Promise.resolve();
+      });
+      expect(getFinalCheck).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("final-check-result")).toHaveTextContent(
+        "Status: running"
+      );
+
+      // Second poll: transitions to done and refreshes overview
+      await act(async () => {
+        vi.advanceTimersByTime(FINAL_CHECK_POLL_MS);
+        await Promise.resolve();
+      });
+      expect(getFinalCheck).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("final-check-result")).toHaveTextContent(
+        "Status: done"
+      );
+      expect(screen.getByTestId("final-check-verdict")).toHaveTextContent(
+        "pass"
+      );
+      expect(listFinalChecks.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+      // Advancing further must not keep polling
+      await act(async () => {
+        vi.advanceTimersByTime(FINAL_CHECK_POLL_MS * 3);
+        await Promise.resolve();
+      });
+      expect(getFinalCheck).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling and shows error after repeated poll failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const getFinalCheck = vi
+        .fn()
+        .mockRejectedValue(new Error("Network down"));
+      const client = {
+        listFinalChecks: vi.fn().mockResolvedValue({
+          held_out: 36,
+          topics: 12,
+          held_out_by: "topic",
+          can_judge: true,
+          checks: [
+            {
+              id: "chk-past-run",
+              app_version_id: "ver-1",
+              created_at: "2026-12-27T10:00:00Z",
+              status: "running",
+              baseline_check_id: null,
+            },
+          ],
+        }),
+        listAppVersions: vi
+          .fn()
+          .mockResolvedValue([{ id: "ver-1", label: "v1", notes: "" }]),
+        runFinalCheck: vi.fn().mockResolvedValue({
+          id: "chk-fail-1",
+          status: "running",
+          verdict: null,
+        }),
+        getFinalCheck,
+      } as unknown as ApiClient;
+
+      render(
+        <FinalCheckPanel
+          client={client}
+          appId="app-1"
+          suiteId="suite-ho"
+          heldOutHint={36}
+        />
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Run final check" }).click();
+        await Promise.resolve();
+      });
+
+      for (let i = 0; i < 3; i += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(FINAL_CHECK_POLL_MS);
+          await Promise.resolve();
+        });
+      }
+
+      expect(getFinalCheck).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId("final-check-error")).toHaveTextContent(
+        /Polling stopped after 3 failed attempts/i
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
