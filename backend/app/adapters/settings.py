@@ -6,7 +6,7 @@ settings, so they must not hold a secret. The key comes from the environment onl
 
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator, model_validator,
@@ -24,6 +24,12 @@ RESPONSE_PARTS = {*DEFAULT_RESPONSE_MAP, "sources", "tool_calls"}
 
 PLACEHOLDERS = {"question": "message", "language": "language"}  # -> case_input key
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w*)\s*\}\}")
+# An item of a list in the body that stands for the earlier turns of a
+# conversation (T47). It becomes one {"role", "content"} entry per turn.
+HISTORY = "history"
+_HISTORY_ITEM = re.compile(r"\{\{\s*history\s*\}\}")
+NO_HISTORY = ("the suite has conversations, and the chatbot's message template has no {{history}} "
+              "item for the earlier turns, so they cannot be sent")
 MAX_BODY_CHARS = 20_000
 
 _HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}")
@@ -43,6 +49,29 @@ def _header_name(name: str) -> str:
     return name
 
 
+def _is_history(value: Any) -> bool:
+    return isinstance(value, str) and bool(_HISTORY_ITEM.fullmatch(value))
+
+
+def _misplaced_history(template: Any) -> bool:
+    if isinstance(template, str):
+        return bool(_HISTORY_ITEM.search(template))
+    if isinstance(template, dict):
+        return any(_misplaced_history(part) for pair in template.items() for part in pair)
+    if isinstance(template, list):
+        return any(_misplaced_history(value) for value in template if not _is_history(value))
+    return False
+
+
+def takes_history(template: Any) -> bool:
+    """Whether the body of a request has a place for earlier turns."""
+    if isinstance(template, dict):
+        return any(takes_history(value) for value in template.values())
+    if isinstance(template, list):
+        return any(_is_history(value) or takes_history(value) for value in template)
+    return False
+
+
 class Connection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -50,6 +79,11 @@ class Connection(BaseModel):
     body: dict[str, Any] | None = None
     request: dict[str, str] = DEFAULT_REQUEST_MAP
     response: dict[str, str] = DEFAULT_RESPONSE_MAP
+    # For a reply that is streamed (T48): where each piece of text is in an
+    # event, such as choices.0.delta.content. "close": the stream has no end
+    # marker, so its end is where the connection closes.
+    stream_path: str | None = Field(None, min_length=1, max_length=200)
+    stream_end: Literal["marker", "close"] = "marker"
     key_header: str = "Authorization"
     key_prefix: str = Field("Bearer", max_length=50)
     headers: dict[str, str] = Field({}, max_length=20)
@@ -67,8 +101,11 @@ class Connection(BaseModel):
         used = set(_PLACEHOLDER.findall(text))
         if len(text) > MAX_BODY_CHARS:
             raise ValueError(f"longer than {MAX_BODY_CHARS} characters")
-        if used - set(PLACEHOLDERS):
-            raise ValueError("the only placeholders are {{question}} and {{language}}")
+        if used - set(PLACEHOLDERS) - {HISTORY}:
+            raise ValueError("the only placeholders are {{question}}, {{language}} and {{history}}")
+        if _misplaced_history(body):
+            raise ValueError("{{history}} must be a whole item of a list, such as "
+                             '"messages": ["{{history}}", ...]')
         if "question" not in used:
             raise ValueError("it needs the placeholder {{question}}")
         return body
@@ -148,5 +185,11 @@ def filled(template: Any, case_input: dict) -> Any:
     if isinstance(template, dict):
         return {key: filled(value, case_input) for key, value in template.items()}
     if isinstance(template, list):
-        return [filled(value, case_input) for value in template]
+        items = []
+        for value in template:
+            if _is_history(value):  # sent as written: nothing in a turn is filled in
+                items.extend(case_input.get(HISTORY) or [])
+            else:
+                items.append(filled(value, case_input))
+        return items
     return template

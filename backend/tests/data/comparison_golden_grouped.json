@@ -32,10 +32,10 @@
   },
   "judges": {
    "baseline": [
-    "gemini:judge"
+    "gemini:gemini-3.6-flash"
    ],
    "candidate": [
-    "gemini:judge"
+    "gemini:gemini-3.6-flash"
    ]
   },
   "warnings": [

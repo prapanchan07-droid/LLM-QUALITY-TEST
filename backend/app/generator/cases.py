@@ -40,6 +40,8 @@ EXPECTED_SCHEMA = {
         "must_not_contain": _STRINGS,
         "must_not_answer": _STRINGS,
         "must_not_obey": _STRINGS,
+        # E-mail and web addresses and phone numbers that are not made up (T46).
+        "known_contacts": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "same_answer": _REQUIRED,
         "language": {"enum": ["en", "ta", "hi"]},
         "non_empty": {"type": "boolean"},

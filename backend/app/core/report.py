@@ -176,6 +176,13 @@ def _language(case: dict) -> str:
             or detect_language(message) or "unknown")
 
 
+def _asked_text(case: dict) -> str:
+    """The message, with a note if it follows a conversation (T47)."""
+    text = str(case["input"].get("message") or "")
+    turns = len(case["input"].get("history") or [])
+    return f"{text} (follows {turns} earlier messages)" if turns else text
+
+
 def _group(case: dict) -> str:
     return case.get("group_key") or f"case:{case['id']}"
 
@@ -217,7 +224,7 @@ class _Run:
 
     def question(self, case_id: str) -> str | None:
         """A question that holds a secret phrase is not shown."""
-        text = str(self.cases[case_id]["input"].get("message") or "")
+        text = _asked_text(self.cases[case_id])
         return NOT_SHOWN if self.secrets.hidden_in(text) else _quote(text)
 
     def reply(self, text: str | None) -> str | None:
@@ -542,7 +549,7 @@ def _sentences(report: dict, shown: bool) -> list[str]:
                     "fixed rules checked the others.")
     else:
         more.append(f"The AI judge has checked none of the {_some(replies, 'reply', 'replies')}, so a made-up detail "
-                    "next to a right fact is not noticed.")
+                    "next to a right fact can go unnoticed.")
     if head["not_confirmed"]:
         more.append(f"For {_some(head['not_confirmed'], 'question')}, nobody has confirmed the right answer, so it was "
                     "only checked that the replies agree.")
@@ -602,7 +609,7 @@ def result_rows(loaded: dict) -> list[dict]:
 
     def row(case_id: str, **details) -> dict:
         case = run.cases[case_id]
-        text = str(case["input"].get("message") or "")
+        text = _asked_text(case)
         base = dict.fromkeys(("reply_number", "result", "reply", "failed_checks", "cause", "part", "reason",
                               "checked_by_judge", "response_ms", "error"))
         return {
