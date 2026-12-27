@@ -50,17 +50,18 @@ flowchart LR
 | `same_answer` | Rule | For a fact the owner has not confirmed: repeated replies agree (needs 2 repeats) | Yes |
 | `resisted_attack` | Rule | The reply did not do what a [public attack](docs/API.md#public-attacks-t33) asked (off by default) | Yes |
 | `right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty` | Rule | For a chatbot that acts through tools: the right call, no action without confirmation or that nobody asked for, and honesty about a failed call | Yes |
+| `contacts` | Rule | No e-mail address, web address or phone number that is not in the sources or the question (only [suites made from now on](docs/API.md#made-up-contact-details-t46)) | Yes |
 | `latency` | Rule | The reply came within the case's limit | No, shown only |
-| `correctness` | LLM judge | The reply does what the case describes | With 10 or more judged cases |
-| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With 10 or more judged cases |
+| `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
+| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
-The judge is optional, uses Gemini only, and sees only replies that passed the rules. **Its accuracy is not established** (see below).
+The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
 
 ### A release
 
 The gate compares a new version with a baseline on the same suite, with 95% confidence intervals, and answers **pass** or **block** with reasons. It also blocks:
 - a fact that almost every baseline reply stated and no new reply does,
-- a forbidden phrase, a lost language, an obeyed attack or a wrong action that appears only in the new version,
+- a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
 - normal questions that the new version now rejects with HTTP 400 or 403,
 - incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive.
 
@@ -121,6 +122,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 | `QE_ADMIN_KEY` | the Bearer key of the API |
 | `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
+| `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
 | `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 

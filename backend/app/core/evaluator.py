@@ -49,18 +49,24 @@ def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeIte
 
 
 def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
-                shown: bool = True) -> list[Score]:
+                shown: bool = True, sources: str | None = None) -> list[Score]:
     """`calls` and `shown`: the tool calls of the reply, for a case with expected
-    ones (app/packs/agent.py)."""
+    ones (app/packs/agent.py). `sources`: where the retrieved text is."""
     kind = classify_error(result["error"])
     if kind in UNSCORED:
         return []
     if kind in AGAINST_APP:
         return [Score("availability", False, result["error"])]
     reply = (result["response"] or {}).get("text", "")
+    seen = ""
+    if "known_contacts" in (case.get("expected") or {}):
+        chunks, _ = sources_in(result["response"] or {}, sources)
+        asked = case.get("input") or {}
+        earlier = [str(turn.get("content", "")) for turn in asked.get("history") or []]
+        seen = "\n".join([str(asked.get("message", "")), *earlier, *source_texts(chunks)])
     return [
         Score("availability", True, "the app answered"),
-        *check(case.get("expected"), reply, result["latency_ms"]),
+        *check(case.get("expected"), reply, result["latency_ms"], seen),
         *check_tools(case.get("expected") or {}, reply or "", calls, shown),
     ]
 
@@ -71,10 +77,12 @@ def evaluate_run(
     client: LLMClient | None = None,
     use_judge: bool = False,
     variant: str | None = None,
+    judge_by: str | None = None,
 ) -> int:
     """Score every result and replace the run's scores. Returns the row count.
 
     `use_judge` sends replies to an external LLM: only with the owner's permission.
+    `judge_by` names another judge than the default one, which needs its own.
 
     Progress is recorded on the run. Only the exception type is stored or
     logged, because a message could hold a URL or a key.
@@ -87,7 +95,7 @@ def evaluate_run(
     try:
         repo.set_evaluation(run_id, "running")
         with working_on(repo, "evaluation", run_id):
-            count = _score_run(repo, run, client, use_judge, variant)
+            count = _score_run(repo, run, client, use_judge, variant, judge_by)
         repo.set_evaluation(run_id, "done")
     except Exception as exc:
         logger.error("evaluation of run %s failed: %s", run_id, type(exc).__name__)
@@ -119,10 +127,12 @@ def _score_run(
     client: LLMClient | None,
     use_judge: bool,
     variant: str | None,
+    judge_by: str | None,
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"], held_out=is_final(run))}
-    sources = _response_path(repo, run, "sources") if use_judge else None
+    wants_sources = use_judge or any("known_contacts" in (c.get("expected") or {}) for c in cases.values())
+    sources = _response_path(repo, run, "sources") if wants_sources else None
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
@@ -137,7 +147,7 @@ def _score_run(
     shown = any(found is not None for found in calls.values())
     for result in results:
         case = cases[str(result["test_case_id"])]
-        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown)
+        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown, sources)
         scores[str(result["id"])] = rule_scores
         answered = classify_error(result["error"]) is None
         if answered and (case.get("expected") or {}).get("same_answer"):
@@ -162,7 +172,7 @@ def _score_run(
         if client is None:
             client = get_client()
             client.budget.reset_run()  # one evaluation is one budget "run"
-        for key, judged in judge(client, pending, variant).items():
+        for key, judged in judge(client, pending, variant, judge_by).items():
             scores[key].extend(judged)
 
     rows = [

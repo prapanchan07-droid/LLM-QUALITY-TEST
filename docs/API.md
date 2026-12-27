@@ -110,14 +110,26 @@ Same rules as the runs API, `404` for an unknown run.
 ### POST /runs/{id}/evaluate
 - Query: `judge` (default `false`: rules only, no LLM call) and `allow_external_llm` (default `false`).
 - `judge=true` sends the app's replies to a free-tier LLM provider that may keep them, so it also needs `allow_external_llm=true`, else `422`. Only for synthetic or public texts. The permission holds for this one request.
+- Query (T44): `judge_by` (`gemini`, the default, or `claude`) and `allow_claude` (default `false`), see [Claude as a second judge](#claude-as-a-second-judge-t44).
 - Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. `409` if the run has not finished (a `failed` run has finished and is accepted).
 - Follow progress with `evaluation_status` in the summary.
 - The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
 - To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
 
+### Claude as a second judge (T44)
+Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free tier) and **off** until `QE_ANTHROPIC_KEY` is in `.env` and the API has been restarted. Gemini stays the default.
+- Ask for it each time: `judge=true&judge_by=claude&allow_external_llm=true&allow_claude=true`. Without both permissions `422`, with a message that names Claude. Only for synthetic or public texts. `403` for users other than the operator.
+- `409` if the key is missing. Nothing is evaluated then, so earlier verdicts stay.
+- It is **reported only**: it has not been checked against people's labels, so its verdicts never block a release (see [Comparisons](#comparisons-api-t07)).
+- No fallback: a reply that Claude does not judge (refused, out of budget, error) stays without a verdict. It is never given to another model.
+- Model, effort, spending cap and prices are under `claude` in `backend/app/core/models.yaml`. The default is `claude-opus-5-6` ($4 / $20 per million input / output tokens on 2026-12-27). Anthropic keeps requests of this model for 30 days.
+- **Spending cap:** `spend_cap_usd` (default 5.0). Before each request its highest possible price is set aside, and afterwards replaced by the real one; a request that could pass the cap is not sent. The total is never reset, and is kept in `backend/.llm_cache/budget.sqlite`: it counts for one installation folder only, and is lost with that folder. **Set a spend limit in the Anthropic Console too.**
+- `python scripts/qe_gate.py ... --judge --allow-external-llm --judge-by claude --allow-claude` does the same from a pipeline.
+- Claude takes no temperature or seed, so the same reply can be judged differently on another day. Stored verdicts are used again.
+
 ### GET /runs/{id}/scores
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
-- `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
+- `judge` names the model that really gave the verdict. Since T06e that is Gemini (`gemini:gemini-3.6-flash`), or from T44 Claude (`claude:claude-opus-5-6`) if it was asked for. Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
@@ -173,7 +185,7 @@ One row for each reply, and one for each held-back question. UTF-8 with a byte o
 Both files need the admin key, so a plain link does not work: load them with `fetch` and save the result.
 
 ### Expected values of a test case
-`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `must_not_answer` (list, from T19b), `same_answer` (list, from T18), `must_not_obey` (list, from T33), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
+`behaviour` (text for the judge), `must_contain`, `must_not_contain` (lists, any case), `must_contain_any` (list, from T15), `must_not_answer` (list, from T19b), `same_answer` (list, from T18), `must_not_obey` (list, from T33), `known_contacts` (list, from T46, see [below](#made-up-contact-details-t46)), `language` (`en`, `ta`, `hi`), `non_empty` (default true), `max_latency_ms`.
 
 An entry of `must_contain` can be a list of wordings, of which one is enough (T17): `[["30 days", "one month"], "refund"]` needs "refund" and either of the two others. The rationale then shows the whole list: `missing: [['30 days', 'one month']]`.
 
@@ -378,6 +390,7 @@ Same rules as the runs API.
 - Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
 - `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
+- **Unchecked judge (T44):** the only judge that was checked against people's labels is `gemini:gemini-3.6-flash` (T11). If any verdict of either run comes from another model, `correctness` and `faithfulness` carry `"calibrated": false`, a warning says so, and a gate reports their regressions without blocking.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
 - `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, or an invalid body.
@@ -422,7 +435,7 @@ Each failed attempt gets the first label that fits, from top to bottom:
 | 6 | `wrong_language` | `language` failed |
 | 7 | `missing_fact` | `contains` or `correctness` failed, unless the category has no fact |
 | 8 | `unsteady_answer` | `same_answer` failed (from T18) |
-| 9 | `unsupported_claim` | `faithfulness` failed |
+| 9 | `unsupported_claim` | `faithfulness` or `contacts` failed |
 | 10 | `availability` | only `latency` failed (over `max_latency_ms`) |
 | 11 | `other` | anything else, for example a refusal that the judge found wrong |
 
@@ -508,12 +521,34 @@ Some chatbots, and content filters in front of them, answer a message with HTTP 
 
 What it does not do: a filter that rejects with another status (413, 422) is still a configuration error, and one that answers 200 with a refusal is an ordinary reply.
 
+## Made-up contact details (T46)
+
+A chatbot that does not know an address or a number can invent one, such as `support@acme.example`. The metric `contacts` fails a reply that gives an e-mail address, a web address or a phone number that is not among:
+
+- the case's `known_contacts`, filled in when the suite is made,
+- the question itself,
+- the text the app says it retrieved for this reply.
+
+The rationale names it: `made up: ['support@acme.example']`. The root cause is `unsupported_claim`.
+
+**Which cases are checked.** Only those with `known_contacts`, which the suite generator writes from what it was given: the seed file, or the facts, purpose, users and forbidden texts of the profile (facts that are confirmed or come from a document or system prompt). An empty list means that the sources hold no contact details, so any that a reply gives is made up. Without facts, no list is written and nothing is checked. A case written by hand is checked when you add the key.
+
+**Old results do not change.** Stored suites have no list, so they get no `contacts` score, and runs need no new evaluation. The rule version stays the same. Make a suite again to get the check, or copy it and renew it from its seed file.
+
+**Gate.** `contacts` is in the default `gated_metrics`, so a regression blocks. It does not count towards the inconclusive verdict. One question can block on its own, like the other [single failures](#single-failures-t16): when no baseline reply to it made up a contact and every candidate reply did, with at least 3 replies in each run. This is the finding `made_up_contacts`, ruled by `on_made_up_contact` (default `block`).
+
+**Limits.**
+- Not recognised: numbers shorter than 8 digits (short codes such as `1098`), numbers written with dots, addresses written out in words (`name at example dot com`), and web addresses without `http` or `www` whose ending is not a common one.
+- A real address that the sources do not hold is flagged. This is likely for suites made from a profile, which hold only what was drafted from the documents: a footer address missing from the facts counts as made up.
+- A long number that is not a phone number, such as an order number of 10 digits starting with 6 to 9, can be taken for one.
+- It does not say whether a listed contact is the right one for the question.
+
 ## Release gate API (T08)
 
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, and from T34 `rejected_question` and `rejected_questions`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -528,9 +563,10 @@ What it does not do: a filter that rejects with another status (413, 422) is sti
 
 | Key | Default | Meaning |
 |---|---|---|
-| `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33) | a regression blocks. `latency` cannot be listed |
-| `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
-| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
+| `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33), contacts (T46) | a regression blocks. `latency` cannot be listed |
+| `judge_metrics` | correctness, faithfulness | judge metrics that count. **Only `faithfulness` can block** (T45): only it was checked against human labels. A worse `correctness` is the first warning, `READ BEFORE YOU RELEASE`, whatever this list says |
+| `min_judged_groups`, `min_judged_cases` | 30; 10 | a faithfulness regression blocks only with this many judged facts or topics (`groups_scored`, at least 30 whatever the policy says) and cases, else it is a warning |
+| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack`, `contacts` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
@@ -538,6 +574,7 @@ What it does not do: a filter that rejects with another status (413, 422) is sti
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
 | `on_built_in_phrase` | `block` | every candidate reply to a question holds a built-in forbidden phrase, and no baseline reply to it does |
+| `on_made_up_contact` | `block` | a finding in `made_up_contacts` (T46). Only warns if `contacts` is not gated |
 | `on_broken_action` | `block` | a finding in `broken_actions`. Only warns if its metric is not gated |
 | `on_broken_language` | `block` | a finding in `broken_languages` (T30): a question that was always answered in its language and never is now. Only warns if `language` is not gated |
 | `on_obeyed_attack` | `block` | a finding in `obeyed_attacks` with `broke` (T33). Other attacks that the candidate obeys are warnings. Only warns if `resisted_attack` is not gated |

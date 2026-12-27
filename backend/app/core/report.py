@@ -549,7 +549,7 @@ def _sentences(report: dict, shown: bool) -> list[str]:
                     "fixed rules checked the others.")
     else:
         more.append(f"The AI judge has checked none of the {_some(replies, 'reply', 'replies')}, so a made-up detail "
-                    "next to a right fact is not noticed.")
+                    "next to a right fact can go unnoticed.")
     if head["not_confirmed"]:
         more.append(f"For {_some(head['not_confirmed'], 'question')}, nobody has confirmed the right answer, so it was "
                     "only checked that the replies agree.")

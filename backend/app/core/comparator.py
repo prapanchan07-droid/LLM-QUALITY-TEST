@@ -24,6 +24,7 @@ from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
+from app.judge.llm_judge import CALIBRATED
 from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
 
 RESAMPLES = 10_000
@@ -393,6 +394,13 @@ def compare_runs(
                 metrics[name].update(verdict="inconclusive", note="judged by different models")
     elif bool(base["judges"]) != bool(cand["judges"]):
         warnings.append("only one run has judge verdicts")
+    unchecked = sorted({*base["judges"], *cand["judges"]} - set(CALIBRATED))
+    if unchecked and any(name in metrics for name in JUDGE_METRICS):
+        for name in JUDGE_METRICS:
+            if name in metrics:
+                metrics[name]["calibrated"] = False  # the gate only reports it
+        warnings.append(f"the judge ({', '.join(unchecked)}) has not been checked against human labels, "
+                        "so the judge metrics are reported and do not block")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
     if any(unjudged.values()):
         counts = ", ".join(f"{count} in the {name}" for name, count in unjudged.items())

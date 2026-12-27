@@ -253,6 +253,7 @@ AI_REQUESTS = [
     ("/runs/{run_id}/evaluate?judge=true&allow_external_llm=true", None),
     ("/runs/{run_id}/evaluate?judge=1", None),
     ("/runs/{run_id}/evaluate?allow_external_llm=yes", None),
+    ("/runs/{run_id}/evaluate?allow_claude=true", None),
     ("/runs/{run_id}/evaluate?judge=false&judge=true", None),
     ("/apps/{app_id}/generate-suite", {"allow_external_llm": True}),
     ("/apps/{app_id}/generate-suite", {"allow_external_llm": "on"}),

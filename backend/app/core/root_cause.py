@@ -117,7 +117,7 @@ def attempt_cause(error: str | None, failed: set[str], category: str | None,
         return "missing_fact"
     if "same_answer" in failed:
         return "unsteady_answer"
-    if "faithfulness" in failed:
+    if failed & {"faithfulness", "contacts"}:  # a claim or a contact that nothing supports
         return "unsupported_claim"
     return "availability" if failed == {"latency"} else "other"
 
