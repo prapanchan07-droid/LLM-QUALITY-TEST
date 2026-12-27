@@ -146,7 +146,9 @@ def _groups(metric: dict) -> int:
 
 def judge_can_block(name: str, metric: dict, policy: dict) -> bool:
     """Whether a regression of this judge metric blocks."""
-    return (name == BLOCKING_JUDGE and name in policy["judge_metrics"]
+    # `calibrated` is False for a judge that was not checked against people, and
+    # is missing for a checked one and in older comparisons.
+    return (name == BLOCKING_JUDGE and name in policy["judge_metrics"] and metric.get("calibrated", True)
             and metric["cases_scored"] >= policy["min_judged_cases"]
             and _groups(metric) >= policy.get("min_judged_groups", MIN_JUDGED_GROUPS))
 

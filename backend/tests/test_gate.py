@@ -18,7 +18,9 @@ from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
 from app.gate import gate as gate_module
-from app.gate.gate import DEFAULT_POLICY, FEW_STEADY, GateError, evaluate, make_policy
+from app.gate.gate import (
+    DEFAULT_POLICY, FEW_STEADY, GateError, evaluate, judge_can_block, make_policy,
+)
 from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
@@ -469,3 +471,9 @@ def test_the_cli_judges_only_with_permission(capsys):
         cli.main([*args, "--judge"])
     assert stopped.value.code == 2 and "--allow-external-llm" in capsys.readouterr().err
     assert cli.parse([*args, "--judge", "--allow-external-llm"]).allow_external_llm
+
+
+def test_a_judge_marked_as_not_calibrated_never_blocks():
+    metric = {"cases_scored": 100, "groups_scored": 100}
+    assert judge_can_block("faithfulness", metric, DEFAULT_POLICY)
+    assert not judge_can_block("faithfulness", {**metric, "calibrated": False}, DEFAULT_POLICY)
