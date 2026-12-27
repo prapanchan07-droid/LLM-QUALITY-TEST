@@ -34,7 +34,7 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.report import build_report, result_rows
-from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyRuns
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyGenerations, TooManyRuns
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
@@ -560,6 +560,36 @@ def test_generated_suite_cases_and_metadata(repo):
     assert cases[1]["suspect_reason"] == "contains: missing"
 
 
+def test_held_out_cases_and_final_checks_are_left_out(repo):
+    app = an_app(repo, 0)
+    version = repo.create_version(app, "v1", None)
+    case = lambda message, held: {"category": "c", "input": {"message": message, "language": "en"},
+                                  "expected": {"held_out": True} if held else {}, "excluded": held}
+    suite = repo.create_suite(app, "s", "generated", [case("seen", False), case("hidden", True),
+                                                      {**case("suspect", False), "excluded": True}])
+    messages = lambda cases: sorted(c["input"]["message"] for c in cases)
+    assert messages(repo.list_cases(suite)) == ["seen", "suspect"]
+    assert messages(repo.list_cases(suite, held_out=True)) == ["hidden"]
+    assert len(repo.list_cases(suite, held_out=None)) == 3
+    for excluded, expected in ((None, ["seen", "suspect"]), (True, ["suspect"]), (False, ["seen"])):
+        total, rows = repo.page_cases(suite, excluded, 10, 0)
+        assert (total, messages(rows)) == (len(expected), expected)
+    (listed,) = repo.list_suites(app)
+    assert (listed["included"], listed["excluded"], listed["held_out"]) == (1, 1, 1)
+    hidden = repo.list_cases(suite, held_out=True)[0]["id"]
+    assert repo.set_question_wrong(suite, hidden, True) is None
+
+    fields = {"app_version_id": version, "suite_id": suite, "status": "completed"}
+    plain = repo.create_run({**fields, "config": {"repeats": 1}})
+    no_config = repo.create_run(fields)
+    final = repo.create_run({**fields, "config": {"repeats": 1, "final_check": {"baseline": None, "policy": {}}}})
+    assert {r["id"] for r in repo.list_runs(suite_id=suite)} == {plain, no_config}
+    assert [r["id"] for r in repo.list_runs(suite_id=suite, final=True)] == [final]
+    assert len(repo.load_runs([plain])["cases"][suite]) == 2
+    assert [c["id"] for c in repo.load_runs([final])["cases"][suite]] == [hidden]
+    assert messages(repo.load_report(plain)["cases"]) == ["seen", "suspect"]
+
+
 def test_group_keys_are_stored_and_backfilled(repo, admin):
     app, _, _ = setup(repo)
     suite = repo.create_suite(app, "old-generated", "generated", [
@@ -1038,6 +1068,32 @@ def test_a_report_from_the_database(repo):
     assert repo.load_report(str(uuid.uuid4())) is None
 
 
+def test_corrections_and_a_database_without_them(repo, admin):
+    app = an_app(repo, 0)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "s", "base", [
+        {"category": "c", "input": {"message": "q", "language": "en"}, "expected": {}}])
+    run = repo.create_run({"app_version_id": version, "suite_id": suite, "status": "completed",
+                           "config": {"repeats": 1}})
+    result = repo.add_result({"run_id": run, "test_case_id": repo.list_cases(suite)[0]["id"],
+                              "repeat_index": 0, "response": {"text": "a"}})
+    row = {"result_id": result, "metric": "correctness", "reason": "it is right", "judge": "model-x",
+           "judge_passed": False, "judge_rationale": "no"}
+    assert repo.list_corrections(run) == []
+    assert repo.set_correction(row) and repo.set_correction({**row, "reason": "still right"})
+    (stored,) = repo.list_corrections(run)
+    assert (stored["result_id"], stored["reason"], stored["judge_passed"]) == (result, "still right", False)
+    assert repo.delete_correction(result, "correctness") and not repo.delete_correction(result, "correctness")
+
+    admin.execute("alter table judge_corrections rename to judge_corrections_away")
+    try:  # as before migration 016
+        assert repo.list_corrections(run) is None
+        assert repo.set_correction(row) is False and repo.delete_correction(result, "correctness") is False
+        assert repo.list_scores(run) == []
+    finally:
+        admin.execute("alter table judge_corrections_away rename to judge_corrections")
+
+
 def test_owners_and_what_a_list_shows(repo):
     anna, ben = str(uuid.uuid4()), str(uuid.uuid4())
     made = {}
@@ -1156,3 +1212,30 @@ def test_no_more_runs_at_once_than_allowed(repo):
     assert repo.get_run(done)["status"] == "completed"
     repo.set_run_status(third, "failed", "x")
     assert repo.restart_run(done, owner_id=owner, max_active=2)
+
+
+def test_no_more_suites_are_made_at_once_than_allowed(repo):
+    def make(app, owner):
+        try:
+            return repo.create_suite(app, "s", "generated", [], owner_id=owner, max_generating=1)
+        except TooManyGenerations:
+            return None
+
+    with ThreadPoolExecutor(6) as pool:
+        for _ in range(8):  # all six at the same moment: more than once, to meet
+            owner, ready = str(uuid.uuid4()), threading.Barrier(6)
+            apps = apps_of(repo, owner, 6)
+
+            def together(app):
+                ready.wait(20)
+                return make(app, owner)
+
+            made = [suite for suite in pool.map(together, apps) if suite]
+            assert len(made) == 1
+    assert repo.get_suite(made[0])["generation_status"] == "running"
+    assert ("generation", made[0]) in {(j["kind"], str(j["target_id"])) for j in repo.list_jobs()}
+    assert make(apps[0], owner) is None
+    assert sum(len(repo.list_suites(app)) for app in apps) == 1  # nothing left behind
+    repo.set_suite_generation(made[0], "done")
+    assert make(apps[1], owner)
+    assert make(apps_of(repo, str(uuid.uuid4()), 1)[0], str(uuid.uuid4()))  # others are not held up

@@ -9,11 +9,12 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
-from psycopg.errors import UniqueViolation
+from psycopg.errors import UndefinedTable, UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
 
+from app.core.marks import is_final, is_held_out
 from app.core.root_cause import ON_SOURCES
 from app.db import connection
 
@@ -27,6 +28,10 @@ class DuplicateError(Exception):
 
 class TooManyRuns(ValueError):
     """The owner has as many runs going as is allowed."""
+
+
+class TooManyGenerations(ValueError):
+    """The owner has as many suites being made as is allowed."""
 
 
 @dataclass(frozen=True)
@@ -94,13 +99,14 @@ class Repository(Protocol):
     def list_versions(self, app_id: str) -> list[dict]: ...
     def get_version(self, version_id: str) -> dict | None: ...
     def find_version(self, app_id: str, label: str) -> dict | None: ...
-    def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict]) -> str: ...
+    def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict],
+                     owner_id: str | None = None, max_generating: int | None = None) -> str: ...
     def get_suite(self, suite_id: str) -> dict | None: ...
     def find_suite(self, app_id: str, name: str) -> dict | None: ...
     def list_suites(self, app_id: str) -> list[dict]: ...
     def page_cases(self, suite_id: str, excluded: bool | None, limit: int,
                    offset: int) -> tuple[int, list[dict]]: ...
-    def list_cases(self, suite_id: str) -> list[dict]: ...
+    def list_cases(self, suite_id: str, held_out: bool | None = False) -> list[dict]: ...
     def create_run(self, fields: dict, owner_id: str | None = None,
                    max_active: int | None = None) -> str: ...
     def set_run_status(self, run_id: str, status: str, error: str | None = None,
@@ -113,7 +119,7 @@ class Repository(Protocol):
     def stored_attempts(self, run_id: str) -> set[tuple[str, int]]: ...
     def list_results(self, run_id: str) -> list[dict]: ...
     def list_runs(self, suite_id: str | None = None, limit: int | None = None,
-                  scope: Scope | None = None) -> list[dict]: ...
+                  scope: Scope | None = None, final: bool = False) -> list[dict]: ...
     def count_results(self, run_ids: list[str]) -> dict[str, dict]: ...
     def load_runs(self, run_ids: list[str]) -> dict: ...
     def load_report(self, run_id: str) -> dict | None: ...
@@ -125,6 +131,9 @@ class Repository(Protocol):
     def set_question_wrong(self, suite_id: str, case_id: str, wrong: bool) -> dict | None: ...
     def replace_scores(self, run_id: str, rows: list[dict]) -> None: ...
     def list_scores(self, run_id: str) -> list[dict]: ...
+    def list_corrections(self, run_id: str) -> list[dict] | None: ...
+    def set_correction(self, fields: dict) -> bool: ...
+    def delete_correction(self, result_id: str, metric: str) -> bool: ...
     def create_comparison(self, report: dict, rows: list[dict]) -> dict: ...
     def get_comparison(self, comparison_id: str) -> dict | None: ...
     def list_comparisons(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
@@ -226,6 +235,17 @@ def _require_room(conn, owner_id: str, max_active: int, run_id: str) -> None:
                           "Wait until one of them has finished")
 
 
+def _require_free_generator(conn, owner_id: str, max_generating: int) -> None:
+    """Raises TooManyGenerations."""
+    going = conn.execute(
+        "select count(*) from test_suites s join apps a on a.id = s.app_id "
+        "where a.owner_id = %s and s.generation_status = 'running'", (owner_id,)).fetchone()[0]
+    if going >= max_generating:
+        raise TooManyGenerations(
+            f"you have {going} test suite{'s' if going > 1 else ''} being made, and at most "
+            f"{max_generating} may be made at once. Wait until that has finished")
+
+
 def _results(rationale: str, more: str = "") -> str:
     """The results of runs with their scores. `sources` is the text that the app had
     retrieved, only where a check failed that depends on it. Where the text is in a
@@ -265,6 +285,8 @@ _FAILED_RATIONALES = "case when s.metric = 'same_answer' or not s.passed then s.
 _ONE_COMPARISON = (f"select c.*, {_NAMES} from comparison_reports c"
                    + _named("c.run_a_id", "c.run_b_id") + "where c.id = %s")
 
+
+_NOT_HELD_OUT = "expected->>'held_out' is null"
 
 _CASE_COLUMNS = ("id, category, group_key, input, expected, excluded, suspect_reason, suspect_reply, "
                  "suspect_part, question_wrong")
@@ -462,14 +484,24 @@ class PostgresRepository:
             "select * from app_versions where app_id = %s and label = %s", (app_id, label)
         )
 
-    def create_suite(self, app_id, name, pack, cases):
-        """The suite and its cases are written in one transaction."""
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
+        """The suite and its cases are written in one transaction.
+        With `owner_id` the suite starts as being made: TooManyGenerations if
+        `max_generating` suites of the owner are being made already."""
         with connection() as conn, conn.transaction():
+            if owner_id is not None:
+                _wait_for_owner(conn, owner_id)
+                _require_free_generator(conn, owner_id, max_generating)
             suite_id = self._insert(
                 "test_suites", {"app_id": app_id, "name": name, "pack": pack}, conn
             )
             for case in cases:
                 self._insert("test_cases", {"suite_id": suite_id, **case}, conn)
+            if owner_id is not None:  # in the same transaction, so the next one counts it
+                conn.execute(
+                    f"{_JOB_STARTS}update test_suites set generation_status = 'running' where id = %s",
+                    ("generation", suite_id, suite_id),
+                )
         return suite_id
 
     def get_suite(self, suite_id):
@@ -483,11 +515,13 @@ class PostgresRepository:
         )
 
     def list_suites(self, app_id):
-        """Newest first, with the number of cases that run and that are held back."""
+        """Newest first, with the number of cases that run, that are held back
+        and that are held out for the final check."""
         return self._all(
             "select s.id, s.name, s.created_at, s.generation_status, "
             "count(c.id) filter (where not c.excluded) as included, "
-            "count(c.id) filter (where c.excluded) as excluded "
+            "count(c.id) filter (where c.excluded and c.expected->>'held_out' is null) "
+            "as excluded, count(c.id) filter (where c.expected->>'held_out' is not null) as held_out "
             "from test_suites s left join test_cases c on c.suite_id = s.id "
             "where s.app_id = %s group by s.id order by s.created_at desc, s.id desc",
             (app_id,),
@@ -496,7 +530,7 @@ class PostgresRepository:
     @_retry_dropped
     def page_cases(self, suite_id, excluded, limit, offset):
         """(how many match, the page). `excluded` None means both kinds."""
-        where, params = "suite_id = %s", (suite_id,)
+        where, params = f"suite_id = %s and {_NOT_HELD_OUT}", (suite_id,)
         if excluded is not None:
             where, params = where + " and excluded = %s", (suite_id, excluded)
         with connection() as conn, conn.pipeline():  # one round trip
@@ -510,11 +544,14 @@ class PostgresRepository:
             )
             return total.fetchone()[0], [_plain(row) for row in page.fetchall()]
 
-    def list_cases(self, suite_id):
-        return self._all(
+    def list_cases(self, suite_id, held_out=False):
+        """Without the questions held out for the final check. `held_out` True:
+        only those. None: all."""
+        rows = self._all(
             "select * from test_cases where suite_id = %s order by created_at, id",
             (suite_id,),
         )
+        return [c for c in rows if held_out is None or is_held_out(c) == held_out]
 
     def create_run(self, fields, owner_id=None, max_active=None):
         """With `owner_id`: TooManyRuns if `max_active` runs of the owner are going."""
@@ -621,15 +658,16 @@ class PostgresRepository:
             (run_id,),
         )
 
-    def list_runs(self, suite_id=None, limit=None, scope=None):
-        """Newest first. `limit null` in Postgres means no limit."""
-        conditions, params = [], ()
+    def list_runs(self, suite_id=None, limit=None, scope=None, final=False):
+        """Newest first. `limit null` in Postgres means no limit. `final`: the
+        runs of final checks, which no other list shows."""
+        conditions, params = [f"r.config->'final_check' is {'not ' if final else ''}null"], ()
         if suite_id:
-            conditions, params = ["r.suite_id = %s"], (suite_id,)
+            conditions, params = [*conditions, "r.suite_id = %s"], (suite_id,)
         if scope:
             condition, more = scope.where("a.owner_id")
             conditions, params = [*conditions, condition], (*params, *more)
-        where = f"where {' and '.join(conditions)}" if conditions else ""
+        where = f"where {' and '.join(conditions)}"
         return self._all(
             f"{_RUNS.format(_LISTED)}{where} order by r.created_at desc, r.id desc limit %s",
             (*params, limit),
@@ -668,8 +706,10 @@ class PostgresRepository:
         loaded = {"runs": {}, "cases": {}, "results": {i: [] for i in ids}}
         for run in map(_plain, runs):
             loaded["runs"][run["id"]] = run
+        final = {run["suite_id"] for run in loaded["runs"].values() if is_final(run)}
         for case in map(_plain, cases):
-            loaded["cases"].setdefault(case["suite_id"], []).append(case)
+            if is_held_out(case) == (case["suite_id"] in final):
+                loaded["cases"].setdefault(case["suite_id"], []).append(case)
         for result in map(self._result, results):
             loaded["results"][result["run_id"]].append(result)
         return loaded
@@ -692,7 +732,8 @@ class PostgresRepository:
                 "join runs r on r.app_version_id = v.id where r.id = %s", (run_id,))
             cursors[2].execute(
                 f"select {_CASE_COLUMNS} from test_cases "
-                "where suite_id = (select suite_id from runs where id = %s) order by created_at, id", (run_id,))
+                f"where suite_id = (select suite_id from runs where id = %s) and {_NOT_HELD_OUT} "
+                "order by created_at, id", (run_id,))
             cursors[3].execute(_results(_FAILED_RATIONALES, ", r.response->>'text' as reply"),
                                {"runs": [run_id], "on_sources": list(ON_SOURCES)})
             cursors[4].execute(
@@ -755,6 +796,7 @@ class PostgresRepository:
         with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             return _plain(cur.execute(
                 "update test_cases set question_wrong = %s where id = %s and suite_id = %s and excluded "
+                f"and {_NOT_HELD_OUT} "
                 f"returning {_CASE_COLUMNS}", (wrong, case_id, suite_id)).fetchone())
 
     @_retry_dropped
@@ -785,6 +827,42 @@ class PostgresRepository:
             "where r.run_id = %s order by r.test_case_id, r.repeat_index, s.metric",
             (run_id,),
         )
+
+    # The table is that of migration 016: without it only these three say so.
+
+    def list_corrections(self, run_id):
+        """None: corrections are not available."""
+        try:
+            return self._all(
+                "select c.* from judge_corrections c join results r on r.id = c.result_id "
+                "where r.run_id = %s order by c.created_at, c.result_id, c.metric", (run_id,))
+        except UndefinedTable:
+            return None
+
+    @_retry_dropped
+    def set_correction(self, fields):
+        """One per result and metric: marking again replaces it. False: not available."""
+        columns = ("result_id", "metric", "reason", "judge", "judge_passed", "judge_rationale")
+        changed = ", ".join(f"{c} = excluded.{c}" for c in columns[2:])
+        try:
+            with connection() as conn:
+                conn.execute(
+                    f"insert into judge_corrections ({', '.join(columns)}) values ({', '.join(['%s'] * len(columns))}) "
+                    f"on conflict (result_id, metric) do update set {changed}, created_at = now()",
+                    tuple(fields[c] for c in columns))
+        except UndefinedTable:
+            return False
+        return True
+
+    @_retry_dropped
+    def delete_correction(self, result_id, metric):
+        """False: there was none."""
+        try:
+            with connection() as conn:
+                return conn.execute("delete from judge_corrections where result_id = %s and metric = %s",
+                                    (result_id, metric)).rowcount > 0
+        except UndefinedTable:
+            return False
 
     @staticmethod
     def _comparison(row: dict) -> dict:

@@ -71,27 +71,30 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **App profile:** what the chatbot is for and what it must know, drafted from documents or by asking the chatbot, and confirmed by a person.
 - **Quality report** for one version: how often each question was right, by language and kind, the weakest facts, leaks, errors and the part of the app to look at. HTML and CSV export.
 - **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply, with a connection test, a message estimate and a daily message limit.
+- **Held-out questions** (backend only, no dashboard screen yet): a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
+- **Correcting the judge** (backend only, no dashboard screen yet): the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
 - **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases and Apps.
 - **Command line and GitHub Action:** `scripts/qe_gate.py` exits `0` pass, `1` block, `2` could not run.
 
 ## What it does not check yet
 
 **Not built**
-- Conversations of several turns, streamed replies, voice or audio.
+- Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), streamed replies, voice or audio.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
 - Red-teaming beyond a small fixed set of English attacks and injection templates.
-- Importing recorded question-and-answer files, correcting judge verdicts, judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
+- Importing recorded question-and-answer files, judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
 - A new kind of app needs code: only test cases load from configuration.
 
 **Not proven**
 - **The judge is not calibrated on `main`.** The calibration work is a draft pull request (#24).
 - **Sign-in and stored keys** were built and tested with test tokens and a temporary database, not yet against a real Supabase project.
-- **No real chatbot outside this computer** has been connected. The connection settings were tried with local stand-ins.
+- **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins.
 - **The GitHub Action** has only run against an API inside the same runner.
 - Several targets of the requirements are unmeasured ([docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)).
 
 **Know before you rely on a verdict**
 - **Rules check words and numbers, not meaning.** A limit ("up to 30 days") is not understood. A reply that denies the fact ("no 30-day return") is marked **needs review**: not counted as right, and the gate only warns. A right answer without the unit, or in words the unit tables lack, fails.
+- **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
 - **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
 - **Some single failures pass:** a fact that is wrong only sometimes, or one question that always times out. The single-fact rule needs 3 repeats.
 - **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time is blocked in 10% of gates. With under 10 cases per metric every result is inconclusive, which blocks by default ([numbers](docs/API.md#single-failures-t16)).
@@ -113,7 +116,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 | Variable | Needed for |
 |---|---|
-| `DATABASE_URL` | everything. Supabase: the transaction pooler, port `6543` |
+| `DATABASE_URL` | everything. Supabase: the session pooler, port `5432`. It takes at most 15 connections in all, and each backend process uses up to 5 |
 | `QE_ADMIN_KEY` | the Bearer key of the API |
 | `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
@@ -147,7 +150,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 `python scripts/doctor.py` checks the settings without printing any value.
 
-**Sign-in (optional).** Without it the API serves its own computer only. With Supabase sign-in each app has one owner and other users see only their own: turn off new sign-ups in Supabase and invite users there, apply migration 014 before setting `QE_SUPABASE_URL` and `QE_OPERATOR_ID`, and give the dashboard `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Other users get no AI features and are limited in addresses and messages ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)). Hosting is not set up: the API allows browser requests from `localhost:5173` only.
+**Sign-in (optional).** Without it the API serves its own computer only. With Supabase sign-in each app has one owner and other users see only their own: turn off new sign-ups in Supabase and invite users there, apply migration 014 before setting `QE_SUPABASE_URL` and `QE_OPERATOR_ID`, and give the dashboard `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Other users get no AI features and are limited in addresses, messages, and runs and suites at once ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)). Hosting is not set up: the API allows browser requests from `localhost:5173` only.
 
 ## Connect your own chatbot
 
@@ -156,7 +159,7 @@ Use a test version of the chatbot and a test key, never production. Each questio
 1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. No page or API reply shows it. (With `QE_MASTER_KEY` set and migration 015 applied, a key can instead be entered on the Apps page and is stored encrypted.) The same can be done on the dashboard's **Apps** page instead of the commands below.
 2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.
    ```powershell
-   $api = "http://127.0.0.1:8000"; $admin = @{ Authorization = "Bearer $env:QE_ADMIN_KEY" }
+   $api = "http://127.0.0.1:8010"; $admin = @{ Authorization = "Bearer $env:QE_ADMIN_KEY" }
    $app = (Invoke-RestMethod "$api/apps" -Method Post -Headers $admin -ContentType "application/json" -Body '{"name": "shop", "endpoint_url": "https://test.example.com/v1/chat/completions", "auth_env_var": "SHOP_TEST_KEY"}').id
    Invoke-RestMethod "$api/apps/$app/connection" -Method Post -Headers $admin -ContentType "application/json" -Body '{"body": {"model": "MODEL", "stream": false, "messages": [{"role": "user", "content": "{{question}}"}]}, "response": {"reply": "choices.0.message.content"}}'
    ```
@@ -220,7 +223,7 @@ backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, mi
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      the five demo chatbots and the playground
 scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, doctor.py
-docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
 .github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 

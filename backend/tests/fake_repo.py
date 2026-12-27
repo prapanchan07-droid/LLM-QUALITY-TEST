@@ -6,8 +6,9 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
-from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyRuns
+from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyGenerations, TooManyRuns
 from app.core.root_cause import ON_SOURCES
+from app.core.marks import is_final, is_held_out
 
 
 class FakeRepository:
@@ -129,7 +130,8 @@ class FakeRepository:
                               "name", "generation_status")
         for suite in suites:
             held = [bool(c.get("excluded")) for c in self.list_cases(suite["id"])]
-            suite.update(included=held.count(False), excluded=held.count(True))
+            suite.update(included=held.count(False), excluded=held.count(True),
+                         held_out=len(self.list_cases(suite["id"], held_out=True)))
         return suites
 
     @staticmethod
@@ -160,10 +162,18 @@ class FakeRepository:
     def find_version(self, app_id, label):
         return self._find(self.versions, app_id=app_id, label=label)
 
-    def create_suite(self, app_id, name, pack, cases):
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
+        if owner_id is not None:
+            going = sum(s.get("generation_status") == "running"
+                        and self.apps[s["app_id"]].get("owner_id") == owner_id for s in self.suites.values())
+            if going >= max_generating:
+                raise TooManyGenerations(f"you have {going} test suite being made, and at most "
+                                         f"{max_generating} may be made at once")
         suite_id = self._add(self.suites, dict(app_id=app_id, name=name, pack=pack))
         for case in cases:
             self._add(self.cases, {"suite_id": suite_id, **case})
+        if owner_id is not None:
+            self.set_suite_generation(suite_id, "running")
         return suite_id
 
     def get_suite(self, suite_id):
@@ -172,8 +182,9 @@ class FakeRepository:
     def find_suite(self, app_id, name):
         return self._find(self.suites, app_id=app_id, name=name)
 
-    def list_cases(self, suite_id):
-        return [c for c in self.cases.values() if c["suite_id"] == suite_id]
+    def list_cases(self, suite_id, held_out=False):
+        return [c for c in self.cases.values() if c["suite_id"] == suite_id
+                and (held_out is None or is_held_out(c) == held_out)]
 
     def create_run(self, fields, owner_id=None, max_active=None):
         self._require_room(owner_id, max_active)
@@ -247,10 +258,10 @@ class FakeRepository:
     def list_results(self, run_id):
         return [r for r in list(self.results.values()) if r["run_id"] == run_id]
 
-    def list_runs(self, suite_id=None, limit=None, scope=None):
+    def list_runs(self, suite_id=None, limit=None, scope=None, final=False):
         runs = [
             r for r in reversed(self.runs.values())
-            if (suite_id is None or r["suite_id"] == suite_id)
+            if (suite_id is None or r["suite_id"] == suite_id) and is_final(r) == final
             and (scope is None or self._shown(scope, self._app_behind("run", r["id"])))
         ]
         return [self._named(r) for r in runs[:limit]]
@@ -272,7 +283,7 @@ class FakeRepository:
             if run is None:
                 continue
             loaded["runs"][run_id] = run
-            loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"])
+            loaded["cases"][run["suite_id"]] = self.list_cases(run["suite_id"], held_out=is_final(run))
             loaded["results"][run_id] = self._scored(run)
         return loaded
 
@@ -322,7 +333,7 @@ class FakeRepository:
 
     def set_question_wrong(self, suite_id, case_id, wrong):
         case = self.cases.get(case_id)
-        if case is None or case["suite_id"] != suite_id or not case.get("excluded"):
+        if case is None or case["suite_id"] != suite_id or not case.get("excluded") or is_held_out(case):
             return None
         case["question_wrong"] = wrong
         return self._case(case)
@@ -332,6 +343,24 @@ class FakeRepository:
         self.scores = {k: v for k, v in self.scores.items() if v["result_id"] not in mine}
         for row in rows:
             self._add(self.scores, dict(row))
+
+    corrections = None  # {(result_id, metric): row}; None: migration 016 is not applied
+
+    def list_corrections(self, run_id):
+        if self.corrections is None:
+            return None
+        mine = {r["id"] for r in self.list_results(run_id)}
+        return [dict(row) for (result_id, _), row in self.corrections.items() if result_id in mine]
+
+    def set_correction(self, fields):
+        if self.corrections is None:
+            return False
+        self.corrections[fields["result_id"], fields["metric"]] = {
+            **fields, "created_at": "2026-01-01T00:00:00+00:00"}
+        return True
+
+    def delete_correction(self, result_id, metric):
+        return bool(self.corrections) and self.corrections.pop((result_id, metric), None) is not None
 
     def list_scores(self, run_id):
         mine = {r["id"] for r in self.list_results(run_id)}
