@@ -2431,3 +2431,10 @@ Not done / known issues: API only. Questions are matched exactly. No tool calls 
 Next agent must know: `app/core/imports.py`, `app/packs/records.py`, `Repository.import_run`. `runs.config.imported` marks such a run; it cannot be continued. No migration.
 Requests to other agent (Antigravity): an upload screen (file, version label, new suite name or an existing suite), showing `warnings`, and a mark "imported" on such runs (`config.imported`).
 How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environment variables.
+
+## 2026-12-27, Claude Code, T50 correctness labelling sheet
+Done: `docs/labelling/` holds 100 stored synthetic replies to be labelled by hand, the exact judge inputs and a separate key. `scripts/score_labels.py` scores judges' verdicts against the labels.
+Not done / known issues: nothing is labelled or judged. No script produces the verdict files yet.
+Next agent must know: do not label the sheet and do not tell the user which replies were altered. Judge inputs are in `correctness-items.jsonl`, not in the sheet. No gate or judge setting changes.
+Requests to other agent: none.
+How to run / test: `pytest tests/test_score_labels.py` in `backend/`. No new environment variables.
