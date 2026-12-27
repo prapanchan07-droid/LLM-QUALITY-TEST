@@ -32,7 +32,8 @@ def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeIte
     """The judge's input, or None if this case has nothing for it to decide.
     `sources`: where the retrieved text is, if the owner has set it."""
     behaviour = (case.get("expected") or {}).get("behaviour")
-    if not behaviour:
+    # The judge was calibrated on single messages, not on conversations (T47).
+    if not behaviour or case["input"].get("history"):
         return None
     response = result["response"] or {}
     chunks, _ = sources_in(response, sources)

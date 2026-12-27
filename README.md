@@ -80,7 +80,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 ## What it does not check yet
 
 **Not built**
-- Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), streamed replies, voice or audio.
+- Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but only through the API, and the judge does not score it.
+- Streamed replies, voice or audio.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
 - Red-teaming beyond a small fixed set of English attacks and injection templates.
 - Importing recorded question-and-answer files, judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
@@ -156,7 +157,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 ## Connect your own chatbot
 
-Use a test version of the chatbot and a test key, never production. Each question is sent as a single message, and the platform needs one complete JSON reply.
+Use a test version of the chatbot and a test key, never production. Each question is sent as a single message (or with a [written history](docs/API.md#conversations-t47)), and the platform needs one complete JSON reply.
 
 1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. No page or API reply shows it. (With `QE_MASTER_KEY` set and migration 015 applied, a key can instead be entered on the Apps page and is stored encrypted.) The same can be done on the dashboard's **Apps** page instead of the commands below.
 2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.

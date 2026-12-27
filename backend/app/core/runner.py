@@ -15,7 +15,7 @@ from psycopg_pool import PoolTimeout
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
 from app.adapters.keys import app_key, restricted
-from app.adapters.settings import connection
+from app.adapters.settings import NO_HISTORY, connection, takes_history
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
 from app.core.marks import FINAL_CHECK, is_final
@@ -137,6 +137,8 @@ def create_run(
         cases = held_cases(repo, suite_id)
         config[FINAL_CHECK] = final_check
     app = repo.get_app(version["app_id"])
+    if any(c["input"].get("history") for c in cases) and not takes_history(connection(app).body):
+        raise ValueError(NO_HISTORY)
     return repo.create_run({
         "app_version_id": app_version_id,
         "suite_id": suite_id,
