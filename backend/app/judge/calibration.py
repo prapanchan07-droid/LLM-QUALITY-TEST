@@ -162,10 +162,11 @@ class Progress:
 
 
 def run_pass(client: LLMClient, items: list[Labelled], progress: Progress, prompt: str,
-             system: str, name: str = "main", max_requests: int = 20) -> str:
+             system: str, name: str = "main", max_requests: int = 20, provider: str | None = None) -> str:
     """Judge what is not judged yet, in fixed batches of the evaluator's size.
     Returns "done", "limit" (request allowance used) or "failed" (two batches in
-    a row got no answer, so the provider is refusing or down)."""
+    a row got no answer, so the provider is refusing or down). `provider` asks
+    another judge than the default."""
     failures, start_count = 0, client.budget.run_count
     for start in range(0, len(items), BATCH_SIZE):
         batch = items[start:start + BATCH_SIZE]
@@ -175,7 +176,8 @@ def run_pass(client: LLMClient, items: list[Labelled], progress: Progress, promp
         if before - start_count >= max_requests:
             return "limit"
         scores = judge(client, [s.item for s in batch],
-                       None if name == "main" else f"calibration-{name}", system=system)
+                       None if name == "main" else f"calibration-{name}",
+                       provider, system)
         rows = [{"requests": client.budget.run_count - before}]
         if scores:
             for s in batch:

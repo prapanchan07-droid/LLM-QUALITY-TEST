@@ -36,6 +36,20 @@ How well does our faithfulness judge agree with people? Target: Cohen's kappa of
 
 That is 2 to 3 days without a prompt change and 4 to 5 with three, if nothing else uses the quota. It resets at midnight Pacific time. The whole calibration is capped at 400 requests.
 
+## Claude as a second judge
+The same answers, the same prompt, 5 to a request, the same order and the same 0.6 target. Claude is paid and needs `QE_ANTHROPIC_KEY`. It has not been run on this data.
+
+```powershell
+python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --set dev --env-file <the .env with the key>
+python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --set test --env-file <the .env with the key>
+python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --report
+```
+- `--set` is required. The test set waits until the whole dev set is judged and its kappa is at least 0.6 (`--final` overrides).
+- `--model` takes a model with a price in `models.yaml`; without it, the one named there. Each model has its own progress file, `progress-<model>.jsonl`, and Gemini's `progress.jsonl` is never written.
+- The spending cap of `models.yaml` holds. Each run prints its tokens, their price and the money used so far. A run sends at most 40 requests (`--max-calls`).
+- Claude takes no temperature and no seed, so the 30 answers judged twice matter more than for Gemini.
+- A measured kappa does not by itself let Claude's verdicts block: that needs an entry in `CALIBRATED` (`llm_judge.py`) and a person's decision.
+
 ## Results
 None yet. Every request so far (4, last try 2026-12-24 15:12 UTC) was refused by the daily quota.
 

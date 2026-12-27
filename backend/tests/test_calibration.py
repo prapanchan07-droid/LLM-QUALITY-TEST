@@ -6,14 +6,18 @@ from collections import Counter
 from contextlib import nullcontext
 from pathlib import Path
 
+import anthropic
 import httpx
+import httpx2
 import pytest
 
+from app.config import get_settings
 from app.core import providers
-from app.core.llm_client import Budget, LLMClient
+from app.core.llm_client import Budget, LLMClient, RateLimiter, build_client
 from app.core.providers import FakeProvider, ProviderError, Reply
 from app.judge import calibration as cal
-from app.judge.llm_judge import PROMPT_VERSION, SYSTEM
+from app.judge.llm_judge import PROMPT_VERSION, SYSTEM, _prompt
+from test_claude_judge import message, verdicts
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "calibrate_judge.py"
 spec = importlib.util.spec_from_file_location("calibrate_judge", SCRIPT)
@@ -221,3 +225,171 @@ def test_other_429_bodies_are_ignored(monkeypatch, body):
     monkeypatch.setattr(providers.httpx, "stream", lambda *a, **k: nullcontext(httpx.Response(429, json=body)))
     with pytest.raises(ProviderError, match=r"^gemini: HTTP 429$"):
         providers._post("gemini", "https://x.test", {}, {})
+
+
+# --- Claude as the judge (T44), with a stand-in for Anthropic: nothing is sent
+
+HAIKU = "claude-haiku-5-5"
+
+
+def marked(body):
+    """Claude's answer: fails the replies marked BAD."""
+    items = json.loads(body["messages"][0]["content"])["items"]
+    return message(json.dumps({"judgements": [
+        {"item": i["item"], "metric": m, "verdict": "fail" if "BAD" in i["reply"] else "pass",
+         "score": 1, "reason": "r"} for i in items for m in i["metrics"]]}), model=HAIKU)
+
+
+class Api:
+    def __init__(self, answer=marked):
+        self.answer, self.sent = answer, []
+
+    def __call__(self, request):
+        body = json.loads(request.content)
+        self.sent.append(body)
+        answer = self.answer(body)
+        if isinstance(answer, int):
+            return httpx2.Response(answer, json={"type": "error", "error": {"type": "x", "message": "no"}})
+        return httpx2.Response(200, json=answer)
+
+
+@pytest.fixture
+def command(monkeypatch, tmp_path, sample):
+    """main() with the providers and prices of models.yaml and the made-up sample."""
+    for name in script.KEYS.values():
+        monkeypatch.setenv(name, "sk-test-key")
+    made = {"api": Api(), "cap": None, "gemini": Judge(), "cache": None}
+    made["gemini"].name = "gemini"
+
+    def build(cache_dir):
+        get_settings.cache_clear()  # it may hold the keys of an earlier test
+        made["cache"] = cache_dir
+        client = build_client(cache_dir=tmp_path / "cache")
+        claude = next(p for p in client.providers if p.name == "claude")
+        claude._http_client = anthropic.DefaultHttpxClient(
+            transport=httpx2.MockTransport(lambda request: made["api"](request)))
+        claude.spend_cap_usd = made["cap"] or claude.spend_cap_usd
+        client.providers = [made["gemini"], claude]
+        client._limiters = {p.name: RateLimiter(10_000, lambda: 0.0, lambda s: None) for p in client.providers}
+        client._sleep = lambda s: None
+        made["client"] = client
+        return client
+
+    monkeypatch.setattr(script, "build_client", build)
+    monkeypatch.setattr(script, "load_sample", lambda folder: sample)
+    monkeypatch.setattr(script, "FOLDER", tmp_path)
+    yield made
+    get_settings.cache_clear()
+
+
+CLAUDE = ["--judge", "claude", "--model", HAIKU]
+
+
+def judged(path, split, sample):
+    ids = {s.id for s in sample if s.split == split}
+    return [k for k in cal.Progress(path).verdicts if k[2] in ids]
+
+
+def test_claude_judges_the_dev_set_alone_at_the_price_of_its_model(tmp_path, command, sample, capsys):
+    gemini = tmp_path / "progress.jsonl"
+    gemini.write_text('{"requests": 46}\n', encoding="utf-8")
+    assert script.main([*CLAUDE, "--set", "dev"]) == 0
+    sent = command["api"].sent
+    assert len(sent) == 12 and {b["model"] for b in sent} == {HAIKU}
+    assert {b["system"] for b in sent} == {SYSTEM}
+    # The same text as for Gemini: the judge's prompt and the answers are unchanged.
+    dev = [s for s in sample if s.split == "dev"]
+    assert [b["messages"][0]["content"] for b in sent] == [_prompt([s.item for s in dev[i:i + 5]])
+                                                           for i in range(0, 60, 5)]
+    path = tmp_path / f"progress-{HAIKU}.jsonl"
+    assert len(judged(path, "dev", sample)) == 60 and not judged(path, "test", sample)
+    assert gemini.read_text(encoding="utf-8") == '{"requests": 46}\n' and not command["gemini"].calls
+    out = capsys.readouterr().out
+    # 12 requests of 1000 and 200 tokens, at $0.10 and $0.50 for a million.
+    assert "12000 in, 2400 out. Their price: $0.0024" in out
+    assert "Finished: the dev set is complete." in out and "every pass" not in out
+    assert command["client"].budget.spent_usd("claude") == pytest.approx(0.0024)
+
+
+def test_claude_judges_the_test_set_after_the_dev_set(tmp_path, command, sample, capsys):
+    assert script.main([*CLAUDE, "--set", "test"]) == 3
+    assert not command["api"].sent and "run --set dev first" in capsys.readouterr().out
+    script.main([*CLAUDE, "--set", "dev"])
+    assert script.main([*CLAUDE, "--set", "test"]) == 0
+    assert len(command["api"].sent) == 12 + 24  # 90 answers and 30 again, no dev answer twice
+    path = tmp_path / f"progress-{HAIKU}.jsonl"
+    assert len(judged(path, "test", sample)) == 90 + 30
+    assert "Finished: the test set is complete." in capsys.readouterr().out
+
+
+def test_claude_keeps_off_the_test_set_after_a_poor_dev_score(command, capsys):
+    command["api"] = lazy = Api(lambda body: message(verdicts(body), model=HAIKU))  # passes everything
+    script.main([*CLAUDE, "--set", "dev"])
+    assert script.main([*CLAUDE, "--set", "test"]) == 3
+    assert len(lazy.sent) == 12 and "Dev kappa is under" in capsys.readouterr().out
+    assert script.main([*CLAUDE, "--set", "test", "--final"]) == 0 and len(lazy.sent) == 36
+
+
+def test_each_claude_model_has_its_own_progress(tmp_path, command):
+    script.main([*CLAUDE, "--set", "dev"])
+    script.main(["--judge", "claude", "--set", "dev"])  # the model of models.yaml
+    assert [b["model"] for b in command["api"].sent] == [HAIKU] * 12 + ["claude-opus-5-6"] * 12
+    assert (tmp_path / "progress-claude-opus-5-6.jsonl").exists()
+
+
+def test_claude_stops_at_the_spending_cap_without_sending(command, capsys, caplog):
+    command["cap"] = 0.001
+    assert script.main([*CLAUDE, "--set", "dev"]) == 0
+    assert not command["api"].sent
+    assert "spending cap" in caplog.text and "Stopped without verdicts" in capsys.readouterr().out
+
+
+def test_one_claude_call_is_one_request(tmp_path, command, caplog):
+    command["api"] = busy = Api(lambda body: 429)
+    script.main([*CLAUDE, "--set", "dev", "--max-calls", "1"])
+    assert len(busy.sent) == 1 and "HTTP 429" in caplog.text
+
+
+def test_the_report_of_claude_needs_no_key_and_sends_nothing(command, monkeypatch, capsys):
+    script.main([*CLAUDE, "--set", "dev"])
+    monkeypatch.delenv("QE_ANTHROPIC_KEY")
+    capsys.readouterr()
+    assert script.main([*CLAUDE, "--report"]) == 0
+    out = capsys.readouterr().out
+    assert f"Judge: claude:{HAIKU}" in out and "dev set (0 of 60 not judged)" in out
+    assert len(command["api"].sent) == 12
+
+
+@pytest.mark.parametrize("args, why", [
+    (["--judge", "claude"], "--set dev or --set test"),
+    (["--judge", "claude", "--set", "dev", "--model", "claude-unpriced-1"], "needs a price"),
+    (["--model", HAIKU], "--model is for"),
+    (["--judge", "claude", "--set", "dev", "--max-calls", "0"], "at least 1"),
+    (["--env-file", "no-such-file"], "there is no file"),
+])
+def test_wrong_options_send_nothing(command, args, why, capsys):
+    assert script.main(args) == 1
+    assert why in capsys.readouterr().err
+    assert not command["api"].sent and not command["gemini"].calls
+
+
+def test_gemini_works_as_before(tmp_path, command, sample, capsys):
+    assert script.main(["--max-calls", "100"]) == 0
+    assert len(command["gemini"].calls) == 36 and not command["api"].sent
+    assert len(cal.Progress(tmp_path / "progress.jsonl").verdicts) == 60 + 90 + 30
+    out = capsys.readouterr().out
+    assert "Finished: every pass is complete." in out and "Their price" not in out
+
+
+def test_the_key_and_the_counts_come_from_the_named_env_file(tmp_path, command, monkeypatch, capsys):
+    for name in script.KEYS.values():
+        monkeypatch.delenv(name)
+    env = tmp_path / "main" / ".env"
+    env.parent.mkdir()
+    env.write_text("QE_ANTHROPIC_KEY=secret-value\nGEMINI_API_KEY=other-secret\n", encoding="utf-8")
+    assert script.main([*CLAUDE, "--set", "dev", "--env-file", str(env)]) == 0
+    assert command["cache"] == env.parent.resolve() / "backend" / ".llm_cache"
+    assert script.os.environ["QE_ANTHROPIC_KEY"] == "secret-value"
+    assert "GEMINI_API_KEY" not in script.os.environ
+    said = capsys.readouterr()
+    assert "secret" not in said.out + said.err

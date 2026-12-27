@@ -2448,3 +2448,9 @@ Not done / known issues: API only. Questions are matched exactly. No tool calls 
 Next agent must know: `app/core/imports.py`, `app/packs/records.py`, `Repository.import_run`. `runs.config.imported` marks such a run; it cannot be continued. No migration.
 Requests to other agent (Antigravity): an upload screen (file, version label, new suite name or an existing suite), showing `warnings`, and a mark "imported" on such runs (`config.imported`).
 How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environment variables.
+
+## 2026-12-27, Claude Code, T11: main merged in, Claude added to the calibration script
+- `origin/main` (629ebbf) is merged into `t11-judge-calibration`. The quota note of a 429 is now read from main's streamed response, and `judge()` takes `provider` and `system`.
+- `calibrate_judge.py` has `--judge claude`, `--model`, `--set dev|test` and `--env-file`. Gemini's command, progress file and cache entries are as before. See [JUDGE_CALIBRATION.md](JUDGE_CALIBRATION.md).
+- **Claude has not been run on the calibration data.** Tested with fake replies only.
+- The Gemini run of 28 December goes from the older checkout in `qe-ci`. Its results have to be added on top of this branch.
