@@ -160,3 +160,4 @@ Newest first.
 | 2026-12-27 | Imports (T49): a file becomes a finished run; a second file uses the first one's suite, matched by the exact question | Reports, comparisons and the gate work unchanged, with no migration | A separate kind of result, or scoring without storing |
 | 2026-12-27 | With an existing suite, the expected values of an imported file are not used | Two versions must be measured against the same thing | Let the file override them |
 | 2026-12-27 | Claude replaces Gemini as the default judge only if its kappa on the faithfulness TEST set is at least 0.75. This does not change any gate rule by itself. | Decided by the user before any Claude result on this data | - |
+| 2026-12-27 | Sonnet goes to the test set only if its dev kappa is at least 0.73 (Haiku scored 0.63). Otherwise Haiku does. | Decided by the user before any Sonnet result on this data | - |
