@@ -2419,3 +2419,9 @@ Not done / known issues: live conversation (option B); the judge skips these cas
 Next agent must know: `app/packs/conversation.py`; the history is `case.input.history`. No migration. When T46 is merged too, contacts named in an earlier turn count as known.
 Requests to other agent (Antigravity): (1) an upload for a conversation pack, next to the agent pack, showing `warning`; (2) show `input.history` above the question wherever a case is shown; (3) allow `"{{history}}"` in the body template field, with one line of help.
 How to run / test: `pytest tests/test_conversations.py` in `backend/`. No new environment variables.
+## 2026-12-27, Claude Code, T48 streamed replies
+Done: connection settings `stream_path` and `stream_end`. Server-sent events and one JSON per line are read, also by the connection test. A stream that is cut off or reports an error is an error.
+Not done / known issues: tried with stand-ins only, not a real streaming chatbot. Tool calls in pieces are not put together. No time to first piece.
+Next agent must know: `app/adapters/streams.py`. `GET /apps/{id}/connection` now also returns `stream_path` and `stream_end`. A run stores them only if it streams. No migration.
+Requests to other agent (Antigravity): two fields in the connection form, `stream_path` (text, empty for none) and `stream_end` (`marker` or `close`); the connection test has a new problem, `bad_stream`, and `streamed_reply` now suggests `stream_path`.
+How to run / test: `pytest tests/test_streams.py` in `backend/`. No new environment variables.

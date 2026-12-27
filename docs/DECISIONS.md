@@ -153,3 +153,4 @@ Newest first.
 | 2026-12-27 | `contacts` blocks by default, but is left out of the inconclusive verdict | It is a rule check like the others; few replies hold contacts, so it rarely has enough data for a verdict | Report only, or warn by default |
 | 2026-12-27 | Conversations (T47): written history, only the last reply checked, sent through a `{{history}}` item, loaded from a file | The recommendations of docs/CONVERSATIONS.md; no migration, and release rules stay fair | Live conversation: needs new release rules |
 | 2026-12-27 | The LLM judge does not score conversation cases | It was calibrated on single messages, and an uncalibrated judge must not decide a release | Put the history into the judge's question |
+| 2026-12-27 | Streamed replies (T48): read only with `stream_path` set, and only a stream that says it is complete counts | A cut-off answer must never be scored as an answer, and other connections stay as they are | Guess the format from the reply |

@@ -87,3 +87,4 @@ Status values: todo, in progress, review, done.
 \n| T45 | review | Claude Code | t45-judge-rule | 2026-12-27 |\n
 | T46 | review | Claude Code | t46-made-up-contacts | 2026-12-27 |
 | T47 | review | Claude Code | t47-conversations | 2026-12-27 |
+| T48 | review | Claude Code | t48-streamed-replies | 2026-12-27 |

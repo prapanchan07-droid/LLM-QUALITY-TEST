@@ -36,6 +36,9 @@ def snapshot(app: dict, key: str | None) -> dict:
     """What to store with a run that starts now, defaults included. `key`: the
     app's, so that it is not stored with them."""
     own = connection(app).model_dump(mode="json", exclude={"health_url"})
+    # Listed only for a stream, so that runs from before T48 show no difference.
+    if own["stream_path"] is None:
+        del own["stream_path"], own["stream_end"]
     return {ADDRESS: _fingerprint(app["endpoint_url"]), **scrub(own, key or "")}
 
 
