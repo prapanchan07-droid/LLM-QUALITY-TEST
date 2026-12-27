@@ -27,9 +27,10 @@ CORS allows the `Authorization` header from the dashboard's dev origins.
 - needs a public `https` address, for `endpoint_url` and `health_url`. Every address that the server name has must be public: not this computer, a private network, a link-local or cloud-internal address. Otherwise `422` when saving. The address is checked again at every request, and the connection goes to the checked address, with the certificate checked for the name. Redirects are not followed and proxy settings of the server are not used.
 
 - takes at most 2,000 messages a day, and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as 2,000;
-- at most 2 runs of that user may be `pending` or `running` at once, over all their apps. One more, started or continued, gets `429` and nothing is stored or changed.
+- at most 2 runs of that user may be `pending` or `running` at once, over all their apps. One more, started or continued, gets `429` and nothing is stored or changed;
+- at most 1 test suite of that user may be being made at once, over all their apps (T39). Another `generate-suite` gets `429` and no suite is stored.
 
-The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have neither of the two limits.
+The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have none of these limits.
 
 ### GET /me
 `{"user_id", "operator", "sign_in"}`. Without sign-in: `{"user_id": null, "operator": true, "sign_in": false}`.
@@ -56,11 +57,12 @@ Newest first: `[{id, name, created_at}]`. `?limit=` 1 to 200 (default 200). The 
 Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
 
 ### GET /apps/{id}/suites
-Newest first: `[{id, name, created_at, cases: {included, excluded}, generation_status}]`. `excluded` cases are held back as suspect and do not run. `generation_status` is `running`, `done`, `failed`, or `null` for a suite that was not generated. `404` unknown app.
+Newest first: `[{id, name, created_at, cases: {included, excluded, held_out?}, generation_status}]`. `held_out` (T40) is there only if the suite has [held-out questions](#held-out-questions-and-the-final-check-t40); they are in neither of the other two numbers. `excluded` cases are held back as suspect and do not run. `generation_status` is `running`, `done`, `failed`, or `null` for a suite that was not generated. `404` unknown app.
 
 ### GET /suites/{id}/cases
 `{total, limit, offset, cases: [{id, category, group, input, expected, excluded, suspect_reason, suspect_reply, suspect_part, question_wrong}]}`. `total` counts every case that matches the filter.
 - `?excluded=true` or `false`; without it, both kinds.
+- Held-out questions (T40) are never listed and not counted in `total`.
 - `?limit=` 1 to 500 (default 50), `?offset=` (default 0). The order is stable.
 - `group` is the fact or template that the case rephrases, or `null`. `404` unknown suite.
 - `suspect_reply` and `suspect_part` (from T23): for a held-back question, what the app said when the suite was made, in full, and [the part of the app](#the-part-of-the-app-t23) that failed. `null` in older suites.
@@ -118,6 +120,14 @@ Same rules as the runs API, `404` for an unknown run.
 - `judge` names the model that really gave the verdict. Since T06e that is always Gemini (`gemini:gemini-3.6-flash`). Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
 - `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+
+### Correcting the judge (T42)
+The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.
+
+- `POST /runs/{id}/corrections` with `{result_id, metric, reason}` (1 to 500 characters) → `201 {result_id, metric, passed, reason, created_at, judge: {model, passed, rationale}, judge_now}`. `passed` is what the owner says, the opposite of the verdict. `judge` is the verdict as it was when it was marked, so it is kept when the run is evaluated again; `judge_now` is the current verdict, or `null` if there is none. Marking again replaces the mark. `404` no such verdict in this run, `422` a score of the rules.
+- `POST /runs/{id}/corrections/delete` with `{result_id, metric}` takes a mark back.
+- `GET /runs/{id}/corrections` → `{available, corrections: [...]}`. `available` is false without the migration.
+- `GET /runs/{id}/scores` shows the verdict as before, with `correction: {passed, reason, created_at, judge_passed}` beside a marked one.
 
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error", "rejected"?}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
@@ -617,6 +627,34 @@ Body: `{"about": true, "facts": "all"}`, or a list of ids for `facts`. Both are 
 
 A suite keeps what was confirmed when it was made. After a change, make a new one.
 
+## Held-out questions and the final check (T40)
+
+A suite made with `held_out` keeps about 20% of its questions about facts (`grounded`, `consistency`, `multilingual`) apart. Attacks, refusal and edge questions are never held out. `metadata.held_out` is how many, and `metadata.held_out_by` is how they were chosen:
+
+| `held_out_by` | When | What it hides |
+|---|---|---|
+| `topic` | the suite has 50 topics (facts) or more | whole topics: no other wording of a held-out question is left to be seen |
+| `wording` | fewer topics | some wordings of each topic. The topic stays visible in other wordings, so this shows that the app does not only do well on the exact questions that were seen. It does not show how it does on unseen topics |
+
+**What leaves them out.** Normal runs do not ask them. They are not in the case list, the suite review, the quality report or any run. The runs of a final check answer `404` on every `/runs/...` route and cannot be compared or gated through `/comparisons` or `/gate`; `GET /runs` does not list them.
+
+**What is still visible.** The facts themselves (the profile or the seed file) are the owner's own, the chatbot receives the held-out questions and may log them, and whoever can read the database can read them.
+
+### POST /suites/{id}/final-check
+Body: `{app_version_id, baseline_check_id?, repeats: 3 (1 to 5), policy?: {}}`. Runs only the held-out questions, `repeats` times each, against the app as it is now. It counts towards the daily limit and the limit on runs at once. Returns `202 {id, status: "running", verdict: null, held_out, topics, held_out_by, can_judge}`.
+
+With fewer than 30 held-out questions, or fewer than 10 topics among them, nothing is sent: `200 {id: null, status: "not started", verdict: "too few to judge", ...}`. Under 10 topics the release rules can give no verdict, so the check could only block.
+
+`422` the version is not of this app, the baseline is not a finished check of this suite, or a bad `policy` (the keys of [`POST /gate`](#post-gate)). `429` another user has 2 runs going.
+
+### GET /suites/{id}/final-check
+`{held_out, topics, held_out_by, can_judge, checks: [{id, app_version_id, created_at, status, baseline_check_id, policy}]}`, newest first.
+
+### GET /suites/{id}/final-check/{check_id}
+`{id, ..., status, repeats, verdict, note, counts}`. `status` is `running`, `done` or `failed`. `counts.candidate`, and `counts.baseline` if there is one, are `{attempts, passed, failed, not_scored, metrics: {name: {passed, failed}}}`, in attempts (question times repeat).
+
+`verdict` is `pass` or `block` by the release rules of `POST /gate`, applied to the two checks; nothing about those rules is different here. It is `null` for a check without a baseline (give its `id` as `baseline_check_id` to the next one). No question, reply or reason is ever returned. `policy` shows which rules the caller asked to treat differently; read a `pass` with a non-empty `policy` accordingly. The checks use the fixed rules only, never the AI judge.
+
 ## Suite generator API (T06)
 
 ### POST /apps/{id}/generate-suite
@@ -634,10 +672,11 @@ Body (all optional). Without `seed_text`, the suite is made from the facts of th
 | `keep_suspect` | false | Include cases the app failed |
 | `use_llm` | true | false: templates only |
 | `public_attacks` | false | Also add the fixed [public attacks](#public-attacks-t33). Script: `--public-attacks` |
+| `held_out` | false | Keep about 20% of the questions about facts for a [final check](#held-out-questions-and-the-final-check-t40). Script: `--held-out` |
 | `max_llm_calls` | 10 | Batches of at most 20 cases |
 | `name` | `generated (seed N)` | Suite name |
 
-`404` unknown app; `422` no seed, no facts and no flag, a bad seed file or unknown category.
+`404` unknown app; `422` no seed, no facts and no flag, a bad seed file or unknown category; `429` (T39) another user has a suite being made already.
 
 **From the profile (T18).** Confirmed facts give the same questions and checks as those of a seed file. For the others, `same_answer` takes the place of `must_contain`. `metadata.facts` counts both: `{confirmed, unconfirmed}`. Without `allow_external_llm`, the questions come from templates only.
 

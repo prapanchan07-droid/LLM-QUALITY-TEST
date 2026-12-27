@@ -16,6 +16,7 @@ from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, se
 from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
 from app.api.auth import Caller, current_caller
+from app.core import final_check
 from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
@@ -24,9 +25,10 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
+from app.core.marks import is_final
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
-from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyRuns
+from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyGenerations, TooManyRuns
 from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
@@ -312,7 +314,8 @@ def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list
     return [
         {
             "id": s["id"], "name": s["name"], "created_at": s["created_at"],
-            "cases": {"included": s["included"], "excluded": s["excluded"]},
+            "cases": {"included": s["included"], "excluded": s["excluded"],
+                      **({"held_out": s["held_out"]} if s.get("held_out") else {})},
             "generation_status": s["generation_status"],
         }
         for s in repo.list_suites(str(app_id))
@@ -396,8 +399,9 @@ def post_run(
 
 
 def _require_run(repo: Repository, run_id: UUID) -> dict:
+    """Not the run of a final check: its results hold the held-out questions."""
     run = repo.get_run(str(run_id))
-    if run is None:
+    if run is None or is_final(run):
         raise HTTPException(404, "run not found")
     return run
 
@@ -485,7 +489,95 @@ def post_evaluate(
 @router.get("/runs/{run_id}/scores")
 def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
     _require_run(repo, run_id)
-    return repo.list_scores(str(run_id))
+    return with_corrections(repo.list_scores(str(run_id)), repo.list_corrections(str(run_id)) or [])
+
+
+NO_CORRECTIONS = "marking a verdict is not available until migration 016 is applied to the database"
+
+
+def _of_the_judge(score: dict) -> bool:
+    return score.get("judge") not in (None, "rule")  # the rules label their scores "rule"
+
+
+def _verdict_key(row: dict) -> tuple[str, str]:
+    return str(row["result_id"]), row["metric"]
+
+
+def with_corrections(scores: list[dict], corrections: list[dict]) -> list[dict]:
+    """The scores as they are, and beside a verdict that the owner called wrong
+    what the owner says. Nothing else reads corrections."""
+    marked = {_verdict_key(c): c for c in corrections}
+    return [score if (c := marked.get(_verdict_key(score))) is None or not _of_the_judge(score) else
+            {**score, "correction": {"passed": not c["judge_passed"], "reason": c["reason"],
+                                     "created_at": c["created_at"], "judge_passed": c["judge_passed"]}}
+            for score in scores]
+
+
+class CorrectionIn(BaseModel):
+    result_id: UUID
+    metric: str = Field(min_length=1, max_length=40)
+
+
+class MarkIn(CorrectionIn):
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def says_something(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("give a reason")
+        return value.strip()
+
+
+def _correction(row: dict, scores: dict) -> dict:
+    now = scores.get(_verdict_key(row))
+    return {
+        "result_id": str(row["result_id"]), "metric": row["metric"], "passed": not row["judge_passed"],
+        "reason": row["reason"], "created_at": row["created_at"],
+        "judge": {"model": row["judge"], "passed": row["judge_passed"], "rationale": row["judge_rationale"]},
+        # Another evaluation may have changed the verdict since, or removed it.
+        "judge_now": None if now is None else now["passed"],
+    }
+
+
+@router.get("/runs/{run_id}/corrections")
+def get_corrections(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    _require_run(repo, run_id)
+    rows = repo.list_corrections(str(run_id))
+    if not rows:
+        return {"available": rows is not None, "corrections": []}
+    scores = {_verdict_key(s): s for s in repo.list_scores(str(run_id)) if _of_the_judge(s)}
+    return {"available": True, "corrections": [_correction(row, scores) for row in rows]}
+
+
+@router.post("/runs/{run_id}/corrections", status_code=201)
+def post_correction(run_id: UUID, body: MarkIn, repo: Repository = Depends(get_repository)) -> dict:
+    """The owner says that a verdict of the judge is wrong. The verdict, the pass
+    rates, comparisons and gate results stay as they are."""
+    _require_run(repo, run_id)
+    wanted = (str(body.result_id), body.metric)
+    score = next((s for s in repo.list_scores(str(run_id)) if _verdict_key(s) == wanted), None)
+    if score is None:
+        raise HTTPException(404, "this run has no verdict with that result and metric")
+    if not _of_the_judge(score):
+        raise HTTPException(422, "only a verdict of the judge can be marked: the rules are not the judge")
+    row = {"result_id": wanted[0], "metric": body.metric, "reason": body.reason, "judge": score["judge"],
+           "judge_passed": score["passed"], "judge_rationale": score.get("rationale")}
+    if not repo.set_correction(row):
+        raise HTTPException(409, NO_CORRECTIONS)
+    stored = next(c for c in repo.list_corrections(str(run_id)) if _verdict_key(c) == wanted)
+    return _correction(stored, {wanted: score})
+
+
+@router.post("/runs/{run_id}/corrections/delete")
+def delete_correction(run_id: UUID, body: CorrectionIn, repo: Repository = Depends(get_repository)) -> dict:
+    """Take a mark back."""
+    _require_run(repo, run_id)
+    wanted = (str(body.result_id), body.metric)
+    mine = any(_verdict_key(c) == wanted for c in repo.list_corrections(str(run_id)) or [])
+    if not mine or not repo.delete_correction(*wanted):
+        raise HTTPException(404, "this run has no mark with that result and metric")
+    return {"deleted": True}
 
 
 @router.get("/runs/{run_id}/summary")
@@ -496,7 +588,7 @@ def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dic
 
 def _reported(repo: Repository, run_id: UUID, make):
     loaded = repo.load_report(str(run_id))
-    if loaded is None:
+    if loaded is None or is_final(loaded["run"]):
         raise HTTPException(404, "run not found")
     try:
         return make(loaded)
@@ -640,6 +732,7 @@ class GenerateIn(BaseModel):
     max_llm_calls: int = Field(10, ge=0, le=50)
     name: str | None = Field(None, min_length=1)
     public_attacks: bool = False
+    held_out: bool = False
 
 
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
@@ -670,6 +763,8 @@ def post_generate(
         raise HTTPException(404, "app not found")
     try:
         suite_id = create_suite_shell(repo, str(app_id), body.name, options)
+    except TooManyGenerations as exc:
+        raise HTTPException(429, str(exc)) from None
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(fill_in_background, repo, suite_id, options, adapter_factory=factory)
@@ -689,3 +784,58 @@ def get_generation(suite_id: UUID, repo: Repository = Depends(get_repository)) -
         "incomplete": bool((metadata or {}).get("incomplete")),
         "metadata": metadata,
     }
+
+
+class FinalCheckIn(BaseModel):
+    app_version_id: UUID
+    baseline_check_id: UUID | None = None
+    repeats: int = Field(final_check.REPEATS, ge=1, le=5)
+    policy: dict = Field(default_factory=dict)
+
+
+def _require_suite(repo: Repository, suite_id: UUID) -> str:
+    if repo.get_suite(str(suite_id)) is None:
+        raise HTTPException(404, "suite not found")
+    return str(suite_id)
+
+
+@router.post("/suites/{suite_id}/final-check", status_code=202)
+def post_final_check(
+    suite_id: UUID,
+    body: FinalCheckIn,
+    background: BackgroundTasks,
+    response: Response,
+    repo: Repository = Depends(get_repository),
+    factory: AdapterFactory = Depends(get_adapter_factory),
+) -> dict:
+    """Run only the held-out questions. With too few of them nothing is sent."""
+    suite = _require_suite(repo, suite_id)
+    held = final_check.size(repo, suite)
+    if not held["can_judge"]:
+        response.status_code = 200
+        return {"id": None, "status": "not started", "verdict": final_check.TOO_FEW, **held}
+    try:
+        check_id = final_check.start(
+            repo, suite, str(body.app_version_id),
+            body.baseline_check_id and str(body.baseline_check_id), body.repeats, body.policy)
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
+    except ValueError as exc:  # CheckError and GateError too
+        raise HTTPException(422, str(exc)) from None
+    background.add_task(final_check.run_check, repo, check_id, factory)
+    return {"id": check_id, "status": "running", "verdict": None, **held}
+
+
+@router.get("/suites/{suite_id}/final-check")
+def get_final_checks(suite_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    suite = _require_suite(repo, suite_id)
+    return {**final_check.size(repo, suite), "checks": final_check.checks_of(repo, suite)}
+
+
+@router.get("/suites/{suite_id}/final-check/{check_id}")
+def get_final_check(suite_id: UUID, check_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    run = final_check.check_of(repo, str(suite_id), str(check_id))
+    if run is None:
+        raise HTTPException(404, "final check not found")
+    return final_check.result(repo, run)
+

@@ -48,6 +48,7 @@ Status values: todo, in progress, review, done.
 | T17b | done | Claude Code | t17b-varying-answers (merged, PR #41) | 2026-12-25 |
 | T18 | done | Claude Code | t18-app-profile (merged, PR #45) | 2026-12-25 |
 | T18b | done | Antigravity | t18b-profile-page (merged, PR #46) | 2026-12-25 |
+| T19 | review | Claude Code | t19-pilot | 2026-12-27 |
 | T19b | done | Claude Code | t19b-pilot-fixes (merged, PR #44) | 2026-12-25 |
 | T20 | done | Antigravity | t20-connect-app (merged, PR #40) | 2026-12-25 |
 | T21 | done | Antigravity | t21-agent-bot (merged, PR #43) | 2026-12-25 |
@@ -76,4 +77,7 @@ Status values: todo, in progress, review, done.
 | T37 | done | Claude Code | t37-stored-keys (merged, PR #71) | 2026-12-26 |
 | T35b | done | Antigravity | t35-t37-auth-limits-keys (merged, PR #72) | 2026-12-26 |
 | T38 | review | Antigravity | t38-dashboard-qa-fixes | 2026-12-26 |
+| T39 | review | Claude Code | t38-suite-jobs-cap | 2026-12-26 |
+| T40 | review | Claude Code | t40-held-out | 2026-12-26 |
+| T42 | review | Claude Code | t42-judge-corrections | 2026-12-26 |
 | T43 | todo | Claude Code | t43-conversation-options | 2026-12-26 |

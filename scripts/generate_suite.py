@@ -51,6 +51,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--no-llm", action="store_true", help="templates only")
     parser.add_argument("--max-llm-calls", type=int, default=10)
     parser.add_argument("--copy-of", help="suite id: same cases, renewed expected values, no LLM")
+    parser.add_argument("--held-out", action="store_true",
+                        help="keep about 20%% of the questions about facts for a final check")
     parser.add_argument("--public-attacks", action="store_true",
                         help="add the fixed public prompt-injection attacks (docs/API.md)")
     parser.add_argument("--review", default="suite-review.md", help="where to write the review file")
@@ -71,6 +73,7 @@ def main(argv: list[str] | None = None, repo=None, client=None,
             seed_text=seed_text, size=args.size, seed=args.seed, keep_suspect=args.keep_suspect,
             allow_external_llm=args.allow_external_llm, use_llm=not args.no_llm,
             max_llm_calls=args.max_llm_calls, copy_of=args.copy_of, public_attacks=args.public_attacks,
+            held_out=args.held_out,
             **({"categories": [c.strip() for c in args.categories.split(",") if c.strip()]}
                if args.categories else {}),
         )
