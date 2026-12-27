@@ -2,6 +2,32 @@
 
 Newest first.
 
+## 2026-12-27 10:58, Antigravity, T40b (T40 held-out questions & T42 judge corrections UI)
+
+Done:
+- **Running app updated to `74386d8`:** pulled `origin/main` in `LLM quality test`, ran `npm ci` in `frontend/`, stopped and restarted the demo servers detached (`mock_app` 8001, `college_bot` 8005, API 8010, Dashboard 5173 — all HTTP 200; `/me` without auth returns HTTP 401 as expected). No `.env` or migration changes.
+- **Held-out questions & final check (T40):**
+  - `GenerateSuitePage.tsx`: added `"Keep some questions for a final check"` checkbox (`held_out: true` only when ticked) with wording note stating that with fewer than 50 topics only wordings are hidden and **the topics themselves stay visible in other wordings**.
+  - `CasesPage.tsx` + `FinalCheckPanel.tsx`: shows held-out count, `held_out_by` in plain words (`"hidden topics"` or `"hidden wordings of visible topics"` with explicit visible-topic note), app version & baseline check selectors, `"Run final check"` button, result counts/note, and past checks list. Renders `"too few to judge"` as its own warning/info state (`"This is not a failure"`), never as a failure badge.
+  - Added `listFinalChecks`, `runFinalCheck`, and `getFinalCheck` to `api/client.ts` (HTTP + mock) and types in `api/types.ts`.
+- **Judge corrections (T42):**
+  - `RunDetailPage.tsx`: loads `GET /runs/{id}/corrections`. Hides `"This verdict is wrong"` while `available` is `false`. When `available` is `true`, shows an inline reason field on judge verdicts, displays verdict and owner mark side by side, and lets the owner click `"Take back mark"`.
+  - Added `listRunCorrections`, `createRunCorrection`, and `deleteRunCorrection` to `api/client.ts` (HTTP + mock) and types in `api/types.ts`.
+- **Port 6543 → 5432:** updated `docs/DEMO.md` and `.env.example` comments (all values left empty).
+- Added `frontend/src/test/HeldOutAndCorrectionsT40T42.test.tsx` (including character-by-character typing into the correction reason input).
+
+Not done / known issues:
+- Live Chrome phone-width visual check was not possible (`DevToolsActivePort` missing / Chrome remote debugging off).
+
+Next agent must know:
+- `T38` (PR #73) is marked `done` in `docs/STATUS.md`. `qe-ci` and `demo_apps/stop_demo.ps1` were left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-27 10:15, Claude Code, T19 (day 3 of 3)
 
 Done: day 3 of the pilot, three runs of 60 replies, no errors. All 180 were read. Details are in `docs/PILOT.md`.
