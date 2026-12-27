@@ -54,7 +54,7 @@ flowchart LR
 | `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
 | `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
-The judge is optional, uses Gemini only, and sees only replies that passed the rules. **Its accuracy is not established** (see below).
+The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
 
 ### A release
 
@@ -120,6 +120,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 | `QE_ADMIN_KEY` | the Bearer key of the API |
 | `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
+| `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
 | `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 

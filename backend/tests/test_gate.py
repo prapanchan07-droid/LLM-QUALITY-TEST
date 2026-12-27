@@ -471,6 +471,11 @@ def test_the_cli_judges_only_with_permission(capsys):
         cli.main([*args, "--judge"])
     assert stopped.value.code == 2 and "--allow-external-llm" in capsys.readouterr().err
     assert cli.parse([*args, "--judge", "--allow-external-llm"]).allow_external_llm
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--judge", "--allow-external-llm", "--judge-by", "claude"])
+    assert stopped.value.code == 2 and "--allow-claude" in capsys.readouterr().err
+    chosen = cli.parse([*args, "--judge", "--allow-external-llm", "--judge-by", "claude", "--allow-claude"])
+    assert (chosen.judge_by, chosen.allow_claude) == ("claude", True)
 
 
 def test_a_judge_marked_as_not_calibrated_never_blocks():

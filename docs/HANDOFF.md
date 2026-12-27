@@ -2390,6 +2390,17 @@ Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
 
+## 2026-12-27, Claude Code, T44 (Claude as a second judge)
+Done: `POST /runs/{id}/evaluate` takes `judge_by=claude` with `allow_claude=true`; spending cap; unchecked judges never block. Tested with made-up replies only: no request was ever sent to Anthropic, so the key, the model name and the reply format are unproven against the real service.
+Not done: no dashboard screen; Claude is not calibrated.
+Next agent must know: after merging, run `pip install -r backend/requirements.txt` (new package `anthropic`). The API runs without it until Claude is chosen. To switch on: put `QE_ANTHROPIC_KEY` into `.env` and restart the API.
+Requests to other agent (Antigravity, dashboard):
+1. Where the judge is switched on, let the operator choose "Gemini (free)" or "Claude (paid, Anthropic)". Gemini is selected at first.
+2. With Claude chosen, the consent text must name Claude, say that it is paid, and that its verdicts are reported only. Send `judge_by=claude` and `allow_claude=true` only after that box is ticked. Never send `allow_claude` with Gemini.
+3. Show the API's `409` message (no key) and its `422` messages as they are.
+4. On comparisons and gates, mark a judge metric with `"calibrated": false` as "reported only".
+How to run / test: `cd backend && python -m pytest tests/test_claude_judge.py`
+New env var (in `.env.example`): `QE_ANTHROPIC_KEY`
 
 ## 2026-12-27, Claude Code, T45 (the judge rule)
 Done: only `faithfulness` can block, from 30 judged facts or topics; a worse `correctness` is the first warning of a gate. Waits for the user's approval.

@@ -267,12 +267,14 @@ def judged(repo, run_id, passes, judge, metric="faithfulness"):
 
 
 GEMINI, GROQ = "gemini:gemini-3.6-flash", "groq:openai/gpt-oss-120b"
+CLAUDE = "claude:claude-opus-5-6"
 MIXED = lambda i: GROQ if i % 2 else GEMINI
 
 
 @pytest.mark.parametrize("base_judge, cand_judge, verdict", [
     (lambda i: GEMINI, lambda i: GEMINI, "regression"),
-    (lambda i: GROQ, lambda i: GROQ, "regression"),
+    (lambda i: GROQ, lambda i: GROQ, "unchecked"),
+    (lambda i: CLAUDE, lambda i: CLAUDE, "unchecked"),
     (lambda i: GEMINI, lambda i: GROQ, "inconclusive"),
     (lambda i: GEMINI, MIXED, "inconclusive"),  # a fallback in mid-run
     (MIXED, MIXED, "inconclusive"),
@@ -285,13 +287,18 @@ def test_judge_metrics_need_one_and_the_same_judge(repo, ids, base_judge, cand_j
     report = compare_runs(repo, baseline, candidate)
 
     metric = report["metrics"]["faithfulness"]
-    assert metric["verdict"] == verdict and metric["delta"] < 0
+    assert metric["verdict"] == ("regression" if verdict == "unchecked" else verdict) and metric["delta"] < 0
     assert metric["groups_scored"] >= 30
     # Rules do not depend on the judge.
     assert report["metrics"]["contains"]["verdict"] == "no_change"
     gate = evaluate_gate(report)
     if verdict == "regression":
         assert [r["code"] for r in gate["reasons"]] == ["judge_regression"]
+        assert "calibrated" not in metric
+    elif verdict == "unchecked":  # a judge that was never checked only reports
+        assert gate["verdict"] == "pass" and metric["calibrated"] is False
+        assert any("has not been checked against human labels" in w for w in gate["warnings"])
+        assert any("'faithfulness'" in w and "Reported, not gated" in w for w in gate["warnings"])
     else:
         assert metric["note"] == "judged by different models"
         assert gate["verdict"] == "pass"

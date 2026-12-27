@@ -64,7 +64,7 @@ def build(groups: int | None = None) -> FakeRepository:
                 scores += [(result_id, m, ok, "rule") for m, ok in passed.items()]
                 if i % 2 and i < 30 and all(passed.values()) and i != 9:
                     scores.append((result_id, "correctness", not (worse and i % 5 == 0),
-                                   "gemini:judge"))
+                                   "gemini:gemini-3.6-flash"))
         for n, (result_id, metric, ok, judge) in enumerate(scores):
             repo.scores[f"{run_id}-s{n}"] = {
                 "id": f"{run_id}-s{n}", "result_id": result_id, "metric": metric,
