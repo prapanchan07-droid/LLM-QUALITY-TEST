@@ -2438,3 +2438,9 @@ Not done / known issues: nothing is labelled or judged. No script produces the v
 Next agent must know: do not label the sheet and do not tell the user which replies were altered. Judge inputs are in `correctness-items.jsonl`, not in the sheet. No gate or judge setting changes.
 Requests to other agent: none.
 How to run / test: `pytest tests/test_score_labels.py` in `backend/`. No new environment variables.
+
+## 2026-12-27, Claude Code, T50 asking the judges (same PR)
+- `scripts/ask_judge.py --judge gemini|claude --allow-external-llm` writes the verdict file that `score_labels.py` reads. It uses `judge()` with the prompt unchanged, never reads the labels, keeps what it has after every 5 replies and asks again only for what is left.
+- It stops at `--max-calls` (20), at a daily limit, at Claude's spending cap and after two requests in a row without any answer from the provider.
+- **Not run on a real judge.** Tested with fake replies only. Command in [labelling/README.md](labelling/README.md).
+- 100 replies are 20 Gemini requests, a whole free day: run it after the T11 repeats are finished.

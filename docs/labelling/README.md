@@ -17,18 +17,24 @@
 
 So about 40 of the 100 should turn out wrong. That is an expectation, not a label: the rules can be mistaken both ways. No AI wrote or judged any of it, and each question appears once. `correctness-items.jsonl` holds the exact texts to give a judge; editing the sheet does not change it.
 
-## Score
-Write each judge's answers to a file, one line per reply:
-```json
-{"id": "L001", "judge": "gemini:gemini-3.6-flash", "verdict": "pass"}
-```
-Then:
+## Ask the judges
+`scripts/ask_judge.py` gets a judge's verdicts on `correctness-items.jsonl`. It uses the platform's judge with its prompt unchanged, 5 replies to a request, and **never reads your labels**. From the folder with the labels:
 ```powershell
-python scripts/score_labels.py --verdicts gemini.jsonl claude.jsonl
+python scripts/ask_judge.py --judge gemini --allow-external-llm --env-file "..\LLM quality test\.env"
+python scripts/ask_judge.py --judge claude --allow-external-llm --env-file "..\LLM quality test\.env"
 ```
-For each judge it prints Cohen's kappa with a 95% range, how many of your wrong replies the judge failed and how many of your right ones, for all replies and for the real and the altered ones apart. Where one side gave every reply the same answer, kappa does not exist and it says so (usually the case for the altered replies, which are all wrong).
+- It writes `verdicts-gemini.jsonl` or `verdicts-claude.jsonl` here. Run it again to go on: a reply with a verdict is not asked about again.
+- **Gemini:** 100 replies are 20 requests, which is the free tier's whole day for this model. If anything else used some of that day, it stops and the rest follows the next day.
+- **Claude is paid** and needs `QE_ANTHROPIC_KEY`. It stops before a request that could pass `spend_cap_usd` (`models.yaml`).
+- `--env-file` takes only the judge's key from that file and uses that folder's counts of requests and money. `--max-calls` (20) limits one run.
 
-No script here asks a judge. The judge prompt is unchanged, and nothing here changes what blocks a release.
+## Score
+```powershell
+python scripts/score_labels.py --verdicts docs/labelling/verdicts-gemini.jsonl docs/labelling/verdicts-claude.jsonl
+```
+Give only the files you have. For each judge it prints Cohen's kappa with a 95% range, how many of your wrong replies the judge failed and how many of your right ones, for all replies and for the real and the altered ones apart. Where one side gave every reply the same answer, kappa does not exist and it says so (usually the case for the altered replies, which are all wrong). Rows that you left blank are left out.
+
+Nothing here changes the judge prompt or what blocks a release.
 
 ## Limits
 - **100 replies give a wide range:** expect about ±0.2 around kappa.
