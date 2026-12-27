@@ -26,7 +26,7 @@ from app.core.comparator import (
 from app.core.evaluator import evaluate_in_background, summarize
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
-from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyRuns
+from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyGenerations, TooManyRuns
 from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
@@ -670,6 +670,8 @@ def post_generate(
         raise HTTPException(404, "app not found")
     try:
         suite_id = create_suite_shell(repo, str(app_id), body.name, options)
+    except TooManyGenerations as exc:
+        raise HTTPException(429, str(exc)) from None
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(fill_in_background, repo, suite_id, options, adapter_factory=factory)

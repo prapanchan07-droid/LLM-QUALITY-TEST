@@ -34,7 +34,7 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.report import build_report, result_rows
-from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyRuns
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyGenerations, TooManyRuns
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
@@ -1156,3 +1156,30 @@ def test_no_more_runs_at_once_than_allowed(repo):
     assert repo.get_run(done)["status"] == "completed"
     repo.set_run_status(third, "failed", "x")
     assert repo.restart_run(done, owner_id=owner, max_active=2)
+
+
+def test_no_more_suites_are_made_at_once_than_allowed(repo):
+    def make(app, owner):
+        try:
+            return repo.create_suite(app, "s", "generated", [], owner_id=owner, max_generating=1)
+        except TooManyGenerations:
+            return None
+
+    with ThreadPoolExecutor(6) as pool:
+        for _ in range(8):  # all six at the same moment: more than once, to meet
+            owner, ready = str(uuid.uuid4()), threading.Barrier(6)
+            apps = apps_of(repo, owner, 6)
+
+            def together(app):
+                ready.wait(20)
+                return make(app, owner)
+
+            made = [suite for suite in pool.map(together, apps) if suite]
+            assert len(made) == 1
+    assert repo.get_suite(made[0])["generation_status"] == "running"
+    assert ("generation", made[0]) in {(j["kind"], str(j["target_id"])) for j in repo.list_jobs()}
+    assert make(apps[0], owner) is None
+    assert sum(len(repo.list_suites(app)) for app in apps) == 1  # nothing left behind
+    repo.set_suite_generation(made[0], "done")
+    assert make(apps[1], owner)
+    assert make(apps_of(repo, str(uuid.uuid4()), 1)[0], str(uuid.uuid4()))  # others are not held up
