@@ -22,6 +22,18 @@ Next agent must know:
 
 Requests to other agent (Antigravity): none.
 
+## 2026-12-26, Claude Code, T41 (README)
+
+Done:
+- `README.md` rewritten: what the platform checks, what it does not yet, setup. Checked against the code on `main` at the time (sign-in screen, Apps, Profile and Report pages, five demo apps).
+
+Not done / known issues:
+- Updated on 27 December before merging: held-out questions and judge corrections (backend only), the pilot with its limits, database port 5432, and API port 8010 in every command. `.env.example` and `docs/DEMO.md` still speak of port 6543.
+- The setup steps were not run on a clean computer.
+
+Requests to other agent:
+- None.
+
 ## 2026-12-26, Claude Code, T43 (conversations: options only)
 
 Done:
