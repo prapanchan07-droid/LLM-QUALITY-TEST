@@ -1,6 +1,6 @@
 # Judge calibration (T11)
 
-**Status: no results yet.** The data, method and tooling are ready, but the judge has not graded any of these answers. Gemini's free tier allows 20 requests a day for `gemini-3.6-flash`, and the calibration needs at least 36. Until the numbers are here, treat the judge as uncalibrated.
+**Status (2026-12-28):** Claude Haiku 5.5 is measured on the dev and test sets and Claude Sonnet 5.6 on the dev set, see Results. Gemini's numbers are not written here yet.
 
 ## Question
 How well does our faithfulness judge agree with people? Target: Cohen's kappa of at least 0.6 on held-out data (NFR-3).
@@ -37,7 +37,7 @@ How well does our faithfulness judge agree with people? Target: Cohen's kappa of
 That is 2 to 3 days without a prompt change and 4 to 5 with three, if nothing else uses the quota. It resets at midnight Pacific time. The whole calibration is capped at 400 requests.
 
 ## Claude as a second judge
-The same answers, the same prompt, 5 to a request, the same order and the same 0.6 target. Claude is paid and needs `QE_ANTHROPIC_KEY`. It has not been run on this data.
+The same answers, the same prompt, 5 to a request, the same order and the same 0.6 target. Claude is paid and needs `QE_ANTHROPIC_KEY`. What it scored is under Results.
 
 ```powershell
 python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --set dev --env-file <the .env with the key>
@@ -51,7 +51,58 @@ python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --repo
 - A measured kappa does not by itself let Claude's verdicts block: that needs an entry in `CALIBRATED` (`llm_judge.py`) and a person's decision.
 
 ## Results
-None yet. Every request so far (4, last try 2026-12-24 15:12 UTC) was refused by the daily quota.
+
+### Gemini (`gemini-3.6-flash`)
+Added here when its 30 repeat judgements are finished.
+
+### Claude Haiku 5.5 (`claude-haiku-5-5`)
+Test set, run once on 2026-12-28, prompt `judge-1`. **Kappa 0.62 (0.45 to 0.78).** All 90 answers judged.
+
+| Set | Answers | Kappa (95%) | Accuracy | Precision | Recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 90 | 0.62 (0.45 to 0.78) | 0.81 | 0.79 | 0.84 | 0.82 | 38 | 10 | 7 | 35 |
+| QA | 30 | 0.53 (0.20 to 0.80) | 0.77 | 0.79 | 0.73 | 0.76 | 11 | 3 | 4 | 12 |
+| Summary | 30 | 0.80 (0.55 to 1.00) | 0.90 | 0.93 | 0.87 | 0.90 | 13 | 1 | 2 | 14 |
+| Data2txt | 30 | 0.53 (0.24 to 0.80) | 0.77 | 0.70 | 0.93 | 0.80 | 14 | 6 | 1 | 9 |
+
+Judge against itself: 97% equal verdicts on 30 answers, kappa 0.93 (0.76 to 1.00).
+
+Dev set (2026-12-27), all 60 answers judged:
+
+| Set | Answers | Kappa (95%) | Accuracy | Precision | Recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 60 | 0.63 (0.43 to 0.81) | 0.82 | 0.79 | 0.87 | 0.83 | 26 | 7 | 4 | 23 |
+| QA | 20 | 0.50 (0.08 to 0.80) | 0.75 | 0.73 | 0.80 | 0.76 | 8 | 3 | 2 | 7 |
+| Summary | 20 | 0.70 (0.34 to 1.00) | 0.85 | 0.89 | 0.80 | 0.84 | 8 | 1 | 2 | 9 |
+| Data2txt | 20 | 0.70 (0.38 to 1.00) | 0.85 | 0.77 | 1.00 | 0.87 | 10 | 3 | 0 | 7 |
+
+- False alarms (a supported answer failed): 10 of 45 on test, 7 of 30 on dev. Misses: 7 of 45 and 4 of 30.
+- **0.75, the bar for Claude to replace Gemini as the default judge: not reached.**
+- **0.6 with a lower interval end of at least 0.4 (the proposed gate rule, Q12): met, narrowly.** Claude's verdicts still do not block: `CALIBRATED` is unchanged, and that is a person's decision.
+
+### Claude Sonnet 5.6 (`claude-sonnet-5-6`)
+Dev set (2026-12-27), all 60 answers judged. **Kappa 0.47 (0.27 to 0.66).**
+
+| Set | Answers | Kappa (95%) | Accuracy | Precision | Recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 60 | 0.47 (0.27 to 0.66) | 0.73 | 0.66 | 0.97 | 0.78 | 29 | 15 | 1 | 15 |
+| QA | 20 | 0.60 (0.22 to 0.90) | 0.80 | 0.75 | 0.90 | 0.82 | 9 | 3 | 1 | 7 |
+| Summary | 20 | 0.40 (0.10 to 0.74) | 0.70 | 0.62 | 1.00 | 0.77 | 10 | 6 | 0 | 4 |
+| Data2txt | 20 | 0.40 (0.10 to 0.76) | 0.70 | 0.62 | 1.00 | 0.77 | 10 | 6 | 0 | 4 |
+
+- It failed 15 of the 30 supported answers and missed 1 of the 30 unsupported ones.
+- **Test set not run:** the bar, set before the run, was a dev kappa of at least 0.73.
+
+### What the Claude runs cost
+| Run | Requests | Input tokens | Output tokens | Price |
+|---|---|---|---|---|
+| Haiku, dev | 12 | 93,178 | 30,168 | $0.0244 |
+| Haiku, test and repeats | 24 | 169,965 | 61,765 | $0.0479 |
+| Sonnet, dev | 12 | 93,658 | 23,463 | $0.4219 |
+
+No request failed or was retried. The human labels are RAGTruth's; nobody has checked the answers where a judge and those labels disagree.
+
+Haiku has now seen the test set with `judge-1`. A changed prompt cannot be measured on it again for Haiku.
 
 ## Why this sample size
 The first plan had 300 answers and 90 requests. It was cut to 60 dev and 90 test answers, with 30 judged twice, on 2026-12-24 (approved by the project owner) before any answer was judged.
@@ -71,9 +122,11 @@ With 60 test answers the lower end would sit exactly on the 0.4 limit proposed b
 
 ## Prompt versions
 
-| Version | Dev kappa | Test kappa |
-|---|---|---|
-| `judge-1` (T05, unchanged) | not measured | not measured |
+| Version | Judge | Dev kappa | Test kappa |
+|---|---|---|---|
+| `judge-1` (T05, unchanged) | `gemini-3.6-flash` | to be added | to be added |
+| `judge-1` | `claude-haiku-5-5` | 0.63 | 0.62 |
+| `judge-1` | `claude-sonnet-5-6` | 0.47 | not run |
 
 ## Limits
 - **Correctness is not calibrated.** RAGTruth covers faithfulness only.
