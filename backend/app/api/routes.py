@@ -14,7 +14,7 @@ from app.adapters.connection_check import result, try_out
 from app.adapters.http_chat import check_auth_env_var, scrub
 from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, seal, variable_key
 from app.adapters.public import NotPublic, check_public_url
-from app.adapters.settings import changed, connection
+from app.adapters.settings import NO_HISTORY, changed, connection, takes_history
 from app.api.auth import Caller, current_caller
 from app.core import final_check
 from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
@@ -46,6 +46,7 @@ from app.generator.profile import new_profile
 from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
 from app.packs.agent import pack_cases
+from app.packs.conversation import PACK_NAME as CONVERSATION, pack_cases as conversation_cases
 
 router = APIRouter()
 
@@ -744,6 +745,21 @@ def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_reposit
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases), "cases": len(cases)}
+
+
+@router.post("/apps/{app_id}/conversation-suite", status_code=201)
+def conversation_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
+    """A suite of follow-up questions, each after a written conversation
+    (app/packs/conversation.py)."""
+    app = require_app(repo, app_id)
+    try:
+        name, cases = conversation_cases(pack)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases), "cases": len(cases)}
+    if not takes_history(connection(app).body):
+        made["warning"] = f"a run will be refused: {NO_HISTORY}"
+    return made
 
 
 @router.post("/apps/{app_id}/generate-suite", status_code=202)

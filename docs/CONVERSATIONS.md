@@ -1,6 +1,6 @@
 # Test cases with several messages: options (T43)
 
-Nothing is built. This needs your decision.
+Option A was built in T47, with the four recommendations below ([API](API.md#conversations-t47)). The judge does not score these cases. Option B is not built. The text below is as it was before the decision.
 
 ## Today
 One test case is one message and one reply. The request is built from the app's settings, with `{{question}}` and `{{language}}`.

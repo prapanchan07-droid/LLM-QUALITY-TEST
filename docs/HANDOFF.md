@@ -2389,3 +2389,10 @@ Not done / known issues: docs/SRS.md and task briefs are missing; folder is not 
 Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
+
+## 2026-12-27, Claude Code, T47 conversations
+Done: test cases with a written history. `POST /apps/{id}/conversation-suite` loads them from a pack, and the body template gets the turns where it says `"{{history}}"`. A run is refused if the chatbot has no place for them. Rules check the last reply.
+Not done / known issues: live conversation (option B); the judge skips these cases; tried with a stand-in only, not a real chatbot.
+Next agent must know: `app/packs/conversation.py`; the history is `case.input.history`. No migration. When T46 is merged too, contacts named in an earlier turn count as known.
+Requests to other agent (Antigravity): (1) an upload for a conversation pack, next to the agent pack, showing `warning`; (2) show `input.history` above the question wherever a case is shown; (3) allow `"{{history}}"` in the body template field, with one line of help.
+How to run / test: `pytest tests/test_conversations.py` in `backend/`. No new environment variables.

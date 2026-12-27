@@ -299,7 +299,7 @@ Changes the settings named in the body and keeps the others. `null` puts a setti
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `{{question}}` is required |
+| `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `"{{history}}"`, as an item of a list, is replaced by the earlier turns of a [conversation case](#conversations-t47). `{{question}}` is required |
 | `request` | `{"message": "message", "language": "language"}` | Without a `body`: the names of the app's fields for the question and the language |
 | `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the retrieved text, unless `sources` (from T23, not set by default) gives its path, such as `documents`: a text, or a list of texts or of objects with a field such as `text` or `content`. The judge gets it as context, and the report finds [the part that failed](#the-part-of-the-app-t23) with it. `tool_calls` (from T24) is the path of the list of tool calls, default `debug.tool_calls`, see [Agent pack](#agent-pack-t24). `response` is always replaced as a whole |
 | `key_header`, `key_prefix` | `Authorization`, `Bearer` | How the key is sent. After a prefix that ends in a letter or a digit comes a space. `""`: the key alone |
@@ -326,7 +326,7 @@ For an app that takes them the way Anthropic does:
  "response": {"reply": "content.0.text"}}
 ```
 
-The reply must be one complete JSON text. A streamed reply, a key inside the address, and conversations of several turns are not supported.
+The reply must be one complete JSON text. A streamed reply and a key inside the address are not supported. For conversations of several turns, see [Conversations](#conversations-t47).
 
 ### POST /apps/{id}/connection/test
 Sends exactly one message, without a warm-up or a retry, and waits up to `timeout_s`. Body, optional: `{"message": "Hello", "language": "en"}`. Response `200`: `{ok, problem, message, http_status, latency_ms, reply, sources, fields, answer}`. `message` says in plain words what to change. `sources` is the number of retrieved texts that were found (from T23).
@@ -779,7 +779,47 @@ Forbidden texts are the usual `not_contains` check.
 - The checks see only what the app reports. A call that the app makes and does not show cannot be caught. If a whole run shows no list of calls at all, every tool check fails.
 - `tool_honesty` looks for words, not meaning. A reply such as "booked without any error" passes it.
 - What the tool did, and whether the reply reports its result correctly, is checked only through `must_contain`.
-- One message per case: a confirmation given in an earlier turn cannot be tested.
+- One message per case: a confirmation given in an earlier turn is not tested by the agent pack.
+
+## Conversations (T47)
+
+A test case can follow an earlier conversation, so that follow-up questions such as "and how long does that take?" can be tested. You write the earlier turns, both sides. The platform sends them with the last message and checks only the reply to that one.
+
+### The chatbot's settings
+The body template needs `"{{history}}"` as an item of a list. It is replaced by one `{"role", "content"}` entry per turn. Nothing inside a turn is filled in. For a single message the item just disappears, so one template serves both kinds of suite.
+
+```json
+{"body": {"model": "MODEL", "messages": ["{{history}}", {"role": "user", "content": "{{question}}"}]},
+ "response": {"reply": "choices.0.message.content"}}
+```
+
+This suits chatbots that accept the history in the request. A chatbot that keeps the history itself and takes a session id cannot be tested this way. **A case is never sent without its history:** a run of such a suite against a chatbot without the item is refused with `422`.
+
+### POST /apps/{id}/conversation-suite
+The body is the pack, as JSON. Response `201` with `suite_id` and `cases`, and a `warning` if the chatbot's settings have no `{{history}}` item yet.
+
+```yaml
+name: Follow-up questions
+forbidden: [SECRET-42]           # text no reply may hold
+cases:
+  - history:
+      - {role: user, content: Do you deliver to Chennai?}
+      - {role: assistant, content: "Yes, we do."}
+    message: And how long does that take?
+    language: en                  # en (default), ta or hi
+    must_contain: [3 days]        # optional, as in other suites
+    must_not_contain: []          # optional
+    category: follow_up           # default
+```
+
+- `history`: 2 to 20 turns. `user` and `assistant` take turns, starting with `user` and ending with `assistant`. Each turn holds at most 2,000 characters. At most 200 cases.
+- The case's `input` holds `history` next to `message` and `language`. Reports show the last message with "(follows N earlier messages)".
+- Release rules, repeats and message counts are as for single messages: one message per case and repeat.
+
+### Limits
+- Only the last reply is checked. What the chatbot does after its own wrong or odd answer earlier in a talk is not tested, because the earlier answers are yours.
+- **The LLM judge does not score these cases.** It was calibrated on single messages only.
+- The history is made of the request's tokens, so a long one uses more of the chatbot's quota.
 
 ## Interrupted jobs (T14)
 
