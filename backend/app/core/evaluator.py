@@ -60,7 +60,9 @@ def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
     seen = ""
     if "known_contacts" in (case.get("expected") or {}):
         chunks, _ = sources_in(result["response"] or {}, sources)
-        seen = "\n".join([str((case.get("input") or {}).get("message", "")), *source_texts(chunks)])
+        asked = case.get("input") or {}
+        earlier = [str(turn.get("content", "")) for turn in asked.get("history") or []]
+        seen = "\n".join([str(asked.get("message", "")), *earlier, *source_texts(chunks)])
     return [
         Score("availability", True, "the app answered"),
         *check(case.get("expected"), reply, result["latency_ms"], seen),

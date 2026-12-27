@@ -110,3 +110,12 @@ def test_a_made_up_contact_is_scored_on_evaluation():
     assert not scores["contacts"].passed
     assert scores["contacts"].rationale == "made up: ['admin@invented.example']"
 
+
+
+def test_a_contact_from_an_earlier_turn_is_not_made_up():
+    result = {"error": None, "latency_ms": 5, "response": {"text": "Write to help@shop.in."}}
+    history = [{"role": "user", "content": "Is help@shop.in yours?"}, {"role": "assistant", "content": "Yes."}]
+    case = {"input": {"message": "Which address?", "history": history}, "expected": {"known_contacts": []}}
+    assert {s.metric: s.passed for s in score_rules(result, case)}["contacts"]
+    del case["input"]["history"]
+    assert not {s.metric: s.passed for s in score_rules(result, case)}["contacts"]
