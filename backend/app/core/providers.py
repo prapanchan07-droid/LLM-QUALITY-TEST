@@ -36,16 +36,26 @@ class Reply:
 
 class ProviderError(Exception):
     def __init__(
-        self, message: str, *, retryable: bool = True, retry_after: float | None = None, broken: bool = False
+        self, message: str, *, retryable: bool = True, retry_after: float | None = None, broken: bool = False,
+        usage: tuple[int, int] | None = None, may_be_billed: bool = False, refused: bool = False,
     ):
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
         self.broken = broken  # the model did answer, but with JSON that is wrong or cut off
+        # For a paid provider: the tokens that the failed request used, or that
+        # nobody knows whether it was charged (no answer came).
+        self.usage = usage
+        self.may_be_billed = may_be_billed
+        self.refused = refused  # the model would not answer this text
 
 
 class Provider(ABC):
     name: str
+    # A paid provider costs money for each request. It is never used unless a
+    # caller names it, and it has a spending cap (llm_client).
+    paid = False
+    spend_cap_usd: float | None = None
 
     def __init__(
         self,
@@ -224,8 +234,96 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         super().__init__(models, *args, **kwargs)
 
 
+
+class ClaudeProvider(Provider):
+    """Claude, through Anthropic's SDK. Paid: used only when named. Current
+    models take no temperature and no seed, so two answers can differ."""
+
+    name = "claude"
+    paid = True
+    base_url = "https://api.anthropic.com"
+
+    def __init__(
+        self,
+        models: dict[str, str],
+        requests_per_minute: int,
+        requests_per_day: int | None = None,
+        api_key: str | None = None,
+        tokens_per_minute: int | None = None,
+        max_output_tokens: int | None = None,
+        *,
+        prices_usd_per_mtok: dict[str, list[float]],
+        spend_cap_usd: float,
+        effort: str = "medium",
+        http_client=None,
+    ):
+        super().__init__(models, requests_per_minute, requests_per_day, api_key,
+                         tokens_per_minute, max_output_tokens)
+        unpriced = sorted(set(models.values()) - set(prices_usd_per_mtok))
+        if unpriced:  # without a price there is no cap
+            raise ValueError(f"claude: no price for {unpriced}")
+        self.prices = prices_usd_per_mtok
+        self.spend_cap_usd = float(spend_cap_usd)
+        self.effort = effort
+        self._http_client = http_client
+
+    def cost_usd(self, model: str, input_tokens: int, output_tokens: int) -> float:
+        input_price, output_price = self.prices[model]
+        return (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+
+    def generate(self, request: Request) -> Reply:
+        try:  # imported here, so that the platform runs without it until it is used
+            import anthropic
+        except ImportError:
+            raise ProviderError("claude: the anthropic package is not installed "
+                                "(pip install -r backend/requirements.txt)", retryable=False) from None
+        output_config: dict = {"effort": request.effort or self.effort}
+        if request.json_schema is not None:
+            # Claude's schemas know no limits on numbers or lengths. llm_client checks them.
+            output_config["format"] = {"type": "json_schema",
+                                       "schema": anthropic.transform_schema(request.json_schema)}
+        params: dict = {
+            "model": request.model,
+            "max_tokens": self.output_tokens(request),
+            "messages": [{"role": "user", "content": request.prompt}],
+            "output_config": output_config,
+        }
+        if request.system:
+            params["system"] = request.system
+        # The address is given, so that no environment variable can change it. The
+        # SDK does not retry: llm_client counts and pays for every attempt.
+        client = anthropic.Anthropic(api_key=self._api_key, base_url=self.base_url, max_retries=0,
+                                     timeout=TIMEOUT_S, http_client=self._http_client)
+        try:
+            message = client.messages.create(**params)
+        except anthropic.APIStatusError as exc:
+            status = exc.status_code
+            try:
+                retry_after = float(exc.response.headers.get("retry-after", ""))
+            except ValueError:
+                retry_after = None
+            # Never the body of the answer: it may repeat what was sent.
+            raise ProviderError(f"claude: HTTP {status}", retryable=status in (408, 409, 429) or status >= 500,
+                                retry_after=retry_after) from None
+        except anthropic.AnthropicError as exc:  # no connection, a timeout, an unreadable answer
+            raise ProviderError(f"claude: {type(exc).__name__}", may_be_billed=True) from None
+
+        usage = message.usage
+        used = (usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0),
+                usage.output_tokens)
+        stop = message.stop_reason
+        if stop == "refusal":
+            raise ProviderError("claude: refused to answer", retryable=False, usage=used, refused=True)
+        if stop == "max_tokens":
+            raise ProviderError("claude: the answer was cut off at max_tokens", broken=True, usage=used)
+        if stop not in ("end_turn", "stop_sequence"):
+            raise ProviderError(f"claude: stopped with {stop}", broken=True, usage=used)
+        text = "".join(block.text for block in message.content if block.type == "text")
+        return Reply(text, message.model, *used)
+
+
 PROVIDERS: dict[str, type[Provider]] = {
-    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider)
+    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider, ClaudeProvider)
 }
 
 

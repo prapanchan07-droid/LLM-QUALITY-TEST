@@ -5,7 +5,9 @@
 
 Order of work: cache, then each provider of the purpose in turn (budget check,
 rate limit, request, backoff on failure). `order` in models.yaml says which
-providers serve a purpose. Only synthetic or public data may be sent (NFR-11).
+providers serve a purpose. A paid provider is used only when a caller names it,
+never as a fallback, and stops at its spending cap. Only synthetic or public data
+may be sent (NFR-11).
 """
 
 import hashlib
@@ -60,6 +62,10 @@ class NotCached(LLMError):
     pass
 
 
+class ModelRefused(LLMError):
+    """The model would not answer this text. The next text may be answered."""
+
+
 @dataclass(frozen=True)
 class LLMResult:
     text: str
@@ -93,12 +99,40 @@ class Budget:
                 "create table if not exists calls "
                 "(day text, provider text, n integer, primary key (day, provider))"
             )
+            db.execute("create table if not exists spend (provider text primary key, usd real)")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30, isolation_level=None)
 
     def reset_run(self) -> None:
         self.run_count = 0
+
+    def spent_usd(self, provider: str) -> float:
+        with closing(self._connect()) as db:
+            row = db.execute("select usd from spend where provider = ?", (provider,)).fetchone()
+        return row[0] if row else 0.0
+
+    def reserve_usd(self, provider: str, most: float, cap: float) -> None:
+        """Set money aside for a request before it is sent, at its highest possible
+        price. BudgetExceeded if that could pass the cap. The total is kept for
+        good: it is not reset each day."""
+        with self._lock, closing(self._connect()) as db:
+            db.execute("begin immediate")  # atomic across processes
+            row = db.execute("select usd from spend where provider = ?", (provider,)).fetchone()
+            spent = row[0] if row else 0.0
+            if spent + most > cap:
+                db.execute("rollback")
+                raise BudgetExceeded(
+                    f"{provider}: spending cap of ${cap:.2f} reached (${spent:.2f} used, and the next "
+                    f"request could cost ${most:.2f}). Raise spend_cap_usd in models.yaml to go on")
+            db.execute("insert into spend values (?, ?) on conflict (provider) do update set usd = usd + ?",
+                       (provider, most, most))
+            db.execute("commit")
+
+    def settle_usd(self, provider: str, reserved: float, actual: float) -> None:
+        """Replace a reservation by what the request cost."""
+        with self._lock, closing(self._connect()) as db:
+            db.execute("update spend set usd = max(0, usd + ?) where provider = ?", (actual - reserved, provider))
 
     def spend(self, provider: str, provider_per_day: int | None = None) -> bool:
         """Count one request. False if this provider's daily cap is used up;
@@ -219,11 +253,20 @@ class LLMClient:
             for p in providers if p.tokens_per_minute
         }
 
-    def _providers_for(self, purpose: str) -> list[Provider]:
-        if purpose not in self.order:
-            return self.providers
+    def _providers_for(self, purpose: str, named: str | None = None) -> list[Provider]:
         by_name = {p.name: p for p in self.providers}
-        return [by_name[name] for name in self.order[purpose] if name in by_name]
+        if named is not None:
+            if named not in by_name:
+                raise ValueError(f"unknown provider: {named}")
+            return [by_name[named]]
+        chosen = self.providers if purpose not in self.order else [
+            by_name[name] for name in self.order[purpose] if name in by_name]
+        # A paid provider only ever on request: it needs its own consent.
+        return [p for p in chosen if not p.paid]
+
+    def ready(self, provider: str) -> bool:
+        """Whether this provider is set up and has a key."""
+        return any(p.name == provider and p.available for p in self.providers)
 
     def complete(
         self,
@@ -236,20 +279,23 @@ class LLMClient:
         cached_only: bool = False,
         temperature: float | None = None,
         effort: str | None = None,
+        provider: str | None = None,
     ) -> LLMResult:
         """`variant` only separates cache entries, e.g. for a second judge.
         `cached_only` raises NotCached instead of sending a request.
         `temperature` replaces that of the purpose, and `effort` says how much a
-        reasoning model may think. Both are not part of the cache key."""
+        reasoning model may think. Both are not part of the cache key.
+        `provider` asks that one provider and no other, with a cache of its own."""
         if purpose not in ("judge", "generate"):
             raise ValueError(f"unknown purpose: {purpose}")
         if json_schema is not None:
             validator_for(json_schema).check_schema(json_schema)
 
+        providers = self._providers_for(purpose, provider)
+        own = [f"{provider}:{providers[0].models[purpose]}"] if provider else []
         path = self._cache_path(
-            prompt, system, json_schema, seed, *([variant] if variant else [])
+            prompt, system, json_schema, seed, *([variant] if variant else []), *own
         )
-        providers = self._providers_for(purpose)
         cached = self._read_cache(path)
         # A provider that no longer serves this purpose must not answer from the cache.
         if cached and cached.provider in {p.name for p in providers}:
@@ -257,7 +303,7 @@ class LLMClient:
         if cached_only:
             raise NotCached("no stored reply")
 
-        failures = []
+        failures, refused = [], False
         for provider in providers:
             if not provider.available:
                 failures.append(f"{provider.name}: no API key")
@@ -276,9 +322,12 @@ class LLMClient:
             except ProviderError as exc:
                 logger.warning("LLM provider failed, trying next: %s", exc)
                 failures.append(str(exc))
+                refused = refused or exc.refused
                 continue
             self._write_cache(path, result)
             return result
+        if refused:
+            raise ModelRefused("; ".join(failures))
         raise AllProvidersFailed("; ".join(failures) or "no providers configured")
 
     def _ask(self, provider: Provider, request: Request) -> LLMResult:
@@ -311,17 +360,29 @@ class LLMClient:
         tokens = self._tokens.get(provider.name)
         booked = request.prompt_tokens + provider.output_tokens(request)
         for attempt in range(self.max_retries + 1):
-            if not self.budget.spend(provider.name, provider.requests_per_day):
-                raise ProviderError(f"{provider.name}: daily cap reached")
+            reserved = self._reserve(provider, request)
+            try:
+                if not self.budget.spend(provider.name, provider.requests_per_day):
+                    raise ProviderError(f"{provider.name}: daily cap reached")
+            except (BudgetExceeded, ProviderError):
+                self._settle(provider, reserved, 0.0)
+                raise
             self._limiters[provider.name].acquire()
             if tokens:
                 tokens.acquire(booked)
             try:
                 reply = provider.generate(request)
+                if reply.input_tokens is not None and reply.output_tokens is not None:
+                    self._settle(provider, reserved, self._cost(provider, request.model,
+                                                                reply.input_tokens, reply.output_tokens))
                 if tokens:
                     tokens.spent((reply.input_tokens or 0) + (reply.output_tokens or 0) or booked)
                 return reply
             except ProviderError as exc:
+                if exc.usage:
+                    self._settle(provider, reserved, self._cost(provider, request.model, *exc.usage))
+                elif not exc.may_be_billed:  # refused at the door: nothing was charged
+                    self._settle(provider, reserved, 0.0)
                 if exc.broken:  # maybe cut off, because the model thought for too long
                     request = replace(request, effort="low")
                     if tokens:
@@ -336,6 +397,23 @@ class LLMClient:
                 ):
                     raise
                 self._sleep(delay)
+
+    def _cost(self, provider: Provider, model: str, input_tokens: int, output_tokens: int) -> float:
+        return provider.cost_usd(model, input_tokens, output_tokens) if provider.paid else 0.0
+
+    def _reserve(self, provider: Provider, request: Request) -> float:
+        """The highest price of one request, set aside before it is sent. The
+        prompt is counted half as large again as the free providers need."""
+        if not provider.paid:
+            return 0.0
+        most = self._cost(provider, request.model, request.prompt_tokens * 3 // 2,
+                          provider.output_tokens(request))
+        self.budget.reserve_usd(provider.name, most, provider.spend_cap_usd)
+        return most
+
+    def _settle(self, provider: Provider, reserved: float, actual: float) -> None:
+        if provider.paid:
+            self.budget.settle_usd(provider.name, reserved, actual)
 
     def _cache_path(self, *key: Any) -> Path:
         digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
@@ -363,6 +441,7 @@ def build_client(config_path: Path = CONFIG_PATH, cache_dir: Path = CACHE_DIR) -
         "gemini": settings.gemini_api_key,
         "groq": settings.groq_api_key,
         "openrouter": settings.openrouter_api_key,
+        "claude": settings.qe_anthropic_key,
     }
     providers = []
     for entry in config["providers"]:

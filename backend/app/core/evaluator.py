@@ -76,10 +76,12 @@ def evaluate_run(
     client: LLMClient | None = None,
     use_judge: bool = False,
     variant: str | None = None,
+    judge_by: str | None = None,
 ) -> int:
     """Score every result and replace the run's scores. Returns the row count.
 
     `use_judge` sends replies to an external LLM: only with the owner's permission.
+    `judge_by` names another judge than the default one, which needs its own.
 
     Progress is recorded on the run. Only the exception type is stored or
     logged, because a message could hold a URL or a key.
@@ -92,7 +94,7 @@ def evaluate_run(
     try:
         repo.set_evaluation(run_id, "running")
         with working_on(repo, "evaluation", run_id):
-            count = _score_run(repo, run, client, use_judge, variant)
+            count = _score_run(repo, run, client, use_judge, variant, judge_by)
         repo.set_evaluation(run_id, "done")
     except Exception as exc:
         logger.error("evaluation of run %s failed: %s", run_id, type(exc).__name__)
@@ -124,6 +126,7 @@ def _score_run(
     client: LLMClient | None,
     use_judge: bool,
     variant: str | None,
+    judge_by: str | None,
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"], held_out=is_final(run))}
@@ -168,7 +171,7 @@ def _score_run(
         if client is None:
             client = get_client()
             client.budget.reset_run()  # one evaluation is one budget "run"
-        for key, judged in judge(client, pending, variant).items():
+        for key, judged in judge(client, pending, variant, judge_by).items():
             scores[key].extend(judged)
 
     rows = [
