@@ -120,3 +120,12 @@ def test_012_adds_facts_and_drafts_and_changes_no_app():
     # The older kinds of jobs stay allowed.
     assert "check (kind in ('run', 'evaluation', 'generation', 'profile'))" in sql
     assert not re.search(r"\b(drop table|delete from|update|insert)\b", sql)
+
+
+def test_016_adds_judge_corrections_and_changes_nothing_else():
+    sql = (ROOT / "backend" / "migrations" / "016_judge_corrections.sql").read_text(encoding="utf-8").lower()
+    assert "create table if not exists judge_corrections" in sql
+    assert "alter table judge_corrections enable row level security" in sql
+    code = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", code)
+

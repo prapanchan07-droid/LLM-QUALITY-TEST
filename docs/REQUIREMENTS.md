@@ -50,7 +50,7 @@ Audit of the project against [SRS.md](SRS.md), 25 December 2026, `main` at `5b25
 | FR-12 results per language | Should | done | `by_language` in the report, `test_report.py`, T23 check | |
 | FR-13 CLI or Action with threshold | Must | done | `scripts/qe_gate.py`, `.github/actions/qe-gate`, `gate-demo.yml` runs it live, `test_gate.py` | Not used from another repository yet |
 | FR-14 dashboard and exportable report | Should | partly | `frontend/`, report as HTML and CSV (T23, T23b) | Comparisons and gate results cannot be exported; see [the dashboard table](#can-a-user-do-it-from-the-dashboard) |
-| FR-15 correct judge labels into the gold set | Could | not built | | "The question is wrong" marks a test question, not a judge label |
+| FR-15 correct judge labels into the gold set | Could | partly | T42: the owner marks a verdict as wrong with a reason (`judge_corrections`, `test_corrections.py`) | Migration 016 is not applied, there is no dashboard button, and the marks are not yet put into a gold set |
 | FR-16 test packs (test cases) from configuration; the rest of a new app type is code | Must | changed | Pack files hold the cases (`scripts/packs/agent_bot.yaml`), `test_agent_pack.py`, T24 live check | Nothing of the changed requirement. The original one, templates, rubric and metrics from configuration, is not built |
 | FR-17 adapters for HTTP and OpenAI-compatible | Must | done | One configurable adapter, `app/adapters/settings.py`, `test_adapter.py`, T17 check with OpenAI-style and Anthropic-style stand-ins | Never tried with a real outside API |
 | FR-18 adapters for audio and agent traces | Should | partly | `response.tool_calls`, `test_agent_pack.py`, T24 live check | No audio |
