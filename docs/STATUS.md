@@ -77,7 +77,7 @@ Status values: todo, in progress, review, done.
 | T37 | done | Claude Code | t37-stored-keys (merged, PR #71) | 2026-12-26 |
 | T35b | done | Antigravity | t35-t37-auth-limits-keys (merged, PR #72) | 2026-12-26 |
 | T38 | done | Antigravity | t38-dashboard-qa-fixes (merged, PR #73) | 2026-12-26 |
-| T40b | review | Antigravity | t40-t42-held-out-and-judge | 2026-12-27 |
+| T40b | done | Antigravity | t40-t42-held-out-and-judge (merged, PR #79) | 2026-12-27 |
 | T39 | review | Claude Code | t38-suite-jobs-cap | 2026-12-26 |
 | T40 | review | Claude Code | t40-held-out | 2026-12-26 |
 | T42 | review | Claude Code | t42-judge-corrections | 2026-12-26 |
@@ -89,3 +89,4 @@ Status values: todo, in progress, review, done.
 | T47 | review | Claude Code | t47-conversations | 2026-12-27 |
 | T48 | review | Claude Code | t48-streamed-replies | 2026-12-27 |
 | T49 | review | Claude Code | t49-import-records | 2026-12-27 |
+| T44b | review | Antigravity | t44-dashboard-81-to-86 | 2026-12-27 |

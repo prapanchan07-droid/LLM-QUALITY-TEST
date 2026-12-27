@@ -15,6 +15,7 @@ import {
   shortId,
 } from "../utils/format";
 import { formatSuiteLabel } from "./CasesPage";
+import { ImportRecordingPanel } from "./ImportRecordingPanel";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunsPageProps {
@@ -419,6 +420,18 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         </div>
       )}
 
+      {!loading && selectedAppId && (
+        <ImportRecordingPanel
+          client={client}
+          appId={selectedAppId}
+          suites={suites}
+          onImported={async () => {
+            const refreshed = await client.listRuns();
+            setRuns(refreshed);
+          }}
+        />
+      )}
+
       {startMessage && (
         <div className="state-box state-info" role="status">
           {startMessage}
@@ -484,6 +497,14 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                     <td>
                       <div className="status-cell">
                         <StatusBadge status={run.status} />
+                        {Boolean(run.config?.imported) && (
+                          <span
+                            className="badge badge-incomplete"
+                            data-testid={`imported-badge-${run.id}`}
+                          >
+                            imported
+                          </span>
+                        )}
                         {run.incomplete && (
                           <span
                             className="badge badge-incomplete"

@@ -49,7 +49,9 @@ export function RunDetailPage({
   const [continueMessage, setContinueMessage] = useState<string | null>(null);
   const [continueError, setContinueError] = useState<string | null>(null);
   const [useJudge, setUseJudge] = useState(false);
+  const [judgeBy, setJudgeBy] = useState<"gemini" | "claude">("gemini");
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [allowClaude, setAllowClaude] = useState(false);
   const [judgeRequested, setJudgeRequested] = useState(false);
   const [correctionsAvailable, setCorrectionsAvailable] = useState(false);
   const [markingKey, setMarkingKey] = useState<string | null>(null);
@@ -60,7 +62,9 @@ export function RunDetailPage({
 
   useEffect(() => {
     setUseJudge(false);
+    setJudgeBy("gemini");
     setAllowExternalLlm(false);
+    setAllowClaude(false);
     setJudgeRequested(false);
   }, [runId]);
   const [questionsByCase, setQuestionsByCase] = useState<
@@ -192,12 +196,24 @@ export function RunDetailPage({
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const withJudge = operator && useJudge && allowExternalLlm;
+      const wantsClaude = judgeBy === "claude";
+      const withJudge =
+        operator &&
+        useJudge &&
+        allowExternalLlm &&
+        (!wantsClaude || allowClaude);
       setJudgeRequested(withJudge);
       const resp = await client.evaluateRun(
         runId,
         withJudge
-          ? { judge: true, allowExternalLlm: true }
+          ? wantsClaude
+            ? {
+                judge: true,
+                allowExternalLlm: true,
+                judgeBy: "claude",
+                allowClaude: true,
+              }
+            : { judge: true, allowExternalLlm: true }
           : { judge: false }
       );
       setEvaluateMessage(
@@ -380,7 +396,7 @@ export function RunDetailPage({
               </span>
             </div>
           )}
-          {run && isIncomplete && isFinished && (
+          {run && isIncomplete && isFinished && !run.config?.imported && (
             <button
               type="button"
               className="btn-secondary"
@@ -389,6 +405,14 @@ export function RunDetailPage({
             >
               {continuing ? "Continuing…" : "Continue"}
             </button>
+          )}
+          {Boolean(run?.config?.imported) && (
+            <span
+              className="badge badge-incomplete"
+              data-testid="run-imported-badge"
+            >
+              imported
+            </span>
           )}
           {onOpenReport && summary?.evaluated && (
             <button
@@ -408,23 +432,64 @@ export function RunDetailPage({
                   onChange={(e) => setUseJudge(e.target.checked)}
                 />
                 <span>Use LLM judge</span>
-                <span
-                  className="judge-quota-note"
-                  data-testid="judge-quota-note"
+              </label>
+              {useJudge && (
+                <label className="control-label" style={{ minWidth: "170px" }}>
+                  <span>Judge provider</span>
+                  <select
+                    aria-label="Judge provider"
+                    value={judgeBy}
+                    onChange={(e) => {
+                      const next = e.target.value as "gemini" | "claude";
+                      setJudgeBy(next);
+                      setAllowExternalLlm(false);
+                      setAllowClaude(false);
+                    }}
+                  >
+                    <option value="gemini">Gemini (free)</option>
+                    <option value="claude">Claude (paid, Anthropic)</option>
+                  </select>
+                </label>
+              )}
+              {judgeBy === "gemini" ? (
+                <>
+                  <span
+                    className="judge-quota-note"
+                    data-testid="judge-quota-note"
+                  >
+                    (uses limited daily Gemini quota)
+                  </span>
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={allowExternalLlm}
+                      onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                    />
+                    <span>
+                      My replies are synthetic or public and may be sent to Gemini
+                    </span>
+                  </label>
+                </>
+              ) : (
+                <label
+                  className="checkbox-label"
+                  data-testid="claude-consent-label"
                 >
-                  (uses limited daily Gemini quota)
-                </span>
-              </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={allowExternalLlm}
-                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
-                />
-                <span>
-                  My replies are synthetic or public and may be sent to Gemini
-                </span>
-              </label>
+                  <input
+                    type="checkbox"
+                    checked={allowClaude}
+                    onChange={(e) => {
+                      setAllowClaude(e.target.checked);
+                      setAllowExternalLlm(e.target.checked);
+                    }}
+                  />
+                  <span>
+                    My replies are synthetic or public and may be sent to Claude
+                    (paid, Anthropic). Claude verdicts are reported only and do
+                    not block releases.
+                  </span>
+                </label>
+              )}
             </>
           )}
           <button
@@ -433,7 +498,11 @@ export function RunDetailPage({
             disabled={
               evaluating ||
               loading ||
-              (operator && useJudge && !allowExternalLlm)
+              (operator &&
+                useJudge &&
+                (judgeBy === "claude"
+                  ? !allowClaude || !allowExternalLlm
+                  : !allowExternalLlm))
             }
             onClick={handleEvaluate}
           >

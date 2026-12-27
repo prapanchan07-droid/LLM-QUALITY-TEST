@@ -2,6 +2,29 @@
 
 Newest first.
 
+## 2026-12-27 19:28, Antigravity, T44b (dashboard screens for #81–#86)
+
+Done:
+- **T44 (Claude judge choice & consent):** `RunDetailPage.tsx`, `api/client.ts`, `ComparisonReportView.tsx` — operator can select `"Gemini (free)"` (default) or `"Claude (paid, Anthropic)"`; Claude requires its explicit consent naming Claude, stating it is paid, and that verdicts are reported only (`judge_by=claude&allow_claude=true`, never sent with Gemini); `409`/`422` messages shown verbatim; metrics with `calibrated: false` marked `"reported only"`.
+- **T45 (judge rule warnings):** `GatePage.tsx`, `ComparisonReportView.tsx` — added `min_judged_groups` (default `30`, min `30`); warnings starting with `READ BEFORE YOU RELEASE` highlighted prominently.
+- **T46 (made-up contacts):** `GatePage.tsx`, `api/types.ts` — added `contacts` (`"Made-up contacts"`) to `DEFAULT_GATED_METRICS` / `GATED_METRIC_LABELS`, `on_made_up_contact` (`"On made-up contact"`, default `block`), and `made_up_contact` reason label.
+- **T47 (conversations):** `GenerateSuitePage.tsx`, `CasesPage.tsx`, `AppsPage.tsx`, `api/client.ts` — added conversation pack upload/paste (`POST /apps/{id}/conversation-suite`) displaying `warning`; displayed `input.history` above the question in `CasesPage`; added `{{history}}` help text on `AppsPage` body template.
+- **T48 (streamed replies):** `AppsPage.tsx`, `api/types.ts` — added `stream_path` and `stream_end` (`marker`/`close`) fields; handled `bad_stream` clearly and suggested `stream_path` on `streamed_reply`.
+- **T49 (import recorded answers):** `ImportRecordingPanel.tsx`, `RunsPage.tsx`, `RunDetailPage.tsx`, `api/client.ts` — added upload screen (`.csv/.json/.jsonl`, version label, new suite name or existing suite dropdown, personal-data warning), displays `warnings[]`, marks runs with `config.imported` as `"imported"` (and hides **Continue** on imported runs).
+- Added Vitest tests in `frontend/src/test/DashboardT44ToT49.test.tsx`.
+
+Not done / known issues:
+- Live Chrome phone-width check could not run if `DevToolsActivePort` is not active.
+
+Next agent must know:
+- Did not touch `demo_apps/college_bot` (PR #80 waiting), `.env`, Supabase, running servers, or the main folder. Left `demo_apps/stop_demo.ps1` untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-27 10:58, Antigravity, T40b (T40 held-out questions & T42 judge corrections UI)
 
 Done:

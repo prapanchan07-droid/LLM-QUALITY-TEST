@@ -518,9 +518,31 @@ export function ComparisonReportView({
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>
           <ul>
-            {displayWarnings.map((w, idx) => (
-              <li key={`${idx}-${w}`}>{w}</li>
-            ))}
+            {displayWarnings.map((w, idx) => {
+              const isReleaseNotice = w.startsWith("READ BEFORE YOU RELEASE");
+              return (
+                <li
+                  key={`${idx}-${w}`}
+                  style={
+                    isReleaseNotice
+                      ? {
+                          fontWeight: 700,
+                          color: "#991b1b",
+                          background: "#fee2e2",
+                          padding: "0.3rem 0.5rem",
+                          borderRadius: "4px",
+                          marginBottom: "0.25rem",
+                        }
+                      : undefined
+                  }
+                  data-testid={
+                    isReleaseNotice ? "read-before-release-warning" : undefined
+                  }
+                >
+                  {w}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
@@ -637,6 +659,15 @@ export function ComparisonReportView({
               <tr key={name} data-testid={`compare-metric-${name}`}>
                 <td className="mono">
                   {metricDisplayName(name)}
+                  {m.calibrated === false && (
+                    <span
+                      className="badge badge-incomplete"
+                      data-testid={`reported-only-${name}`}
+                      style={{ marginLeft: "0.4rem" }}
+                    >
+                      reported only
+                    </span>
+                  )}
                   {m.cases_scored < 10 && (
                     <span
                       className="flag-low-n"

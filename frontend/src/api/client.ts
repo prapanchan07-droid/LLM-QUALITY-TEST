@@ -457,13 +457,26 @@ export function createHttpApiClient(
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean; allowExternalLlm?: boolean }
+      options?: {
+        judge?: boolean;
+        allowExternalLlm?: boolean;
+        judgeBy?: "gemini" | "claude";
+        allowClaude?: boolean;
+      }
     ): Promise<EvaluateRunResponse> {
       const judge = options?.judge ?? false;
       const allowExternalLlm = options?.allowExternalLlm ?? false;
+      const judgeBy = options?.judgeBy ?? "gemini";
+      const allowClaude = options?.allowClaude ?? false;
       const params = new URLSearchParams({ judge: judge ? "true" : "false" });
       if (judge && allowExternalLlm) {
         params.set("allow_external_llm", "true");
+        if (judgeBy === "claude") {
+          params.set("judge_by", "claude");
+          if (allowClaude) {
+            params.set("allow_claude", "true");
+          }
+        }
       }
       const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
         runId
@@ -712,6 +725,52 @@ export function createHttpApiClient(
         SLOW_REQUEST_TIMEOUT_MS
       );
     },
+    createConversationSuite(
+      appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number; warning?: string | null }> {
+      return requestJson<{
+        suite_id: string;
+        cases: number;
+        warning?: string | null;
+      }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/conversation-suite`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(pack),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    importRecording(
+      appId: string,
+      payload: {
+        filename: string;
+        content_base64: string;
+        version_label: string;
+        suite_name?: string;
+        suite_id?: string;
+      }
+    ): Promise<{
+      run_id: string;
+      suite_id: string;
+      version_id: string;
+      results: number;
+      warnings: string[];
+    }> {
+      return requestJson(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/imports`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
     generateSuite(
       appId: string,
       payload: GenerateSuiteRequest
@@ -869,7 +928,12 @@ export function createMockApiClient(): ApiClient {
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean; allowExternalLlm?: boolean }
+      options?: {
+        judge?: boolean;
+        allowExternalLlm?: boolean;
+        judgeBy?: "gemini" | "claude";
+        allowClaude?: boolean;
+      }
     ): Promise<EvaluateRunResponse> {
       const found = runs.find((r) => r.id === runId);
       if (!found) {
@@ -980,6 +1044,49 @@ export function createMockApiClient(): ApiClient {
     ): Promise<{ suite_id: string; cases: number }> {
       const cases = Array.isArray(pack.cases) ? pack.cases.length : 0;
       return { suite_id: "agent-suite-mock", cases };
+    },
+    async createConversationSuite(
+      _appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number; warning?: string | null }> {
+      const cases = Array.isArray(pack.cases) ? pack.cases.length : 0;
+      return {
+        suite_id: "conv-suite-mock",
+        cases,
+        warning: null,
+      };
+    },
+    async importRecording(
+      _appId: string,
+      payload: {
+        filename: string;
+        content_base64: string;
+        version_label: string;
+        suite_name?: string;
+        suite_id?: string;
+      }
+    ) {
+      const runId = `run-import-${runs.length + 1}`;
+      runs.unshift({
+        id: runId,
+        status: "completed",
+        app_version_id: `ver-${payload.version_label}`,
+        suite_id: payload.suite_id ?? "suite-import-mock",
+        app_name: "Acme Store",
+        version_label: payload.version_label,
+        suite_name: payload.suite_name ?? "Imported suite",
+        model: null,
+        created_at: new Date().toISOString(),
+        counts: { results: 2, errors: 0 },
+        config: { imported: true },
+      });
+      return {
+        run_id: runId,
+        suite_id: payload.suite_id ?? "suite-import-mock",
+        version_id: `ver-${payload.version_label}`,
+        results: 2,
+        warnings: [],
+      };
     },
     async generateSuite(
       _appId: string,
