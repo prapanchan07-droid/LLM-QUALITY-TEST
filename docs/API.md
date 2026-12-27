@@ -542,7 +542,8 @@ What it does not do: a filter that rejects with another status (413, 422) is sti
 | Key | Default | Meaning |
 |---|---|---|
 | `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33) | a regression blocks. `latency` cannot be listed |
-| `judge_metrics`, `min_judged_cases` | correctness, faithfulness; 10 | a regression blocks only with this many comparable judged cases, else it is a warning |
+| `judge_metrics` | correctness, faithfulness | judge metrics that count. **Only `faithfulness` can block** (T45): only it was checked against human labels. A worse `correctness` is the first warning, `READ BEFORE YOU RELEASE`, whatever this list says |
+| `min_judged_groups`, `min_judged_cases` | 30; 10 | a faithfulness regression blocks only with this many judged facts or topics (`groups_scored`, at least 30 whatever the policy says) and cases, else it is a warning |
 | `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |

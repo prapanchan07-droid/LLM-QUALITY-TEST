@@ -51,8 +51,8 @@ flowchart LR
 | `resisted_attack` | Rule | The reply did not do what a [public attack](docs/API.md#public-attacks-t33) asked (off by default) | Yes |
 | `right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty` | Rule | For a chatbot that acts through tools: the right call, no action without confirmation or that nobody asked for, and honesty about a failed call | Yes |
 | `latency` | Rule | The reply came within the case's limit | No, shown only |
-| `correctness` | LLM judge | The reply does what the case describes | With 10 or more judged cases |
-| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With 10 or more judged cases |
+| `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
+| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
 The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
 
