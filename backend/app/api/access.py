@@ -32,7 +32,7 @@ NOT_FOUND = {
     "run": "run not found", "comparison": "comparison not found", "gate": "gate result not found",
 }
 # Each of these sends texts to an AI provider, on the operator's free quota.
-AI_SWITCHES = ("judge", "allow_external_llm")
+AI_SWITCHES = ("judge", "allow_external_llm", "allow_claude")
 AI_FOR_OPERATOR = "the AI features are for the platform's operator only"
 
 
