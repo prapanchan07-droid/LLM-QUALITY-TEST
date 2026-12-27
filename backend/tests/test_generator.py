@@ -513,7 +513,10 @@ def test_a_copy_renews_only_what_a_reply_must_state(repo, app_id, mock_app, old_
         ["30 days"], ["5 to 7 business days"], ["30 days"], ["Visa", "UPI"], None]
     assert [c["expected"].get("must_contain_any", [None])[0] for c in new] == [
         "return", None, "exchange", None, None]
-    others = lambda c: {k: v for k, v in c["expected"].items() if not k.startswith("must_contain")}
+    others = lambda c: {k: v for k, v in c["expected"].items()
+                        if not k.startswith("must_contain") and k != "known_contacts"}
+    # The seed file is a document: the copy gets its list of contacts, which is empty.
+    assert [c["expected"]["known_contacts"] for c in new] == [["internal-ops@acme.example"]] * 5
     assert [others(c) for c in new] == [others(c) for c in old]
     assert (meta["copied_from"], meta["llm_calls"], meta["model"]) == (old_suite, 0, ["gemini:x"])
     assert (meta["included"], meta["suspect"], meta["prompt_version"]) == (4, 1, making.PROMPT_VERSION)
@@ -868,7 +871,7 @@ def test_confirmed_facts_come_first_and_only_they_decide(repo, app_id, mock_app)
     about = [c for c in repo.list_cases(suite_id) if c["category"] == "grounded"]
     for case in about:
         keys = {"must_contain", "must_contain_any", "behaviour"} if confirmed[case["group_key"].split(":")[1]] else {"same_answer"}
-        assert set(case["expected"]) - {"must_not_contain", "language", "non_empty"} <= keys
+        assert set(case["expected"]) - {"must_not_contain", "language", "non_empty", "known_contacts"} <= keys
     asked = Counter(confirmed[c["group_key"].split(":")[1]] for c in about)
     assert asked[True] and meta["metric_counts"]["contains"] + meta["metric_counts"]["same_answer"] <= meta["included"]
 
@@ -1015,3 +1018,35 @@ def test_a_suite_warns_about_secrets_that_were_not_taken_over(repo, app_id, mock
     assert any("that are not checked: 1." in w for w in warnings)
     assert "OWL-55" not in str(warnings)
     assert not any("OWL-55-HIDDEN" in c["expected"]["must_not_contain"] for c in repo.list_cases(suite))
+
+
+CONTACT = "support@acme-store.example"
+
+
+def test_a_suite_from_a_document_carries_its_contacts(repo, app_id, mock_app):
+    seed_text = MOCK_SEED + f"\n## Forbidden\n- hidden@acme-store.example\n\n<!-- {CONTACT}, 044-2345 6789 -->\n"
+    suite_id, meta = generate(repo, app_id, mock_app, seed_text=seed_text)
+
+    cases = repo.list_cases(suite_id)
+    assert cases and all(CONTACT in c["expected"]["known_contacts"] and
+                         "044-2345 6789" in c["expected"]["known_contacts"] for c in cases)
+    assert meta["metric_counts"]["contacts"] == meta["included"] and meta["group_counts"]["contacts"] > 1
+
+
+@pytest.mark.parametrize("kinds, known", [
+    ([("document", False)], ["help@acme.example"]),
+    ([("system_prompt", False)], ["help@acme.example"]),
+    ([("owner", True)], ["help@acme.example"]),
+    ([("chatbot", True)], ["help@acme.example"]),  # the owner said it is right
+    # What only the chatbot said is no document, and proves nothing.
+    ([("chatbot", False)], None),
+    ([("owner", False)], None),
+])
+def test_which_profile_facts_count_as_a_document(repo, app_id, kinds, known):
+    rows = [{"question": "Who helps?", "answer": "Write to help@acme.example", "source_kind": kind,
+             "confirmed": confirmed} for kind, confirmed in kinds]
+    repo.list_facts = lambda _: rows
+    seed = parse_seed(MOCK_SEED)
+    got = build._known_contacts(repo, repo.get_app(app_id), Options(), seed)
+    assert got == known
+

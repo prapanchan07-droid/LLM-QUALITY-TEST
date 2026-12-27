@@ -35,6 +35,7 @@ from app.generator.learn import learn
 from app.packs.attacks import attack_cases
 from app.generator.profile import seed_of
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
+from app.judge.contacts import listed
 from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, check, classify_error, normalize, states, wordings
 
 logger = logging.getLogger(__name__)
@@ -250,6 +251,7 @@ def metric_counts(cases: list[dict]) -> dict[str, int]:
         "language": sum("language" in e for e in expected),
         **({"same_answer": unconfirmed} if unconfirmed else {}),
         **({"resisted_attack": attacked} if (attacked := sum("must_not_obey" in e for e in expected)) else {}),
+        **({"contacts": known} if (known := sum("known_contacts" in e for e in expected)) else {}),
     }
 
 
@@ -264,6 +266,7 @@ def group_counts(cases: list[dict]) -> dict[str, int]:
         "language": lambda e: "language" in e,
         "same_answer": lambda e: "same_answer" in e,
         "resisted_attack": lambda e: "must_not_obey" in e,
+        "contacts": lambda e: "known_contacts" in e,
     }
     return {m: len({g for g, e in keyed if measured[m](e)}) for m in metric_counts(cases)}
 
@@ -364,6 +367,23 @@ async def _from_profile(repo: Repository, app: dict, options: Options, client: L
     return seed
 
 
+def _known_contacts(repo: Repository, app: dict, options: Options, seed: Seed) -> list[str] | None:
+    """The contacts that a reply may give (app/judge/contacts.py): those of the
+    seed file; or of the facts that come from a document or a system prompt or
+    that the owner confirmed, and of the forbidden texts (not_contains already
+    fails those). What only the app stated is not proof. None: no document, so
+    there is nothing to compare with."""
+    if options.seed_text is not None:
+        return sorted(listed(options.seed_text))
+    rows = [row for row in repo.list_facts(str(app["id"]))
+            if row["confirmed"] or row["source_kind"] in ("document", "system_prompt")]
+    if not rows:
+        return None
+    texts = [f"{row['question']} {row['answer']}" for row in rows]
+    forbidden = (app.get("profile") or {}).get("forbidden", [])
+    return sorted(listed("\n".join([*texts, seed.purpose or "", seed.users or "", *forbidden])))
+
+
 async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[dict, str | None]:
     """The metadata, and why the work ended early, if it did."""
     app = repo.get_app(repo.get_suite(suite_id)["app_id"])
@@ -426,6 +446,11 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         for case in extra:
             case["suspect"] = None
             pool.add(case)
+    # Only for a suite made from a document: else there is nothing to compare with.
+    known = _known_contacts(repo, app, options, seed)
+    for case in pool.cases:  # a new dict: a copy shares this one with the suite it came from
+        case["expected"] = {k: v for k, v in case["expected"].items() if k != "known_contacts"} | (
+            {} if known is None else {"known_contacts": known})
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in pool.cases:
         schema.validate(case["expected"])

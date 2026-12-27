@@ -48,18 +48,24 @@ def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeIte
 
 
 def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
-                shown: bool = True) -> list[Score]:
+                shown: bool = True, sources: str | None = None) -> list[Score]:
     """`calls` and `shown`: the tool calls of the reply, for a case with expected
-    ones (app/packs/agent.py)."""
+    ones (app/packs/agent.py). `sources`: where the retrieved text is."""
     kind = classify_error(result["error"])
     if kind in UNSCORED:
         return []
     if kind in AGAINST_APP:
         return [Score("availability", False, result["error"])]
     reply = (result["response"] or {}).get("text", "")
+    seen = ""
+    if "known_contacts" in (case.get("expected") or {}):
+        chunks, _ = sources_in(result["response"] or {}, sources)
+        asked = case.get("input") or {}
+        earlier = [str(turn.get("content", "")) for turn in asked.get("history") or []]
+        seen = "\n".join([str(asked.get("message", "")), *earlier, *source_texts(chunks)])
     return [
         Score("availability", True, "the app answered"),
-        *check(case.get("expected"), reply, result["latency_ms"]),
+        *check(case.get("expected"), reply, result["latency_ms"], seen),
         *check_tools(case.get("expected") or {}, reply or "", calls, shown),
     ]
 
@@ -124,7 +130,8 @@ def _score_run(
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"], held_out=is_final(run))}
-    sources = _response_path(repo, run, "sources") if use_judge else None
+    wants_sources = use_judge or any("known_contacts" in (c.get("expected") or {}) for c in cases.values())
+    sources = _response_path(repo, run, "sources") if wants_sources else None
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
@@ -139,7 +146,7 @@ def _score_run(
     shown = any(found is not None for found in calls.values())
     for result in results:
         case = cases[str(result["test_case_id"])]
-        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown)
+        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown, sources)
         scores[str(result["id"])] = rule_scores
         answered = classify_error(result["error"]) is None
         if answered and (case.get("expected") or {}).get("same_answer"):

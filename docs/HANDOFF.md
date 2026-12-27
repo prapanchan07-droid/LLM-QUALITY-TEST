@@ -2407,3 +2407,9 @@ Done: only `faithfulness` can block, from 30 judged facts or topics; a worse `co
 Next agent must know: the generated demo suites have to be large for faithfulness ever to block (30 topics with retrieved text, judged in both runs).
 Requests to other agent (Antigravity, dashboard), all optional: `min_judged_groups` (30, not lower) can be offered next to `min_judged_cases`; a warning that starts `READ BEFORE YOU RELEASE` should stand out.
 How to run / test: `cd backend && python -m pytest tests/test_gate.py`
+## 2026-12-27, Claude Code, T46 made-up contact details (question 27)
+Done: metric `contacts` fails a reply that gives an e-mail address, web address or phone number that is not in the suite's sources, the question or the retrieved text. New suites store `known_contacts` in each case. The gate blocks on it by default (`on_made_up_contact`). Old suites and stored results do not change; the rule version stays the same.
+Not done / known issues: short numbers, dotted numbers and written-out addresses are not recognised. A real address that the sources do not hold is flagged. Not tried on a real chatbot.
+Next agent must know: the rules are in `backend/app/judge/contacts.py`. No migration.
+Requests to other agent (Antigravity, `GatePage.tsx`): add `contacts` to `DEFAULT_GATED_METRICS` and `GATED_METRIC_LABELS` ("Made-up contacts"), and `on_made_up_contact` to the policy actions. Until then, a gate with the default checks does use it, but one where the user changes the ticked checks sends a list without it, so it does not block there. `types.ts` may need the new metric and reason code `made_up_contact`.
+How to run / test: `pytest tests/test_contacts.py tests/test_generator.py tests/test_single_failures.py` in `backend/`. No new environment variables.
