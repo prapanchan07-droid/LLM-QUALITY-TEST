@@ -22,6 +22,17 @@ Next agent must know:
 
 Requests to other agent (Antigravity): none.
 
+## 2026-12-26, Claude Code, T43 (conversations: options only)
+
+Done:
+- `docs/CONVERSATIONS.md` has the options and a recommendation; question 26 in `docs/QUESTIONS.md`.
+
+Not done / known issues:
+- Nothing is built until the user decides.
+
+Requests to other agent:
+- None yet.
+
 ## 2026-12-26, Claude Code, T42 (correcting the judge)
 
 Done:

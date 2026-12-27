@@ -80,3 +80,4 @@ Status values: todo, in progress, review, done.
 | T39 | review | Claude Code | t38-suite-jobs-cap | 2026-12-26 |
 | T40 | review | Claude Code | t40-held-out | 2026-12-26 |
 | T42 | review | Claude Code | t42-judge-corrections | 2026-12-26 |
+| T43 | todo | Claude Code | t43-conversation-options | 2026-12-26 |
