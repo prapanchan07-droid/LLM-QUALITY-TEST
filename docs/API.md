@@ -302,6 +302,8 @@ Changes the settings named in the body and keeps the others. `null` puts a setti
 | `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `{{question}}` is required |
 | `request` | `{"message": "message", "language": "language"}` | Without a `body`: the names of the app's fields for the question and the language |
 | `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the retrieved text, unless `sources` (from T23, not set by default) gives its path, such as `documents`: a text, or a list of texts or of objects with a field such as `text` or `content`. The judge gets it as context, and the report finds [the part that failed](#the-part-of-the-app-t23) with it. `tool_calls` (from T24) is the path of the list of tool calls, default `debug.tool_calls`, see [Agent pack](#agent-pack-t24). `response` is always replaced as a whole |
+| `stream_path` | none | For a [streamed reply](#streamed-replies-t48): where each piece of text is in an event, such as `choices.0.delta.content` |
+| `stream_end` | `marker` | `close`: the stream has no end marker, so it is complete when the connection closes |
 | `key_header`, `key_prefix` | `Authorization`, `Bearer` | How the key is sent. After a prefix that ends in a letter or a digit comes a space. `""`: the key alone |
 | `headers` | `{}` | Up to 20 more headers. Never a secret: names that look like one are refused |
 | `max_parallel` | 4 | Messages at the same time in one job, 1 to 20 |
@@ -326,7 +328,28 @@ For an app that takes them the way Anthropic does:
  "response": {"reply": "content.0.text"}}
 ```
 
-The reply must be one complete JSON text. A streamed reply, a key inside the address, and conversations of several turns are not supported.
+The reply is one JSON text, or a [stream](#streamed-replies-t48). A key inside the address and conversations of several turns are not supported.
+
+### Streamed replies (T48)
+With `stream_path`, the reply is read as server-sent events (`data: {...}`) or as one JSON text per line. The body template must ask for the stream, for example with `"stream": true`.
+
+| Service form | `stream_path` |
+|---|---|
+| OpenAI | `choices.0.delta.content` |
+| Anthropic | `delta.text` |
+| Ollama (`/api/chat`) | `message.content` |
+
+```json
+{"body": {"model": "MODEL", "stream": true, "messages": [{"role": "user", "content": "{{question}}"}]},
+ "stream_path": "choices.0.delta.content"}
+```
+
+- **Only a whole reply counts.** With `stream_end: "marker"`, the stream must say that it is complete: `data: [DONE]`, an event of type `message_stop`, `"done": true`, or a `choices.0.finish_reason`. A stream without that is an error (`stream ended early`), and so is an event with `error`. Neither is ever scored as a reply.
+- `response.reply` is not used. `response.sources`, `debug` and `tool_calls` are read from the fields of the events; a later event's field replaces an earlier one. Tool calls that arrive in pieces are not put together.
+- The reply is read to the end before it is scored: `timeout_s` and the response time are for the whole reply. The time to the first piece is not measured.
+- A server that keeps the connection open after its end marker runs into the time limit.
+- Limits: 5,000,000 bytes for the stream and 1,000,000 bytes for its text.
+- The connection test reads the stream too, and says where it found text if `stream_path` is wrong.
 
 ### POST /apps/{id}/connection/test
 Sends exactly one message, without a warm-up or a retry, and waits up to `timeout_s`. Body, optional: `{"message": "Hello", "language": "en"}`. Response `200`: `{ok, problem, message, http_status, latency_ms, reply, sources, fields, answer}`. `message` says in plain words what to change. `sources` is the number of retrieved texts that were found (from T23).

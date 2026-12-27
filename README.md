@@ -70,7 +70,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Suites** are generated from a seed file or from the app's profile, and every case is tried on the app first. Cases the app fails are held back.
 - **App profile:** what the chatbot is for and what it must know, drafted from documents or by asking the chatbot, and confirmed by a person.
 - **Quality report** for one version: how often each question was right, by language and kind, the weakest facts, leaks, errors and the part of the app to look at. HTML and CSV export.
-- **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply, with a connection test, a message estimate and a daily message limit.
+- **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply or a stream, with a connection test, a message estimate and a daily message limit.
 - **Held-out questions** (backend only, no dashboard screen yet): a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
 - **Correcting the judge** (backend only, no dashboard screen yet): the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
 - **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases and Apps.
@@ -79,7 +79,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 ## What it does not check yet
 
 **Not built**
-- Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), streamed replies, voice or audio.
+- Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), voice or audio.
+- Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
 - Red-teaming beyond a small fixed set of English attacks and injection templates.
 - Importing recorded question-and-answer files, judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
@@ -154,7 +155,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 ## Connect your own chatbot
 
-Use a test version of the chatbot and a test key, never production. Each question is sent as a single message, and the platform needs one complete JSON reply.
+Use a test version of the chatbot and a test key, never production. Each question is sent as a single message, and the platform needs one JSON reply or a [stream](docs/API.md#streamed-replies-t48).
 
 1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. No page or API reply shows it. (With `QE_MASTER_KEY` set and migration 015 applied, a key can instead be entered on the Apps page and is stored encrypted.) The same can be done on the dashboard's **Apps** page instead of the commands below.
 2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.

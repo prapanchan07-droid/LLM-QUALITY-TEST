@@ -2389,3 +2389,10 @@ Not done / known issues: docs/SRS.md and task briefs are missing; folder is not 
 Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
+
+## 2026-12-27, Claude Code, T48 streamed replies
+Done: connection settings `stream_path` and `stream_end`. Server-sent events and one JSON per line are read, also by the connection test. A stream that is cut off or reports an error is an error.
+Not done / known issues: tried with stand-ins only, not a real streaming chatbot. Tool calls in pieces are not put together. No time to first piece.
+Next agent must know: `app/adapters/streams.py`. `GET /apps/{id}/connection` now also returns `stream_path` and `stream_end`. A run stores them only if it streams. No migration.
+Requests to other agent (Antigravity): two fields in the connection form, `stream_path` (text, empty for none) and `stream_end` (`marker` or `close`); the connection test has a new problem, `bad_stream`, and `streamed_reply` now suggests `stream_path`.
+How to run / test: `pytest tests/test_streams.py` in `backend/`. No new environment variables.

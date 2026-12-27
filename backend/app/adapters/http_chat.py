@@ -21,6 +21,7 @@ import httpx
 
 from app.adapters.base import Adapter, AdapterResponse
 from app.adapters.public import REFUSED, NotPublic, PublicOnly
+from app.adapters.streams import StreamError, assemble
 from app.adapters.settings import DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, filled
 from app.config import get_secret
 from app.judge.rules import OVERSIZED
@@ -39,17 +40,21 @@ MAX_DELAY_S = 30.0
 # decompression.
 MAX_REPLY_BYTES = 1_000_000
 TOO_LARGE = f"{OVERSIZED}: more than {MAX_REPLY_BYTES} bytes"
+# A stream repeats its envelope for every few letters, so it is larger than its
+# text. The text itself may not be longer than MAX_REPLY_BYTES.
+MAX_STREAM_BYTES = 5_000_000
+STREAM_TOO_LARGE = f"{OVERSIZED}: a stream of more than {MAX_STREAM_BYTES} bytes"
 
 
 class TooLarge(Exception):
     pass
 
 
-async def _read_capped(response: httpx.Response) -> httpx.Response:
+async def _read_capped(response: httpx.Response, cap: int = MAX_REPLY_BYTES) -> httpx.Response:
     """The reply with its body, read piece by piece. Raises TooLarge as soon as
-    there is more than MAX_REPLY_BYTES, without reading the rest."""
+    there is more than `cap` bytes, without reading the rest."""
     if response.is_stream_consumed:  # the transport has loaded it already
-        if len(response.content) > MAX_REPLY_BYTES:
+        if len(response.content) > cap:
             raise TooLarge
         return response
     encoding = response.headers.get("content-encoding", "").strip().lower()
@@ -59,8 +64,8 @@ async def _read_capped(response: httpx.Response) -> httpx.Response:
     unpack = zlib.decompressobj(wbits=47) if encoding in ("gzip", "deflate") else None
     body = bytearray()
     async for piece in response.aiter_raw():
-        body += unpack.decompress(piece, MAX_REPLY_BYTES + 1 - len(body)) if unpack else piece
-        if len(body) > MAX_REPLY_BYTES:
+        body += unpack.decompress(piece, cap + 1 - len(body)) if unpack else piece
+        if len(body) > cap:
             raise TooLarge
     headers = [(name, value) for name, value in response.headers.multi_items()
                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
@@ -153,6 +158,8 @@ class HttpChatAdapter(Adapter):
         key_prefix: str = "Bearer",
         headers: dict[str, str] | None = None,
         public_only: bool = False,
+        stream_path: str | None = None,
+        stream_end: str = "marker",
     ):
         self.endpoint_url = endpoint_url
         self.health_url = health_url or urljoin(endpoint_url, "/health")
@@ -162,6 +169,7 @@ class HttpChatAdapter(Adapter):
         self.request_map = request_map or DEFAULT_REQUEST_MAP
         self.response_map = {**DEFAULT_RESPONSE_MAP, **(response_map or {})}
         self.body, self.headers = body, headers or {}
+        self.stream_path, self.stream_end = stream_path, stream_end
         self.key_header, self.key_prefix = key_header, key_prefix
         self.timeout_s = timeout_s
         self.max_retries, self.backoff_s = max_retries, backoff_s
@@ -231,7 +239,8 @@ class HttpChatAdapter(Adapter):
         """The reply to `start` with its body. Raises TooLarge. The body of an
         error that is too large is left out: its status says what went wrong."""
         try:
-            return await _read_capped(response)
+            streamed = self.stream_path and response.is_success
+            return await _read_capped(response, MAX_STREAM_BYTES if streamed else MAX_REPLY_BYTES)
         except TooLarge:
             if response.is_success:
                 raise
@@ -283,7 +292,7 @@ class HttpChatAdapter(Adapter):
         try:
             response = await self.in_time(self._fetch(self.request(case_input, key)))
         except TooLarge:
-            return outcome(error=TOO_LARGE), None, None
+            return outcome(error=STREAM_TOO_LARGE if self.stream_path else TOO_LARGE), None, None
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError,
                 httpx.WriteError, httpx.RemoteProtocolError) as exc:
             return outcome(error=f"connection error: {type(exc).__name__}"), "warm", None
@@ -295,6 +304,8 @@ class HttpChatAdapter(Adapter):
             return outcome(error=f"request failed: {type(exc).__name__}"), None, None
 
         status = response.status_code
+        if self.stream_path and response.is_success:
+            return self._streamed(response, outcome), None, None
         try:
             data = response.json()
         except ValueError:
@@ -311,3 +322,14 @@ class HttpChatAdapter(Adapter):
         return outcome(
             text=reply, raw=raw, debug=debug if isinstance(debug, dict) else {}
         ), None, None
+
+    def _streamed(self, response: httpx.Response, outcome) -> AdapterResponse:
+        try:
+            reply, raw = assemble(response.content.decode("utf-8", "replace"),
+                                  self.stream_path, self.stream_end, lookup)
+        except StreamError as exc:
+            return outcome(raw={"body": response.text[:10_000]}, error=str(exc))
+        if len(reply.encode()) > MAX_REPLY_BYTES:
+            return outcome(error=TOO_LARGE)
+        debug = lookup(raw, self.response_map["debug"])
+        return outcome(text=reply, raw=raw, debug=debug if isinstance(debug, dict) else {})

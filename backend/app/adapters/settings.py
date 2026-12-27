@@ -6,7 +6,7 @@ settings, so they must not hold a secret. The key comes from the environment onl
 
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     BaseModel, ConfigDict, Field, HttpUrl, ValidationError, field_validator, model_validator,
@@ -50,6 +50,11 @@ class Connection(BaseModel):
     body: dict[str, Any] | None = None
     request: dict[str, str] = DEFAULT_REQUEST_MAP
     response: dict[str, str] = DEFAULT_RESPONSE_MAP
+    # For a reply that is streamed (T48): where each piece of text is in an
+    # event, such as choices.0.delta.content. "close": the stream has no end
+    # marker, so its end is where the connection closes.
+    stream_path: str | None = Field(None, min_length=1, max_length=200)
+    stream_end: Literal["marker", "close"] = "marker"
     key_header: str = "Authorization"
     key_prefix: str = Field("Bearer", max_length=50)
     headers: dict[str, str] = Field({}, max_length=20)

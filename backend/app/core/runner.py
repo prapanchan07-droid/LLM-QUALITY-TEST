@@ -50,6 +50,8 @@ def build_adapter(app: dict) -> Adapter:
         key_prefix=own.key_prefix,
         headers=own.headers,
         public_only=restricted(app),
+        stream_path=own.stream_path,
+        stream_end=own.stream_end,
     )
 
 

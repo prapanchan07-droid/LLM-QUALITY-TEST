@@ -13,6 +13,7 @@ import httpx
 
 from app.adapters.http_chat import (
     MAX_REPLY_BYTES,
+    MAX_STREAM_BYTES,
     HttpChatAdapter,
     TooLarge,
     lookup,
@@ -20,6 +21,7 @@ from app.adapters.http_chat import (
     sources_in,
 )
 from app.adapters.public import REFUSED, NotPublic
+from app.adapters.streams import NO_TEXT, StreamError, assemble, parse
 from app.core.root_cause import source_texts
 
 CONNECT_LIMIT_S = 10.0
@@ -27,8 +29,9 @@ SHOWN_CHARS, SHOWN_FIELDS = 300, 20
 STREAM_TYPES = ("text/event-stream", "application/x-ndjson", "application/stream+json")
 
 STREAMED = (
-    "The app sends its reply piece by piece (a stream), but the platform needs one complete "
-    'reply. Turn streaming off. Often that is "stream": false in the body template.')
+    "The app sends its reply piece by piece (a stream). Set stream_path to where each piece of "
+    "text is, such as choices.0.delta.content, or turn streaming off. Often that is "
+    '"stream": false in the body template.')
 
 
 def result(problem: str | None, message: str, **details) -> dict:
@@ -127,6 +130,28 @@ def _is_stream(text: str) -> bool:
         return False
 
 
+def _tried_stream(adapter: HttpChatAdapter, text: str, key: str, seen: dict) -> dict:
+    """The outcome of one message to an app whose reply is read as a stream."""
+    path = adapter.stream_path
+    try:
+        reply, _ = assemble(text, path, adapter.stream_end, lookup)
+    except StreamError as exc:
+        if str(exc) != NO_TEXT:
+            why = {"stream ended early": " It never says that it is complete. If it has no end "
+                   'marker, set stream_end to "close".'}.get(str(exc), "")
+            return result("bad_stream", f"The {str(exc).removeprefix('the ')}.{why}", **seen)
+        found = [name for event in parse(text)[0][:100] for name in text_fields(event)]
+        fields = scrub(list(dict.fromkeys(found))[:SHOWN_FIELDS], key)
+        where = (f"There is text at: {', '.join(fields)}. Set stream_path to the one that holds the "
+                 "pieces of the reply." if fields else "There is no other text in it either.")
+        return result("reply_not_found", f"The app streams, but there is no text at {path}. {where}",
+                      fields=fields, **seen)
+    if not reply.strip():
+        return result("empty_reply", f"The app streams, but the text at {path} is empty.", **seen)
+    return result(None, f"The connection works. The app answered in {seen['latency_ms'] / 1000:.1f} s.",
+                  reply=scrub(reply, key)[:SHOWN_CHARS], **{**seen, "answer": None})
+
+
 async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     """Send exactly one message, without a warm-up or a retry. Raises NotSent
     if the daily limit is used up."""
@@ -142,7 +167,8 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
         response = await adapter.start(adapter.request(case_input, key, timeout=limits))
         try:
             kind = response.headers.get("content-type", "").lower()
-            streamed = response.is_success and kind.startswith(STREAM_TYPES)
+            streamed = (not adapter.stream_path and response.is_success
+                        and kind.startswith(STREAM_TYPES))
             # A stream may never end, so it is not read.
             return response if streamed else await adapter.read(response), streamed
         finally:
@@ -151,7 +177,8 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     try:
         response, streamed = await adapter.in_time(one_exchange())
     except TooLarge:
-        return result("reply_too_large", f"The app's reply is larger than {MAX_REPLY_BYTES} bytes, which "
+        limit = MAX_STREAM_BYTES if adapter.stream_path else MAX_REPLY_BYTES
+        return result("reply_too_large", f"The app's reply is larger than {limit} bytes, which "
                       "is more than the platform reads. Make the reply smaller, for example without the "
                       "retrieved documents in full.")
     except Exception as exc:
@@ -170,6 +197,8 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
 
     if not response.is_success:
         return failed(*_refused(response.status_code, adapter))
+    if adapter.stream_path:
+        return _tried_stream(adapter, text, key, seen)
     try:
         data = response.json()
     except ValueError:
