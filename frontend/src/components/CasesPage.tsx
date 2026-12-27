@@ -385,6 +385,31 @@ export function CasesPage({ client }: CasesPageProps) {
                         <td className="mono">{c.category}</td>
                         <td className="mono">{c.group ?? "—"}</td>
                         <td className="mono small-note">
+                          {Array.isArray(c.input.history) &&
+                            c.input.history.length > 0 && (
+                              <div
+                                data-testid={`case-history-${c.id}`}
+                                style={{
+                                  marginBottom: "0.35rem",
+                                  paddingLeft: "0.5rem",
+                                  borderLeft: "2px solid #d1d5db",
+                                }}
+                              >
+                                <strong className="muted">History:</strong>
+                                {c.input.history.map((turn, idx) => {
+                                  const t = turn as {
+                                    role?: string;
+                                    content?: string;
+                                  };
+                                  return (
+                                    <div key={idx} className="muted">
+                                      <strong>{t.role ?? "turn"}:</strong>{" "}
+                                      {t.content ?? JSON.stringify(turn)}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
                           {typeof c.input.message === "string"
                             ? c.input.message
                             : JSON.stringify(c.input)}

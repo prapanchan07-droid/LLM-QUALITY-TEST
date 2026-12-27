@@ -61,6 +61,15 @@ export function GenerateSuitePage({
     cases: number;
   } | null>(null);
 
+  const [convPackText, setConvPackText] = useState("");
+  const [convSubmitting, setConvSubmitting] = useState(false);
+  const [convError, setConvError] = useState<string | null>(null);
+  const [convResult, setConvResult] = useState<{
+    suite_id: string;
+    cases: number;
+    warning?: string | null;
+  } | null>(null);
+
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
     setError(null);
@@ -718,6 +727,114 @@ export function GenerateSuitePage({
               disabled={agentSubmitting || !appId}
             >
               {agentSubmitting ? "Creating…" : "Create agent suite"}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <hr style={{ margin: "2rem 0", borderColor: "#e2e8f0" }} />
+
+      <div
+        data-testid="conversation-suite-section"
+        aria-labelledby="conversation-suite-heading"
+      >
+        <h3 id="conversation-suite-heading">
+          Create Conversation Suite from Pack
+        </h3>
+        <p className="muted small-note">
+          Test cases that follow a written conversation history. Upload a YAML
+          or JSON pack file or paste it below. Fixed rules check the last reply.
+        </p>
+
+        {convError && (
+          <div className="state-box state-error" role="alert">
+            {convError}
+          </div>
+        )}
+
+        {convResult && (
+          <div
+            className="state-box state-info"
+            role="status"
+            data-testid="conversation-suite-result"
+          >
+            Created conversation suite{" "}
+            <strong className="mono">{convResult.suite_id}</strong> with{" "}
+            <strong>{convResult.cases}</strong> case(s).
+            {convResult.warning && (
+              <div
+                className="warnings-box"
+                data-testid="conversation-suite-warning"
+                style={{ marginTop: "0.5rem" }}
+              >
+                {convResult.warning}
+              </div>
+            )}
+          </div>
+        )}
+
+        <form
+          className="gen-form"
+          onSubmit={async (e: FormEvent) => {
+            e.preventDefault();
+            if (!appId) {
+              setConvError("Select an app first.");
+              return;
+            }
+            if (!convPackText.trim()) {
+              setConvError("Upload or paste a conversation pack first.");
+              return;
+            }
+            setConvSubmitting(true);
+            setConvError(null);
+            setConvResult(null);
+            try {
+              const parsed = parseAgentPackText(convPackText);
+              const resp = await client.createConversationSuite(appId, parsed);
+              setConvResult(resp);
+            } catch (err: unknown) {
+              setConvError(
+                formatApiError(err, "Failed to create conversation suite")
+              );
+            } finally {
+              setConvSubmitting(false);
+            }
+          }}
+        >
+          <div className="control-label">
+            <span>Conversation pack file (.yaml, .yml, or .json)</span>
+            <input
+              type="file"
+              aria-label="Upload conversation pack file"
+              accept=".yaml,.yml,.json"
+              onChange={async (e: ChangeEvent<HTMLInputElement>) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                setConvPackText(await f.text());
+                setConvError(null);
+              }}
+            />
+            <textarea
+              aria-label="Conversation pack text"
+              rows={6}
+              className="seed-textarea mono"
+              placeholder={
+                'name: Follow-up questions\ncases:\n  - history:\n      - {role: user, content: Do you deliver to Chennai?}\n      - {role: assistant, content: Yes, in 3 days.}\n    message: How much does it cost?\n    must_contain: [free]'
+              }
+              value={convPackText}
+              onChange={(e) => {
+                setConvPackText(e.target.value);
+                setConvError(null);
+              }}
+            />
+          </div>
+          <div>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={convSubmitting || !appId}
+            >
+              {convSubmitting ? "Creating…" : "Create conversation suite"}
             </button>
           </div>
         </form>

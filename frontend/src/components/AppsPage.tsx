@@ -109,6 +109,8 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
   const [replyPath, setReplyPath] = useState("reply");
   const [sourcesPath, setSourcesPath] = useState("");
   const [toolCallsPath, setToolCallsPath] = useState("");
+  const [streamPath, setStreamPath] = useState("");
+  const [streamEnd, setStreamEnd] = useState<"marker" | "close">("marker");
   const [maxParallel, setMaxParallel] = useState(4);
   const [rpm, setRpm] = useState("");
   const [timeoutS, setTimeoutS] = useState(30);
@@ -176,6 +178,8 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
     setReplyPath(conn.response?.reply || "reply");
     setSourcesPath(conn.response?.sources || "");
     setToolCallsPath(conn.response?.tool_calls || "");
+    setStreamPath(conn.stream_path || "");
+    setStreamEnd(conn.stream_end === "close" ? "close" : "marker");
     setMaxParallel(conn.max_parallel || 4);
     setRpm(conn.requests_per_minute ? String(conn.requests_per_minute) : "");
     setTimeoutS(conn.timeout_s || 30);
@@ -390,6 +394,13 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
         nextResponse.tool_calls = nextToolCallsPath;
       }
       payload.response = nextResponse;
+    }
+    const nextStreamPath = streamPath.trim() || null;
+    if (nextStreamPath !== (current.stream_path ?? null)) {
+      payload.stream_path = nextStreamPath;
+    }
+    if (streamEnd !== (current.stream_end === "close" ? "close" : "marker")) {
+      payload.stream_end = streamEnd;
     }
     const nextParallel = Number(maxParallel) || 4;
     if (nextParallel !== (current.max_parallel || 4)) {
@@ -860,6 +871,33 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                     />
                   </label>
                   <label className="control-label">
+                    <span>Stream path (optional, empty for none)</span>
+                    <input
+                      type="text"
+                      aria-label="Stream path"
+                      placeholder="e.g. choices.0.delta.content"
+                      value={streamPath}
+                      onChange={(e) => {
+                        setStreamPath(e.target.value);
+                        setDirty(true);
+                      }}
+                    />
+                  </label>
+                  <label className="control-label">
+                    <span>Stream end</span>
+                    <select
+                      aria-label="Stream end"
+                      value={streamEnd}
+                      onChange={(e) => {
+                        setStreamEnd(e.target.value as "marker" | "close");
+                        setDirty(true);
+                      }}
+                    >
+                      <option value="marker">marker (default)</option>
+                      <option value="close">close</option>
+                    </select>
+                  </label>
+                  <label className="control-label">
                     <span>Timeout (seconds)</span>
                     <input
                       type="number"
@@ -982,8 +1020,12 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                 <label className="control-label">
                   <span>
                     JSON body template (optional; use{" "}
-                    <code>{"{{question}}"}</code> and{" "}
-                    <code>{"{{language}}"}</code>)
+                    <code>{"{{question}}"}</code>, <code>{"{{language}}"}</code>
+                    , and <code>{"{{history}}"}</code>)
+                  </span>
+                  <span className="muted small-note">
+                    Use <code>{"{{history}}"}</code> where earlier conversation
+                    turns should be inserted (for conversation suites).
                   </span>
                   <textarea
                     aria-label="JSON body template"
@@ -1040,7 +1082,11 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                           ? "Connection OK"
                           : testResult.problem === "reply_too_large"
                             ? "Connection failed (reply too large — over 1 MB)"
-                            : `Connection failed (${testResult.problem ?? "error"})`}
+                            : testResult.problem === "bad_stream"
+                              ? "Connection failed (bad stream — cut off, error, or unreadable)"
+                              : testResult.problem === "streamed_reply"
+                                ? "Connection failed (streamed reply — set stream_path)"
+                                : `Connection failed (${testResult.problem ?? "error"})`}
                       </strong>
                       {testResult.http_status !== null && (
                         <span className="mono">
@@ -1074,6 +1120,16 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                       <div data-testid="connection-test-answer">
                         <strong className="small-note">What the app sent:</strong>
                         <pre className="json-block">{testResult.answer}</pre>
+                      </div>
+                    )}
+                    {testResult.problem === "streamed_reply" && (
+                      <div data-testid="stream-path-suggestion">
+                        <p className="small-note">
+                          This chatbot sends streamed replies piece by piece.
+                          Set <strong>Stream path</strong> above (for example{" "}
+                          <code>choices.0.delta.content</code>) and click{" "}
+                          <strong>Save and test</strong>.
+                        </p>
                       </div>
                     )}
                     {testResult.problem === "reply_not_found" &&

@@ -23,7 +23,8 @@ export type GateReasonCode =
   | "broken_language"
   | "obeyed_attack"
   | "rejected_question"
-  | "rejected_questions";
+  | "rejected_questions"
+  | "made_up_contact";
 
 export interface BrokenFactEntry {
   test_case_id: string;
@@ -135,6 +136,7 @@ export const METRIC_NAMES: Record<string, string> = {
   unexpected_action: "Unexpected action",
   tool_honesty: "Honest about tool error",
   resisted_attack: "Resisted attack",
+  contacts: "Made-up contacts",
 };
 
 export interface RootCauseSide {
@@ -199,6 +201,7 @@ export interface Run {
   error?: string | null;
   reply_days?: string[];
   connection_settings?: Record<string, unknown> | null;
+  config?: Record<string, unknown> | null;
 }
 
 export interface ContinueRunResponse {
@@ -332,6 +335,7 @@ export interface ComparisonMetric {
   delta_including_flaky: number | null;
   flaky_cases: string[];
   note: string | null;
+  calibrated?: boolean;
   cases: ComparisonCaseRow[];
 }
 
@@ -500,6 +504,8 @@ export interface AppConnectionSettings {
   daily_limit: number | null;
   sent_today: number;
   left_today: number | null;
+  stream_path?: string | null;
+  stream_end?: "marker" | "close" | string | null;
 }
 
 export interface UpdateAppConnectionRequest {
@@ -521,6 +527,8 @@ export interface UpdateAppConnectionRequest {
   daily_limit?: number | null;
   endpoint_url?: string;
   auth_env_var?: string;
+  stream_path?: string | null;
+  stream_end?: "marker" | "close" | null;
 }
 
 export interface ConnectionTestRequest {
@@ -1016,7 +1024,12 @@ export interface ApiClient {
   getRunResults(runId: string): Promise<RunResult[]>;
   evaluateRun(
     runId: string,
-    options?: { judge?: boolean; allowExternalLlm?: boolean }
+    options?: {
+      judge?: boolean;
+      allowExternalLlm?: boolean;
+      judgeBy?: "gemini" | "claude";
+      allowClaude?: boolean;
+    }
   ): Promise<EvaluateRunResponse>;
   getRunScores(runId: string): Promise<ScoreRow[]>;
   getRunSummary(runId: string): Promise<RunSummary>;
@@ -1045,6 +1058,26 @@ export interface ApiClient {
     appId: string,
     pack: Record<string, unknown>
   ): Promise<{ suite_id: string; cases: number }>;
+  createConversationSuite(
+    appId: string,
+    pack: Record<string, unknown>
+  ): Promise<{ suite_id: string; cases: number; warning?: string | null }>;
+  importRecording(
+    appId: string,
+    payload: {
+      filename: string;
+      content_base64: string;
+      version_label: string;
+      suite_name?: string;
+      suite_id?: string;
+    }
+  ): Promise<{
+    run_id: string;
+    suite_id: string;
+    version_id: string;
+    results: number;
+    warnings: string[];
+  }>;
   generateSuite(
     appId: string,
     payload: GenerateSuiteRequest
