@@ -18,6 +18,7 @@ from app.adapters.keys import app_key, restricted
 from app.adapters.settings import connection
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
+from app.core.marks import FINAL_CHECK, is_final
 from app.core.repository import PostgresRepository, Repository
 from app.core.run_settings import as_started, snapshot, why_not_again
 
@@ -87,6 +88,19 @@ def is_incomplete(run: dict, stored: int, expected: int) -> bool:
     return run["status"] in ("completed", "failed") and stored < expected
 
 
+def held_cases(repo: Repository, suite_id: str) -> list[dict]:
+    """What a final check asks: the held-out questions, without any that the app
+    failed when the suite was made."""
+    return [c for c in repo.list_cases(suite_id, held_out=True) if not c.get("suspect_reason")]
+
+
+def cases_of(repo: Repository, run: dict) -> list[dict]:
+    """What a run asks."""
+    if is_final(run):
+        return held_cases(repo, run["suite_id"])
+    return runnable(repo.list_cases(run["suite_id"]))
+
+
 def _run_cap(app: dict) -> dict:
     if not restricted(app):
         return {}
@@ -101,6 +115,7 @@ def create_run(
     seed: int | None = None,
     temperature: float | None = None,
     config: dict | None = None,
+    final_check: dict | None = None,
 ) -> str:
     """Validate and store a pending run. Raises ValueError on bad input, and
     TooManyRuns (one too) if the owner may not start another now."""
@@ -115,7 +130,12 @@ def create_run(
     if suite["app_id"] != version["app_id"]:
         raise ValueError("test suite belongs to a different app")
     config = dict(config or {})
-    cases = runnable(repo.list_cases(suite_id))
+    config.pop(FINAL_CHECK, None)  # only app/core/final_check.py makes such a run
+    if final_check is None:
+        cases = runnable(repo.list_cases(suite_id))
+    else:
+        cases = held_cases(repo, suite_id)
+        config[FINAL_CHECK] = final_check
     app = repo.get_app(version["app_id"])
     return repo.create_run({
         "app_version_id": app_version_id,
@@ -146,7 +166,7 @@ def continue_run(repo: Repository, run: dict) -> int:
         raise ValueError("the run has not finished")
     if run.get("evaluation_status") == "running":
         raise ValueError("the run is being evaluated: wait until that is done")
-    cases = runnable(repo.list_cases(run["suite_id"]))
+    cases = cases_of(repo, run)
     if run.get("dataset_version") not in (None, dataset_version(cases)):
         raise ValueError("the suite was changed after the run started: start a new run")
     missing = len(_missing(run, cases, repo.stored_attempts(run_id)))
@@ -179,7 +199,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         run = await asyncio.to_thread(repo.get_run, run_id)
         version = await asyncio.to_thread(repo.get_version, run["app_version_id"])
         app = await asyncio.to_thread(repo.get_app, version["app_id"])
-        cases = runnable(await asyncio.to_thread(repo.list_cases, run["suite_id"]))
+        cases = await asyncio.to_thread(cases_of, repo, run)
         settings, stored = None, set()
         if run.get("started_at"):  # it goes on, with the settings it began with
             app = as_started(app, run.get("connection_settings"))

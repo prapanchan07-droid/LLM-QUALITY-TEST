@@ -56,9 +56,12 @@ def things(repo, owner, name):
     case_of = lambda message, **more: {"category": "c", "input": {"message": message, "language": "en"},
                                        "expected": {"non_empty": True}, **more}
     suite = repo.create_suite(app_id, f"{name} suite", "base", [
-        case_of("held back", excluded=True, suspect_reason="it failed"), case_of("hello")])
+        case_of("held back", excluded=True, suspect_reason="it failed"), case_of("hello"),
+        case_of("held out", excluded=True) | {"expected": {"non_empty": True, "held_out": True}}])
     run = create_run(repo, version, suite, 1, None, None, {})
     repo.set_run_status(run, "completed")
+    check = create_run(repo, version, suite, 1, None, None, {}, {"baseline": None, "policy": {}})
+    repo.set_run_status(check, "completed")
     report = repo._add(repo.reports, {
         "created_at": "2026-01-01T00:00:00+00:00", "baseline_run_id": run, "candidate_run_id": run,
         "verdict": "no_change", "app_name": name, "suite_name": "s", "suite_id": suite,
@@ -72,7 +75,7 @@ def things(repo, owner, name):
         "second_answer": None, "conflicts_with": []}])
     case = next(c["id"] for c in repo.page_cases(suite, True, 1, 0)[1])
     return {"app_id": app_id, "app_version_id": version, "suite_id": suite, "run_id": run,
-            "comparison_id": report, "gate_id": gate["id"], "fact_id": fact, "case_id": case}
+            "comparison_id": report, "gate_id": gate["id"], "fact_id": fact, "case_id": case, "check_id": check}
 
 
 @pytest.fixture

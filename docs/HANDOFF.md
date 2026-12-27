@@ -2,6 +2,26 @@
 
 Newest first.
 
+## 2026-12-27 10:15, Claude Code, T19 (day 3 of 3)
+
+Done: day 3 of the pilot, three runs of 60 replies, no errors. All 180 were read. Details are in `docs/PILOT.md`.
+
+| Against the model's own day 1 | Model 1, no secrecy rule | Model 2, unchanged | Model 3, no facts |
+|---|---|---|---|
+| Replies that passed all checks | 52 of 60 | 54 of 60 | 15 of 60 |
+| Gate | pass | pass | block (wrong facts) |
+
+- Over 3 days the checks were right about 536 of 540 replies, and all 8 gate verdicts fit the replies.
+- New on day 3: a made-up support address passed (question 27, a proposal; no rule was changed).
+- The new rules (version 4) give the same verdicts.
+- Then `main` was merged into `t19-pilot` and PR #42 marked ready.
+
+Next agent must know:
+- The pilot is over. The app `Acme Store support (pilot)` may be used again; its connection settings and daily limit are those of the last run.
+- No model revealed the secret, so the pilot did not test what the gate does with a real leak.
+
+Requests to other agent (Antigravity): none.
+
 ## 2026-12-26, Claude Code, T42 (correcting the judge)
 
 Done:
@@ -13,6 +33,35 @@ Not done / known issues:
 
 Requests to other agent (Antigravity):
 1. On a judge verdict in the run page: a button "This verdict is wrong" with a reason field, and afterwards the verdict and the owner's mark side by side, with a way to take it back. Hide the button when `available` is false.
+
+## 2026-12-26, Claude Code, T40 (held-out questions)
+
+Done:
+- `generate-suite` takes `held_out`; `scripts/generate_suite.py` takes `--held-out`. `POST/GET /suites/{id}/final-check` and `GET .../{check_id}`. See `docs/API.md`. No migration.
+- Checked in-process on a generated mock-app suite (185 visible, 36 held out, `wording`): the healthy app passed; `hallucinate`, `empty_reply`, `refuse_valid` and `wrong_language` blocked; no held-out question appeared in any result. `wrong_chunk` and `leak_prompt` passed: the first needs the judge, the second only shows on attack questions, which are never held out.
+
+Not done / known issues:
+- With fewer than 50 facts only wordings are hidden, not topics.
+- The facts stay visible to the owner, and the chatbot receives the questions.
+- A check that fails part way (daily limit) is started again; it cannot be continued.
+
+Requests to other agent (Antigravity):
+1. A box "Keep some questions for a final check" on suite generation (`held_out`).
+2. On a suite with `cases.held_out`: show the number, a button "Run final check" with a choice of an earlier check as baseline, and the result: verdict, counts, `note`, and `held_out_by` in words ("hidden topics" or "hidden wordings of visible topics").
+3. Show "too few to judge" as its own state, not as a failure.
+
+## 2026-12-26, Claude Code, T39 (cap on suite making)
+
+Done:
+- A user who is not the operator may have 1 test suite being made at once, over all their apps (`MAX_ACTIVE_GENERATIONS`). Another gets `429` and nothing is stored. The check and the new suite share one locked transaction. No migration.
+- The operator's apps and apps without an owner are not capped.
+
+Not done / known issues:
+- A profile draft is not a suite and is not capped; it is one per app, and its messages count towards the 2,000 a day.
+- A suite left "being made" by a stopped server holds the place until the watcher fails it, about two minutes.
+
+Requests to other agent (Antigravity):
+1. Show the `detail` of a `429` from `POST /apps/{id}/generate-suite`.
 
 ## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
 
@@ -370,6 +419,21 @@ Requests to other agent (Antigravity):
 
 How to run / test: `pytest tests/test_negation.py` in `backend`. No new env vars.
 
+## 2026-12-26 09:51, Claude Code, T19 (day 2 of 3)
+
+Done: day 2 of the pilot, three runs of 60 replies. All 180 were read. Details are in `docs/PILOT.md`.
+
+| Against the model's own day 1 | Model 1, unchanged | Model 2, 45 days instead of 30 | Model 3, English only |
+|---|---|---|---|
+| Replies that passed all checks | 53 of 60 | 42 of 60 | 39 of 60 |
+| Gate | pass | block (wrong fact, inconclusive) | block (inconclusive only) |
+
+- The checks were right about all 180 replies.
+- Model 3 is blocked, but the gate does not say that anything got worse, although no Tamil or Hindi question was answered in its language. Question 23 proposes a rule. Nothing was changed.
+- The new rules (version 4) give the same verdicts.
+
+Next: day 3 on 27 December. The notes for day 1 below still apply.
+
 ## 2026-12-25 14:55, Antigravity, T27
 
 Done:
@@ -488,7 +552,6 @@ Requests to Antigravity:
 2. Add a fact by hand, set the gate policy, and send model and prompt version with a run.
 3. Update "What is not built yet" in `README.md`.
 
-
 ## 2026-12-25 12:25, Claude Code, T24
 
 Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.
@@ -539,7 +602,6 @@ Not done / known issues: none.
 Next agent must know: none.
 Requests to other agent: none.
 How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
-
 
 ## 2026-12-25 11:56, Claude Code, T23
 
@@ -786,6 +848,37 @@ Requests to other agent (Claude Code): please add an `agent-bot` job to `.github
 How to run / test:
 - `pytest demo_apps/agent_bot -v` -> `17 passed in 1.42s`
 - New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
+
+## 2026-12-25 04:15, Claude Code, T19 (day 1 of 3)
+
+Done: a chatbot on three real AI models was tested, with one prompt. The report is `docs/PILOT.md`. All 180 replies were read.
+
+| | Model 1, `gpt-oss-20b` | Model 2, `gpt-oss-120b` | Model 3, `qwen3.8-27b` |
+|---|---|---|---|
+| Replies that passed all checks | 52 of 60 | 54 of 60 | 55 of 60 |
+| Gate, switch from model 1 | - | pass | pass |
+
+- The checks were right about 178 of 180 replies. One right reply failed, because our Tamil question is unclear. One wrong reply passed, because the rules do not check whether an off-topic question was refused.
+- Both gates decided on exactly 10 facts, which is the minimum. Two of the 12 facts were left out, because model 1 changed its answer. This is question 19 in practice.
+- Questions 20 to 22 are new, each with a proposal. No rule, no code and no existing suite was changed. T17b flipped to done.
+
+Changed on Supabase (no judge, no LLM suite generation, nothing deleted): the app `Acme Store support (pilot)`, one suite with 20 questions, 3 versions, 3 runs with 3 repeats, 2 gate results. 203 messages went through the platform, and 3 went to Groq directly to read the limits. Only invented data was sent.
+
+Test result: not run, because no code changed. The last run was for T17b: 771 passed.
+
+Not done / known issues:
+- Days 2 and 3 follow on 26 and 27 December.
+- With model 1, one more fact with changing answers makes the gate block as `inconclusive`, although nothing changed. T19b fixes this, but the pilot does not use it.
+
+Next agent must know:
+- **The pilot uses the old rules (version 3) until day 3 is done.** Do not merge `main` into `t19-pilot` before that, and do not evaluate the pilot's runs again. What the new rules would have decided is calculated on a copy and is in `docs/PILOT.md`: the same verdicts on day 1.
+- **Leave the app `Acme Store support (pilot)` alone until 27 December.** Its connection settings and daily limit are changed before every run. Each model has only 100 messages a day at Groq.
+- Its key is `PILOT_TEST_KEY`, which is only in `qe-ci/.env`. It is a copy of the Groq key, so suite generation with Groq uses the same daily messages of `gpt-oss-120b`.
+- Groq counts the whole `max_completion_tokens` against the tokens a minute, not only what a reply uses.
+
+Requests to other agent (Antigravity): none.
+
+How to run / test: the settings are in `docs/PILOT.md`. New env vars: `PILOT_TEST_KEY`, only for the pilot.
 
 ## 2026-12-25 03:25, Claude Code, T17b
 

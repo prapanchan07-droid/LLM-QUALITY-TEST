@@ -19,6 +19,7 @@ import numpy as np
 from scipy.stats import norm
 
 from app.core.evaluator import JUDGE_METRICS, summarize_loaded
+from app.core.marks import is_final
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
@@ -325,9 +326,12 @@ def compare_runs(
     candidate_run_id: str,
     min_effect: float = DEFAULT_MIN_EFFECT,
     confidence: float = DEFAULT_CONFIDENCE,
+    final: bool = False,
 ) -> dict:
     """Compare, store and return. LookupError for an unknown run,
-    ComparisonError for runs that cannot be compared."""
+    ComparisonError for runs that cannot be compared. `final`: two runs of final
+    checks. Their report names held-out questions, so it is not stored, and only
+    app/core/final_check.py asks for it."""
     started = time.perf_counter()
     wanted = {"baseline": baseline_run_id, "candidate": candidate_run_id}
     loaded_runs = repo.load_runs(list(wanted.values()))
@@ -335,7 +339,7 @@ def compare_runs(
     runs = {}
     for name, run_id in wanted.items():
         runs[name] = loaded_runs["runs"].get(run_id)
-        if runs[name] is None:
+        if runs[name] is None or is_final(runs[name]) != final:
             raise LookupError(f"{name} run not found")
     base_run, cand_run = runs["baseline"], runs["candidate"]
     if base_run["suite_id"] != cand_run["suite_id"]:
@@ -459,6 +463,8 @@ def compare_runs(
         }
         for name, m in metrics.items() if m["delta"] is not None
     ]
+    if final:
+        return report
     computed = time.perf_counter()
     stored = repo.create_comparison(report, rows)
     timing.info("comparison %s: read %.2fs, statistics %.2fs, store %.2fs", stored["id"],
