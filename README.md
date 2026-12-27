@@ -69,6 +69,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 ### Around that
 - **Suites** are generated from a seed file or from the app's profile, and every case is tried on the app first. Cases the app fails are held back.
 - **App profile:** what the chatbot is for and what it must know, drafted from documents or by asking the chatbot, and confirmed by a person.
+- **Recorded answers** (API only): a CSV or JSON file of questions and replies can be [scored without calling the chatbot](docs/API.md#imported-recordings-t49), and two recordings compared.
 - **Quality report** for one version: how often each question was right, by language and kind, the weakest facts, leaks, errors and the part of the app to look at. HTML and CSV export.
 - **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply, with a connection test, a message estimate and a daily message limit.
 - **Held-out questions** (backend only, no dashboard screen yet): a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
@@ -82,7 +83,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), streamed replies, voice or audio.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
 - Red-teaming beyond a small fixed set of English attacks and injection templates.
-- Importing recorded question-and-answer files, judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
+- Judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
 - A new kind of app needs code: only test cases load from configuration.
 
 **Not proven**

@@ -2389,3 +2389,10 @@ Not done / known issues: docs/SRS.md and task briefs are missing; folder is not 
 Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
+
+## 2026-12-27, Claude Code, T49 import recorded answers
+Done: `POST /apps/{id}/imports` turns a CSV, JSON or JSONL file into a finished run and scores it with the fixed rules. A second file on the same suite can be compared with the first. The chatbot is never called.
+Not done / known issues: API only. Questions are matched exactly. No tool calls in records.
+Next agent must know: `app/core/imports.py`, `app/packs/records.py`, `Repository.import_run`. `runs.config.imported` marks such a run; it cannot be continued. No migration.
+Requests to other agent (Antigravity): an upload screen (file, version label, new suite name or an existing suite), showing `warnings`, and a mark "imported" on such runs (`config.imported`).
+How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environment variables.

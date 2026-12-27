@@ -1239,3 +1239,21 @@ def test_no_more_suites_are_made_at_once_than_allowed(repo):
     repo.set_suite_generation(made[0], "done")
     assert make(apps[1], owner)
     assert make(apps_of(repo, str(uuid.uuid4()), 1)[0], str(uuid.uuid4()))  # others are not held up
+
+
+def test_an_imported_run_is_stored_at_once_or_not_at_all(repo):
+    _, version, suite = setup(repo)
+    case = repo.list_cases(suite)[0]["id"]
+    fields = {"app_version_id": version, "suite_id": suite, "status": "completed",
+              "expected_results": 600, "config": {"repeats": 600, "imported": "log.csv"}}
+    rows = [{"test_case_id": case, "repeat_index": i, "response": {"text": "hi", "raw": {}, "debug": {}},
+             "latency_ms": None, "error": None} for i in range(600)]  # more than one batch
+    run = repo.import_run(fields, rows)
+    stored = repo.get_run(run)
+    assert stored["status"] == "completed" and stored["finished_at"] and stored["config"]["imported"] == "log.csv"
+    assert len(repo.list_results(run)) == 600
+    assert not [j for j in repo.list_jobs() if str(j["target_id"]) == run]
+    before = len(repo.list_runs(suite))
+    with pytest.raises(Exception):
+        repo.import_run(fields, [rows[0], rows[0]])  # the same attempt twice
+    assert len(repo.list_runs(suite)) == before

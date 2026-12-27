@@ -116,6 +116,7 @@ class Repository(Protocol):
     def get_run(self, run_id: str) -> dict | None: ...
     def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
     def add_result(self, fields: dict) -> str: ...
+    def import_run(self, fields: dict, results: list[dict]) -> str: ...
     def stored_attempts(self, run_id: str) -> set[tuple[str, int]]: ...
     def list_results(self, run_id: str) -> list[dict]: ...
     def list_runs(self, suite_id: str | None = None, limit: int | None = None,
@@ -625,6 +626,26 @@ class PostgresRepository:
                 "where id = %s",
                 ("evaluation", run_id, status, error, run_id),
             )
+
+    def import_run(self, fields, results):
+        """A finished run and its results, in one transaction (app/core/imports.py).
+        No job: nothing has to run."""
+        run_id = str(uuid.uuid4())
+        run = {**fields, "id": run_id}
+        columns = ("run_id", "test_case_id", "repeat_index", "response", "latency_ms", "error")
+        marks = "(" + ", ".join(["%s"] * len(columns)) + ")"
+        with connection() as conn, conn.transaction():
+            conn.execute(
+                f"insert into runs ({', '.join(run)}, started_at, finished_at) "
+                f"values ({', '.join(['%s'] * len(run))}, now(), now())",
+                [Jsonb(v) if isinstance(v, dict) else v for v in run.values()])
+            # One statement for many rows: a round trip per row is slow on a remote database.
+            for start in range(0, len(results), 500):
+                batch = [{**r, "run_id": run_id} for r in results[start:start + 500]]
+                conn.execute(
+                    f"insert into results ({', '.join(columns)}) values " + ", ".join([marks] * len(batch)),
+                    [Jsonb(v) if isinstance(v, dict) else v for row in batch for v in (row[c] for c in columns)])
+        return run_id
 
     @_retry_dropped
     def add_result(self, fields):

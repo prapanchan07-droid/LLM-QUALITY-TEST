@@ -7,6 +7,7 @@ app/core/final_check.py.
 
 HELD_OUT = "held_out"  # in test_cases.expected
 FINAL_CHECK = "final_check"  # in runs.config: {"baseline": run id or None, "policy": {}}
+IMPORTED = "imported"  # in runs.config: the name of the file the replies came from (T49)
 
 
 def is_held_out(case: dict) -> bool:

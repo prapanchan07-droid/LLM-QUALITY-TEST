@@ -781,6 +781,47 @@ Forbidden texts are the usual `not_contains` check.
 - What the tool did, and whether the reply reports its result correctly, is checked only through `must_contain`.
 - One message per case: a confirmation given in an earlier turn cannot be tested.
 
+## Imported recordings (T49)
+
+Answers that a chatbot has already given can be scored without calling it, for example from a log or a test by hand. **Do not import personal data.** The fixed rules run on this server only; the [LLM judge](#scores-api-t05) sends replies to an AI provider if you ask for it.
+
+### POST /apps/{id}/imports
+```json
+{"filename": "log.csv", "content_base64": "...", "version_label": "july-log", "suite_name": "From the July log"}
+```
+- `suite_name` makes a new suite from the questions of the file. `suite_id` instead uses a suite of the app, matched by the exact question, so that two versions can be compared. Give one of the two.
+- `version_label` names the version the replies came from. An existing label is used again.
+- Response `201`: `run_id`, `suite_id`, `version_id`, `results` and `warnings []`. The run is `completed` and is evaluated in the background by the fixed rules.
+- To compare two recordings, import the first with `suite_name` and the second with its `suite_id`, then use `POST /comparisons` or `POST /gate`.
+
+The app needs an `endpoint_url` as any app does, but it is never called, and no key is needed. Imports do not count towards the daily message limit.
+
+### The file
+`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row. UTF-8, at most 2,000,000 bytes and 2,000 records.
+
+| Field | | Meaning |
+|---|---|---|
+| `question`, `reply` | required | The reply may be empty |
+| `must_contain` | optional | Facts a right answer holds. In CSV: split by `;`, and other wordings of one fact by `\|` |
+| `must_not_contain` | optional | Forbidden texts. CSV: split by `;` |
+| `behaviour` | optional | What a right answer does, for the judge |
+| `language` | optional | `en`, `ta` or `hi`, else read from the question |
+| `category` | optional | Default `recorded` |
+| `retrieved` | optional | The text the chatbot had looked up, for the judge. A list; in CSV one text |
+| `latency_ms` | optional | How long the reply took |
+
+Any other field is refused, so that a misspelt one is not ignored.
+
+```csv
+question,reply,must_contain,must_not_contain
+How many days to return an item?,You have 30 days.,30 days | one month,SECRET-42
+```
+
+- **Repeats:** the same question several times is several replies to one case. The expected values may be given the first time only.
+- **With `suite_id`** the suite says what is expected, and other values in the file are not used (with a warning). A question the suite does not ask refuses the file. A missing reply leaves the run incomplete, which blocks a release.
+- Without `must_contain` or `behaviour`, only the basic checks run (a warning says so).
+- An imported run cannot be continued. Its reports, comparisons and gates are as for other runs.
+
 ## Interrupted jobs (T14)
 
 When a server stops while it works on a run, an evaluation, a suite generation or the draft of a profile, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation or draft. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). The others have to be started again.
