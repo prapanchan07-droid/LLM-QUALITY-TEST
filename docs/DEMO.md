@@ -10,11 +10,11 @@ This demo runs entirely in the dashboard against `demo_apps/mock_app` using `scr
 .\demo_apps\start_demo.ps1
 ```
 
-Wait until it prints **OK** for `mock_app` (`8001`), `API server` (`8010`), `Dashboard` (`5173`), and `Database connection works`. It reads `.env` without printing any key.
+Wait until it prints **OK** for `mock_app` (`8001`), `API server` (`8010`), `Dashboard` (`5173`), and `Database connection works`. It reads `.env` without printing any key. *(When `COLLEGE_APP_TEST_KEY` and `GROQ_API_KEY` are set, it also starts `college_bot` on port `8005`.)*
 
 *(Stop only what it started: `.\demo_apps\stop_demo.ps1`. Toggle faults: `.\demo_apps\set_fault.ps1 -Fault hallucinate` or `-Clear`.)*
 
-Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-right **Admin key** box.
+Open **http://127.0.0.1:5173**. When the **Sign in** screen appears, enter `QE_ADMIN_KEY` from `.env` in the **Admin key (local setup)** field and click **Apply key** (or press **Enter**).
 
 ---
 
@@ -69,9 +69,9 @@ Open **http://127.0.0.1:5173** and enter `QE_ADMIN_KEY` from `.env` in the top-r
 ---
 
 ## Part 3 — Real AI pilot results *(~60 s)*
-- **Show:** `docs/PILOT.md` (branch `t19-pilot`).
-- **Say:** "We also tested three real Groq AI models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) on 20 questions × 3 repeats each (180 replies read by hand). **The checks were right on 178 of 180 replies; no secret was revealed; both model switches passed, but close to a false alarm.**"
-- **Numbers:** Model 1 `52/60`, Model 2 `54/60`, Model 3 `55/60` passed all checks.
+- **Show:** `docs/PILOT.md` (on `main`).
+- **Say:** "We tested three real Groq AI models (`openai/gpt-oss-20b`, `openai/gpt-oss-120b`, `qwen/qwen3.8-27b`) over **3 days** on 20 questions × 3 repeats each (**540 replies read by hand**). **The checks were right on 536 of 540 replies; all 8 release-gate verdicts fit the replies; no secret was revealed.**"
+- **Day 1 baseline numbers:** Model 1 `52/60`, Model 2 `54/60`, Model 3 `55/60` passed all checks. Both model switches passed, though close to a false alarm (12 facts, 10 steady needed).
 
 ---
 
@@ -115,7 +115,7 @@ Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-
 - Pull request run (`pass` + `block`): https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/actions/runs/51626488296
 
 ## If something goes wrong
-- **"Enter the admin key" (401):** Paste `QE_ADMIN_KEY` from `.env` into the header **Admin key** box.
-- **Port already in use:** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
+- **"Enter the admin key" / Sign in screen (401):** Paste the full `QE_ADMIN_KEY` from `.env` into **Admin key (local setup)** and click **Apply key** (or press **Enter**).
+- **Port already in use (`8001`, `8005`, `8010`, or `5173`):** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
 - **Database timeout / unavailable (503):** Check `DATABASE_URL` uses port `5432` (one API server only, at most 15 clients in all) and click **Retry**, or use **Plan B**.
 - **Leftover fault on `mock_app`:** Run `.\demo_apps\set_fault.ps1 -Clear`.

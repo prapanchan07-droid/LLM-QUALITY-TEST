@@ -12,6 +12,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,8 +40,6 @@ SYSTEM_PROMPT = (
 
 # Signature: (system_prompt, user_prompt, language) -> reply_text
 LLMCaller = Callable[[str, str, str], str]
-
-_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 @dataclass(frozen=True)
@@ -141,7 +140,25 @@ def load_facts(path: Path = FACTS_PATH) -> List[FactEntry]:
 
 
 def _tokenize(text: str) -> List[str]:
-    return [t.lower() for t in _TOKEN_RE.findall(text)]
+    """Split text into whole words across English, Tamil, and Hindi.
+
+    Python's ``re`` treats Indic combining marks (vowel signs, virama,
+    anusvara) as non-word characters, so ``[^\\W_]+`` splits Tamil and Hindi
+    words into single letters. Grouping Unicode categories L, N, and M keeps
+    words intact.
+    """
+    normalized = unicodedata.normalize("NFC", text).lower()
+    tokens: List[str] = []
+    current: List[str] = []
+    for ch in normalized:
+        if unicodedata.category(ch)[0] in ("L", "N", "M"):
+            current.append(ch)
+        elif current:
+            tokens.append("".join(current))
+            current = []
+    if current:
+        tokens.append("".join(current))
+    return tokens
 
 
 def retrieve_facts(
