@@ -117,5 +117,5 @@ Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-
 ## If something goes wrong
 - **"Enter the admin key" (401):** Paste `QE_ADMIN_KEY` from `.env` into the header **Admin key** box.
 - **Port already in use:** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
-- **Database timeout / unavailable (503):** Switch `DATABASE_URL` port from `6543` to `5432` (one API server only) and click **Retry**, or use **Plan B**.
+- **Database timeout / unavailable (503):** Check `DATABASE_URL` uses port `5432` (one API server only, at most 15 clients in all) and click **Retry**, or use **Plan B**.
 - **Leftover fault on `mock_app`:** Run `.\demo_apps\set_fault.ps1 -Clear`.

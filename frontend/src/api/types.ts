@@ -222,6 +222,13 @@ export interface RunResult {
   error: string | null;
 }
 
+export interface ScoreCorrection {
+  passed: boolean;
+  reason: string;
+  created_at: string;
+  judge_passed: boolean;
+}
+
 export interface ScoreRow {
   result_id: string;
   metric: ScoreMetric | string;
@@ -229,6 +236,28 @@ export interface ScoreRow {
   passed: boolean;
   judge: string;
   rationale: string;
+  correction?: ScoreCorrection | null;
+}
+
+export interface CreateCorrectionRequest {
+  result_id: string;
+  metric: string;
+  reason: string;
+}
+
+export interface CorrectionItem {
+  result_id: string;
+  metric: string;
+  passed: boolean;
+  reason: string;
+  created_at: string;
+  judge: { model: string; passed: boolean; rationale: string };
+  judge_now: { model: string; passed: boolean; rationale: string } | null;
+}
+
+export interface CorrectionsListResponse {
+  available: boolean;
+  corrections: CorrectionItem[];
 }
 
 export interface MetricSummary {
@@ -567,6 +596,7 @@ export interface GenerateSuiteRequest {
   max_llm_calls?: number;
   name?: string;
   public_attacks?: boolean;
+  held_out?: boolean;
 }
 
 export interface GenerateSuiteResponse {
@@ -619,8 +649,58 @@ export interface SuiteListItem {
   cases: {
     included: number;
     excluded: number;
+    held_out?: number;
   };
   generation_status: "running" | "done" | "failed" | null;
+}
+
+export interface FinalCheckCountsSide {
+  attempts: number;
+  passed: number;
+  failed: number;
+  not_scored: number;
+  metrics: Record<string, { passed: number; failed: number }>;
+}
+
+export interface FinalCheckListItem {
+  id: string;
+  app_version_id: string;
+  created_at: string;
+  status: "running" | "done" | "failed" | "not started";
+  baseline_check_id: string | null;
+  policy?: Record<string, unknown>;
+}
+
+export interface FinalCheckOverview {
+  held_out: number;
+  topics: number;
+  held_out_by: "topic" | "wording" | string | null;
+  can_judge: boolean;
+  checks: FinalCheckListItem[];
+}
+
+export interface CreateFinalCheckRequest {
+  app_version_id: string;
+  baseline_check_id?: string | null;
+  repeats?: number;
+  policy?: Record<string, unknown>;
+}
+
+export interface FinalCheckDetail {
+  id: string | null;
+  status: "running" | "done" | "failed" | "not started";
+  verdict: "pass" | "block" | "too few to judge" | null;
+  held_out?: number;
+  topics?: number;
+  held_out_by?: "topic" | "wording" | string | null;
+  can_judge?: boolean;
+  repeats?: number;
+  note?: string | null;
+  policy?: Record<string, unknown>;
+  counts?: {
+    candidate: FinalCheckCountsSide;
+    baseline?: FinalCheckCountsSide | null;
+  } | null;
 }
 
 export interface SuiteCaseItem {
@@ -940,6 +1020,21 @@ export interface ApiClient {
   ): Promise<EvaluateRunResponse>;
   getRunScores(runId: string): Promise<ScoreRow[]>;
   getRunSummary(runId: string): Promise<RunSummary>;
+  listRunCorrections(runId: string): Promise<CorrectionsListResponse>;
+  createRunCorrection(
+    runId: string,
+    payload: CreateCorrectionRequest
+  ): Promise<CorrectionItem>;
+  deleteRunCorrection(
+    runId: string,
+    payload: { result_id: string; metric: string }
+  ): Promise<unknown>;
+  listFinalChecks(suiteId: string): Promise<FinalCheckOverview>;
+  runFinalCheck(
+    suiteId: string,
+    payload: CreateFinalCheckRequest
+  ): Promise<FinalCheckDetail>;
+  getFinalCheck(suiteId: string, checkId: string): Promise<FinalCheckDetail>;
   createComparison(payload: CreateComparisonRequest): Promise<ComparisonReport>;
   listComparisons(limit?: number): Promise<ComparisonListItem[]>;
   getComparison(comparisonId: string): Promise<ComparisonReport>;

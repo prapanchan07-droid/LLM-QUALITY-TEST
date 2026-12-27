@@ -43,6 +43,7 @@ export function GenerateSuitePage({
   const [useTemplatesOnly, setUseTemplatesOnly] = useState(true);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
   const [publicAttacks, setPublicAttacks] = useState(false);
+  const [heldOut, setHeldOut] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -251,6 +252,7 @@ export function GenerateSuitePage({
         use_llm: operator ? !useTemplatesOnly : false,
         name: name.trim() || undefined,
         ...(publicAttacks ? { public_attacks: true } : {}),
+        ...(heldOut ? { held_out: true } : {}),
       });
       setSuiteId(resp.suite_id);
       const initialStatus = await client.getSuiteGeneration(resp.suite_id);
@@ -437,6 +439,15 @@ export function GenerateSuitePage({
             />
             <span>Add public attack tests</span>
           </label>
+
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={heldOut}
+              onChange={(e) => setHeldOut(e.target.checked)}
+            />
+            <span>Keep some questions for a final check</span>
+          </label>
         </div>
 
         <p
@@ -447,6 +458,18 @@ export function GenerateSuitePage({
           Public attack tests add 20 more messages for each repeat. English
           only; some are long jailbreak messages.
         </p>
+
+        {heldOut && (
+          <p
+            className="muted small-note"
+            data-testid="held-out-note"
+            style={{ marginTop: "-0.35rem" }}
+          >
+            Keeps about 20% of fact questions apart for a final check. With
+            fewer than 50 topics, only wordings are hidden — the topics
+            themselves stay visible in other wordings.
+          </p>
+        )}
 
         {operator && allowExternalLlm && (
           <div

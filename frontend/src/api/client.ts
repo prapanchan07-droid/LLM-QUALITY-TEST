@@ -26,15 +26,21 @@ import {
   ConnectionTestRequest,
   ConnectionTestResult,
   ContinueRunResponse,
+  CorrectionItem,
+  CorrectionsListResponse,
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateComparisonRequest,
+  CreateCorrectionRequest,
+  CreateFinalCheckRequest,
   CreateGateRequest,
   CreateRunRequest,
   CreateRunResponse,
   EstimateQuery,
   EstimateResponse,
   EvaluateRunResponse,
+  FinalCheckDetail,
+  FinalCheckOverview,
   GateListItem,
   GateReport,
   GenerateSuiteRequest,
@@ -511,6 +517,75 @@ export function createHttpApiClient(
       return requestJson<RunSummary>(
         baseUrl,
         `/runs/${encodeURIComponent(runId)}/summary`,
+        getAdminKey
+      );
+    },
+    listRunCorrections(runId: string): Promise<CorrectionsListResponse> {
+      return requestJson<CorrectionsListResponse>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/corrections`,
+        getAdminKey
+      );
+    },
+    createRunCorrection(
+      runId: string,
+      payload: CreateCorrectionRequest
+    ): Promise<CorrectionItem> {
+      return requestJson<CorrectionItem>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/corrections`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    deleteRunCorrection(
+      runId: string,
+      payload: { result_id: string; metric: string }
+    ): Promise<unknown> {
+      return requestJson<unknown>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/corrections/delete`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    listFinalChecks(suiteId: string): Promise<FinalCheckOverview> {
+      return requestJson<FinalCheckOverview>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/final-check`,
+        getAdminKey
+      );
+    },
+    runFinalCheck(
+      suiteId: string,
+      payload: CreateFinalCheckRequest
+    ): Promise<FinalCheckDetail> {
+      return requestJson<FinalCheckDetail>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/final-check`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    getFinalCheck(
+      suiteId: string,
+      checkId: string
+    ): Promise<FinalCheckDetail> {
+      return requestJson<FinalCheckDetail>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/final-check/${encodeURIComponent(
+          checkId
+        )}`,
         getAdminKey
       );
     },
@@ -1181,6 +1256,66 @@ export function createMockApiClient(): ApiClient {
     },
     async deleteAppFact(): Promise<unknown> {
       return { deleted: true };
+    },
+    async listRunCorrections(_runId: string): Promise<CorrectionsListResponse> {
+      return { available: false, corrections: [] };
+    },
+    async createRunCorrection(
+      _runId: string,
+      payload: CreateCorrectionRequest
+    ): Promise<CorrectionItem> {
+      return {
+        result_id: payload.result_id,
+        metric: payload.metric,
+        passed: false,
+        reason: payload.reason,
+        created_at: new Date().toISOString(),
+        judge: { model: "mock", passed: true, rationale: "" },
+        judge_now: { model: "mock", passed: true, rationale: "" },
+      };
+    },
+    async deleteRunCorrection(
+      _runId: string,
+      _payload: { result_id: string; metric: string }
+    ): Promise<unknown> {
+      return { ok: true };
+    },
+    async listFinalChecks(_suiteId: string): Promise<FinalCheckOverview> {
+      return {
+        held_out: 0,
+        topics: 0,
+        held_out_by: null,
+        can_judge: false,
+        checks: [],
+      };
+    },
+    async runFinalCheck(
+      _suiteId: string,
+      _payload: CreateFinalCheckRequest
+    ): Promise<FinalCheckDetail> {
+      return {
+        id: null,
+        status: "not started",
+        verdict: "too few to judge",
+        held_out: 0,
+        topics: 0,
+        held_out_by: "wording",
+        can_judge: false,
+        note: "Too few held-out questions to judge.",
+        counts: null,
+      };
+    },
+    async getFinalCheck(
+      _suiteId: string,
+      checkId: string
+    ): Promise<FinalCheckDetail> {
+      return {
+        id: checkId,
+        status: "done",
+        verdict: null,
+        note: "Baseline saved.",
+        counts: null,
+      };
     },
     async getRunReport(runId: string): Promise<RunReport> {
       return {

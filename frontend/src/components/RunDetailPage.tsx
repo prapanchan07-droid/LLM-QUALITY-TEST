@@ -51,6 +51,11 @@ export function RunDetailPage({
   const [useJudge, setUseJudge] = useState(false);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
   const [judgeRequested, setJudgeRequested] = useState(false);
+  const [correctionsAvailable, setCorrectionsAvailable] = useState(false);
+  const [markingKey, setMarkingKey] = useState<string | null>(null);
+  const [markReason, setMarkReason] = useState("");
+  const [markWorking, setMarkWorking] = useState(false);
+  const [markError, setMarkError] = useState<string | null>(null);
 
   useEffect(() => {
     setUseJudge(false);
@@ -79,6 +84,18 @@ export function RunDetailPage({
       setResults(resultData);
       setScores(scoreData);
       setSummary(summaryData);
+      if (typeof client.listRunCorrections === "function") {
+        client
+          .listRunCorrections(runId)
+          .then((corrResp) => {
+            if (isActive()) setCorrectionsAvailable(Boolean(corrResp.available));
+          })
+          .catch(() => {
+            if (isActive()) setCorrectionsAvailable(false);
+          });
+      } else {
+        setCorrectionsAvailable(false);
+      }
       if (runData.suite_id) {
         loadSuiteQuestionsMap(client, runData.suite_id)
           .then((map) => {
@@ -192,6 +209,63 @@ export function RunDetailPage({
       setEvaluateError(formatApiError(err, "Failed to start evaluation"));
     } finally {
       setEvaluating(false);
+    }
+  }
+
+  async function handleSaveCorrection(resultId: string, metric: string) {
+    const trimmed = markReason.trim();
+    if (!trimmed) {
+      setMarkError("Enter a short reason why this verdict is wrong.");
+      return;
+    }
+    setMarkWorking(true);
+    setMarkError(null);
+    try {
+      const saved = await client.createRunCorrection(runId, {
+        result_id: resultId,
+        metric,
+        reason: trimmed,
+      });
+      setScores((prev) =>
+        prev.map((row) =>
+          row.result_id === resultId && row.metric === metric
+            ? {
+                ...row,
+                correction: {
+                  passed: saved.passed,
+                  reason: saved.reason,
+                  created_at: saved.created_at,
+                  judge_passed: saved.judge.passed,
+                },
+              }
+            : row
+        )
+      );
+      setMarkingKey(null);
+      setMarkReason("");
+    } catch (err: unknown) {
+      setMarkError(formatApiError(err, "Could not save correction"));
+    } finally {
+      setMarkWorking(false);
+    }
+  }
+
+  async function handleDeleteCorrection(resultId: string, metric: string) {
+    setMarkWorking(true);
+    setMarkError(null);
+    try {
+      await client.deleteRunCorrection(runId, { result_id: resultId, metric });
+      setScores((prev) =>
+        prev.map((row) =>
+          row.result_id === resultId && row.metric === metric
+            ? { ...row, correction: null }
+            : row
+        )
+      );
+    } catch (err: unknown) {
+      setMarkError(formatApiError(err, "Could not take back mark"));
+    } finally {
+      setMarkWorking(false);
     }
   }
 
@@ -691,6 +765,12 @@ export function RunDetailPage({
                                       {itemScores.map((s) => {
                                         const isReview =
                                           s.metric === "needs_review";
+                                        const isJudgeVerdict =
+                                          s.metric === "correctness" ||
+                                          s.metric === "faithfulness" ||
+                                          (s.judge !== "rule" && !isReview);
+                                        const key = `${res.id}:${s.metric}`;
+                                        const isEditing = markingKey === key;
                                         return (
                                           <li key={`rat-${res.id}-${s.metric}`}>
                                             <span
@@ -708,12 +788,126 @@ export function RunDetailPage({
                                                     s.passed ? "pass" : "fail"
                                                   }`}
                                             </span>{" "}
-                                          <span className="mono muted">
-                                            ({s.judge}, value:{" "}
-                                            {s.value ?? "null"})
-                                          </span>{" "}
-                                          <span>{s.rationale}</span>
-                                        </li>
+                                            <span className="mono muted">
+                                              ({s.judge}, value:{" "}
+                                              {s.value ?? "null"})
+                                            </span>{" "}
+                                            <span>{s.rationale}</span>
+                                            {s.correction && (
+                                              <span
+                                                className="badge badge-incomplete"
+                                                data-testid={`correction-badge-${res.id}-${s.metric}`}
+                                                style={{ marginLeft: "0.45rem" }}
+                                              >
+                                                Owner:{" "}
+                                                {s.correction.passed
+                                                  ? "pass"
+                                                  : "fail"}{" "}
+                                                — {s.correction.reason}
+                                              </span>
+                                            )}
+                                            {isJudgeVerdict &&
+                                              correctionsAvailable &&
+                                              !isEditing && (
+                                                <span
+                                                  style={{
+                                                    marginLeft: "0.5rem",
+                                                  }}
+                                                >
+                                                  {s.correction ? (
+                                                    <button
+                                                      type="button"
+                                                      className="link-btn small-note"
+                                                      disabled={markWorking}
+                                                      onClick={() =>
+                                                        handleDeleteCorrection(
+                                                          res.id,
+                                                          s.metric
+                                                        )
+                                                      }
+                                                    >
+                                                      Take back mark
+                                                    </button>
+                                                  ) : (
+                                                    <button
+                                                      type="button"
+                                                      className="link-btn small-note"
+                                                      onClick={() => {
+                                                        setMarkingKey(key);
+                                                        setMarkReason("");
+                                                        setMarkError(null);
+                                                      }}
+                                                    >
+                                                      This verdict is wrong
+                                                    </button>
+                                                  )}
+                                                </span>
+                                              )}
+                                            {isEditing && (
+                                              <div
+                                                style={{ marginTop: "0.4rem" }}
+                                                data-testid={`correction-form-${res.id}-${s.metric}`}
+                                              >
+                                                <div className="controls">
+                                                  <label
+                                                    className="control-label"
+                                                    style={{ flex: 1 }}
+                                                  >
+                                                    <span>
+                                                      Reason (1–500 characters)
+                                                    </span>
+                                                    <input
+                                                      type="text"
+                                                      aria-label="Correction reason"
+                                                      maxLength={500}
+                                                      placeholder="Why is this judge verdict wrong?"
+                                                      value={markReason}
+                                                      onChange={(e) =>
+                                                        setMarkReason(
+                                                          e.target.value
+                                                        )
+                                                      }
+                                                    />
+                                                  </label>
+                                                  <button
+                                                    type="button"
+                                                    className="btn-primary"
+                                                    disabled={markWorking}
+                                                    onClick={() =>
+                                                      handleSaveCorrection(
+                                                        res.id,
+                                                        s.metric
+                                                      )
+                                                    }
+                                                  >
+                                                    {markWorking
+                                                      ? "Saving…"
+                                                      : "Save mark"}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    className="btn-secondary"
+                                                    disabled={markWorking}
+                                                    onClick={() => {
+                                                      setMarkingKey(null);
+                                                      setMarkReason("");
+                                                      setMarkError(null);
+                                                    }}
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                </div>
+                                                {markError && (
+                                                  <div
+                                                    className="state-box state-error"
+                                                    role="alert"
+                                                  >
+                                                    {markError}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            )}
+                                          </li>
                                         );
                                       })}
                                     </ul>

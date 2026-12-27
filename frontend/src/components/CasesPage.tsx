@@ -7,6 +7,7 @@ import {
   formatApiError,
 } from "../api";
 import { pickDefaultAppId } from "../utils/format";
+import { FinalCheckPanel } from "./FinalCheckPanel";
 
 interface CasesPageProps {
   client: ApiClient;
@@ -17,7 +18,9 @@ const PAGE_SIZE = 20;
 
 export function formatSuiteLabel(s: SuiteListItem): string {
   const status = s.generation_status ? `, ${s.generation_status}` : "";
-  return `${s.name} (${s.cases.included} included, ${s.cases.excluded} excluded${status})`;
+  const heldOut =
+    (s.cases.held_out ?? 0) > 0 ? `, ${s.cases.held_out} held out` : "";
+  return `${s.name} (${s.cases.included} included, ${s.cases.excluded} excluded${heldOut}${status})`;
 }
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -335,7 +338,18 @@ export function CasesPage({ client }: CasesPageProps) {
             </label>
           </div>
 
-          {loadingCases && <div className="state-box">Loading cases…</div>}
+          {suites.find((s) => s.id === selectedSuiteId)?.cases.held_out ? (
+        <FinalCheckPanel
+          client={client}
+          appId={selectedAppId}
+          suiteId={selectedSuiteId}
+          heldOutHint={
+            suites.find((s) => s.id === selectedSuiteId)?.cases.held_out ?? 0
+          }
+        />
+      ) : null}
+
+      {loadingCases && <div className="state-box">Loading cases…</div>}
 
           {!loadingCases && !error && cases.length === 0 && (
             <div className="state-box">No matching cases.</div>
