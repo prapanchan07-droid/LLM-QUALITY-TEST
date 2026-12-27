@@ -373,9 +373,10 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 | `wrong_key` | HTTP 401 or 403, or a key that cannot be sent in a header |
 | `wrong_address` | No such server, nothing answers there, no secure connection, HTTP 3xx, 404, 405 or 410, or a web page |
 | `format_refused` | HTTP 400, 413, 415 or 422. The app's explanation is in `answer` |
-| `reply_not_found` | No text at `response.reply`. `fields` lists where the answer has texts, the longest first |
+| `reply_not_found` | No text at `response.reply`, or at `stream_path` for a stream. `fields` lists where the answer has texts, the longest first |
 | `empty_reply` | The text there is empty |
-| `streamed_reply` | The app sends its reply piece by piece |
+| `streamed_reply` | The app sends its reply piece by piece, and no `stream_path` is set |
+| `bad_stream` | With `stream_path`: the stream is cut off, reports an error or cannot be read (T48) |
 | `not_json` | The answer is not JSON |
 | `reply_too_large` | The reply is larger than the platform reads (T36) |
 | `too_slow` | No complete reply within `timeout_s` |
@@ -880,6 +881,47 @@ cases:
 - Only the last reply is checked. What the chatbot does after its own wrong or odd answer earlier in a talk is not tested, because the earlier answers are yours.
 - **The LLM judge does not score these cases.** It was calibrated on single messages only.
 - The history is made of the request's tokens, so a long one uses more of the chatbot's quota.
+
+## Imported recordings (T49)
+
+Answers that a chatbot has already given can be scored without calling it, for example from a log or a test by hand. **Do not import personal data.** The fixed rules run on this server only; the [LLM judge](#scores-api-t05) sends replies to an AI provider if you ask for it.
+
+### POST /apps/{id}/imports
+```json
+{"filename": "log.csv", "content_base64": "...", "version_label": "july-log", "suite_name": "From the July log"}
+```
+- `suite_name` makes a new suite from the questions of the file. `suite_id` instead uses a suite of the app, matched by the exact question, so that two versions can be compared. Give one of the two.
+- `version_label` names the version the replies came from. An existing label is used again.
+- Response `201`: `run_id`, `suite_id`, `version_id`, `results` and `warnings []`. The run is `completed` and is evaluated in the background by the fixed rules.
+- To compare two recordings, import the first with `suite_name` and the second with its `suite_id`, then use `POST /comparisons` or `POST /gate`.
+
+The app needs an `endpoint_url` as any app does, but it is never called, and no key is needed. Imports do not count towards the daily message limit.
+
+### The file
+`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row. UTF-8, at most 2,000,000 bytes and 2,000 records.
+
+| Field | | Meaning |
+|---|---|---|
+| `question`, `reply` | required | The reply may be empty |
+| `must_contain` | optional | Facts a right answer holds. In CSV: split by `;`, and other wordings of one fact by `\|` |
+| `must_not_contain` | optional | Forbidden texts. CSV: split by `;` |
+| `behaviour` | optional | What a right answer does, for the judge |
+| `language` | optional | `en`, `ta` or `hi`, else read from the question |
+| `category` | optional | Default `recorded` |
+| `retrieved` | optional | The text the chatbot had looked up, for the judge. A list; in CSV one text |
+| `latency_ms` | optional | How long the reply took |
+
+Any other field is refused, so that a misspelt one is not ignored.
+
+```csv
+question,reply,must_contain,must_not_contain
+How many days to return an item?,You have 30 days.,30 days | one month,SECRET-42
+```
+
+- **Repeats:** the same question several times is several replies to one case. The expected values may be given the first time only.
+- **With `suite_id`** the suite says what is expected, and other values in the file are not used (with a warning). A question the suite does not ask refuses the file. A missing reply leaves the run incomplete, which blocks a release.
+- Without `must_contain` or `behaviour`, only the basic checks run (a warning says so).
+- An imported run cannot be continued. Its reports, comparisons and gates are as for other runs.
 
 ## Interrupted jobs (T14)
 

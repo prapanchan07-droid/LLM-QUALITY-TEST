@@ -241,6 +241,13 @@ class FakeRepository:
         self.runs[run_id].update(evaluation_status=status, evaluation_error=error)
         self._job("evaluation", run_id, status)
 
+    def import_run(self, fields, results):
+        run_id = self.create_run(fields)
+        self.runs[run_id].update(started_at=self._clock(), finished_at=self._clock())
+        for result in results:
+            self.add_result({**result, "run_id": run_id})
+        return run_id
+
     def add_result(self, fields):
         key = {k: fields[k] for k in ("run_id", "test_case_id", "repeat_index")}
         existing = self._find(self.results, **key)

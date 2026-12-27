@@ -18,7 +18,7 @@ from app.adapters.keys import app_key, restricted
 from app.adapters.settings import NO_HISTORY, connection, takes_history
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
-from app.core.marks import FINAL_CHECK, is_final
+from app.core.marks import FINAL_CHECK, IMPORTED, is_final
 from app.core.repository import PostgresRepository, Repository
 from app.core.run_settings import as_started, snapshot, why_not_again
 
@@ -133,6 +133,7 @@ def create_run(
         raise ValueError("test suite belongs to a different app")
     config = dict(config or {})
     config.pop(FINAL_CHECK, None)  # only app/core/final_check.py makes such a run
+    config.pop(IMPORTED, None)  # only app/core/imports.py makes such a run
     if final_check is None:
         cases = runnable(repo.list_cases(suite_id))
     else:
@@ -166,6 +167,9 @@ def continue_run(repo: Repository, run: dict) -> int:
     Returns how many questions that are. Raises ValueError with the reason if the
     run cannot be continued; then nothing was changed."""
     run_id = str(run["id"])
+    if IMPORTED in (run.get("config") or {}):
+        raise ValueError("the replies of this run were imported: there is no chatbot to ask. "
+                         "Import a file that has them all")
     if run["status"] not in ("completed", "failed"):
         raise ValueError("the run has not finished")
     if run.get("evaluation_status") == "running":

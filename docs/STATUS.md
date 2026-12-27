@@ -88,3 +88,4 @@ Status values: todo, in progress, review, done.
 | T46 | review | Claude Code | t46-made-up-contacts | 2026-12-27 |
 | T47 | review | Claude Code | t47-conversations | 2026-12-27 |
 | T48 | review | Claude Code | t48-streamed-replies | 2026-12-27 |
+| T49 | review | Claude Code | t49-import-records | 2026-12-27 |

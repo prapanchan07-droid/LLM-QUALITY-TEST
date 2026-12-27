@@ -5,6 +5,8 @@ checks every id that a request names; the lists here are limited to the caller's
 
 import asyncio
 from typing import Literal
+import base64
+import binascii
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
@@ -26,6 +28,7 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
+from app.core.imports import import_records
 from app.core.marks import is_final
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
@@ -48,6 +51,7 @@ from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
 from app.packs.agent import pack_cases
 from app.packs.conversation import PACK_NAME as CONVERSATION, pack_cases as conversation_cases
+from app.packs.records import MAX_BYTES as MAX_IMPORT_BYTES, read as read_records
 
 router = APIRouter()
 
@@ -774,6 +778,35 @@ def conversation_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_
     made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases), "cases": len(cases)}
     if not takes_history(connection(app).body):
         made["warning"] = f"a run will be refused: {NO_HISTORY}"
+    return made
+
+
+class ImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=200)
+    content_base64: str = Field(max_length=MAX_IMPORT_BYTES * 4 // 3 + 4)
+    version_label: str = Field(min_length=1, max_length=200)
+    suite_name: str | None = Field(None, min_length=1, max_length=200)
+    suite_id: UUID | None = None
+
+
+@router.post("/apps/{app_id}/imports", status_code=201)
+def post_import(app_id: UUID, body: ImportIn, background: BackgroundTasks,
+                repo: Repository = Depends(get_repository)) -> dict:
+    """A run from a file of recorded questions and answers, scored by the fixed
+    rules. The chatbot is not called (app/core/imports.py)."""
+    app = require_app(repo, app_id)
+    try:
+        content = base64.b64decode(body.content_base64, validate=True)
+        made = import_records(
+            repo, app, read_records(body.filename, content), body.filename, body.version_label,
+            body.suite_name, str(body.suite_id) if body.suite_id else None)
+    except binascii.Error:
+        raise HTTPException(422, "content_base64 is not base64") from None
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    background.add_task(evaluate_in_background, repo, made["run_id"], use_judge=False)
     return made
 
 
