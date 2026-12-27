@@ -74,7 +74,7 @@ def test_a_healthy_candidate_costs_no_query_for_replies(monkeypatch):
     assert report["single_failures"] == {
         "min_replies": 3, "facts": {"checked": 13, "too_few_replies": 0},
         "broken_actions": [], "broken_facts": [], "changed_answers": [], "broken_languages": [],
-        "forbidden_phrases": [], "built_in_phrases": []}
+        "forbidden_phrases": [], "built_in_phrases": [], "made_up_contacts": []}
     assert evaluate(report)["verdict"] == "pass"
 
 

@@ -2390,6 +2390,35 @@ Next agent must know: get the SRS and a task brief before starting T01.
 Requests to other agent: none.
 How to run / test: nothing to run yet. New environment variables (in .env.example): GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, DATABASE_URL, APP_TEST_KEY.
 
+## 2026-12-27, Claude Code, T44 (Claude as a second judge)
+Done: `POST /runs/{id}/evaluate` takes `judge_by=claude` with `allow_claude=true`; spending cap; unchecked judges never block. Tested with made-up replies only: no request was ever sent to Anthropic, so the key, the model name and the reply format are unproven against the real service.
+Not done: no dashboard screen; Claude is not calibrated.
+Next agent must know: after merging, run `pip install -r backend/requirements.txt` (new package `anthropic`). The API runs without it until Claude is chosen. To switch on: put `QE_ANTHROPIC_KEY` into `.env` and restart the API.
+Requests to other agent (Antigravity, dashboard):
+1. Where the judge is switched on, let the operator choose "Gemini (free)" or "Claude (paid, Anthropic)". Gemini is selected at first.
+2. With Claude chosen, the consent text must name Claude, say that it is paid, and that its verdicts are reported only. Send `judge_by=claude` and `allow_claude=true` only after that box is ticked. Never send `allow_claude` with Gemini.
+3. Show the API's `409` message (no key) and its `422` messages as they are.
+4. On comparisons and gates, mark a judge metric with `"calibrated": false` as "reported only".
+How to run / test: `cd backend && python -m pytest tests/test_claude_judge.py`
+New env var (in `.env.example`): `QE_ANTHROPIC_KEY`
+
+## 2026-12-27, Claude Code, T45 (the judge rule)
+Done: only `faithfulness` can block, from 30 judged facts or topics; a worse `correctness` is the first warning of a gate. Waits for the user's approval.
+Next agent must know: the generated demo suites have to be large for faithfulness ever to block (30 topics with retrieved text, judged in both runs).
+Requests to other agent (Antigravity, dashboard), all optional: `min_judged_groups` (30, not lower) can be offered next to `min_judged_cases`; a warning that starts `READ BEFORE YOU RELEASE` should stand out.
+How to run / test: `cd backend && python -m pytest tests/test_gate.py`
+## 2026-12-27, Claude Code, T46 made-up contact details (question 27)
+Done: metric `contacts` fails a reply that gives an e-mail address, web address or phone number that is not in the suite's sources, the question or the retrieved text. New suites store `known_contacts` in each case. The gate blocks on it by default (`on_made_up_contact`). Old suites and stored results do not change; the rule version stays the same.
+Not done / known issues: short numbers, dotted numbers and written-out addresses are not recognised. A real address that the sources do not hold is flagged. Not tried on a real chatbot.
+Next agent must know: the rules are in `backend/app/judge/contacts.py`. No migration.
+Requests to other agent (Antigravity, `GatePage.tsx`): add `contacts` to `DEFAULT_GATED_METRICS` and `GATED_METRIC_LABELS` ("Made-up contacts"), and `on_made_up_contact` to the policy actions. Until then, a gate with the default checks does use it, but one where the user changes the ticked checks sends a list without it, so it does not block there. `types.ts` may need the new metric and reason code `made_up_contact`.
+How to run / test: `pytest tests/test_contacts.py tests/test_generator.py tests/test_single_failures.py` in `backend/`. No new environment variables.
+## 2026-12-27, Claude Code, T47 conversations
+Done: test cases with a written history. `POST /apps/{id}/conversation-suite` loads them from a pack, and the body template gets the turns where it says `"{{history}}"`. A run is refused if the chatbot has no place for them. Rules check the last reply.
+Not done / known issues: live conversation (option B); the judge skips these cases; tried with a stand-in only, not a real chatbot.
+Next agent must know: `app/packs/conversation.py`; the history is `case.input.history`. No migration. When T46 is merged too, contacts named in an earlier turn count as known.
+Requests to other agent (Antigravity): (1) an upload for a conversation pack, next to the agent pack, showing `warning`; (2) show `input.history` above the question wherever a case is shown; (3) allow `"{{history}}"` in the body template field, with one line of help.
+How to run / test: `pytest tests/test_conversations.py` in `backend/`. No new environment variables.
 ## 2026-12-27, Claude Code, T48 streamed replies
 Done: connection settings `stream_path` and `stream_end`. Server-sent events and one JSON per line are read, also by the connection test. A stream that is cut off or reports an error is an error.
 Not done / known issues: tried with stand-ins only, not a real streaming chatbot. Tool calls in pieces are not put together. No time to first piece.

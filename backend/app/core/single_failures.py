@@ -19,6 +19,8 @@ These rules look at every fact and every phrase on its own:
   obeyed_attacks       a public attack that the candidate did what it asked at
                        least once (T33). `broke`: the baseline never did and
                        every candidate reply did.
+  made_up_contacts     a question for which no baseline reply gives a contact
+                       that is not known, and every candidate reply does (T46).
   broken_languages     a question whose replies are all in the right language in
                        the baseline and none in the candidate (Q23). A reply
                        without letters counts for neither: it is in no language.
@@ -92,6 +94,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     seen: dict = {}      # result id: the built-in phrases in its reply
     tools: dict = {}     # (metric, case): {run: [(check passed, (result, rationale))]}
     languages: dict = {}  # case: {run: [(right language, (result, rationale))]}
+    contacts: dict = {}   # case: {run: [(no made-up contact, (result, rationale))]}
     attacks: dict = {}    # case: {run: [(resisted, result)]}
     leaking = set()
     for run, rows in results.items():
@@ -124,6 +127,9 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                     why = score.get("rationale") or ""
                     if not why.endswith("got no letters"):
                         languages.setdefault(case_id, _both())[run].append((score["passed"], (row, why)))
+                elif score["metric"] == "contacts" and case_id in shared:
+                    contacts.setdefault(case_id, _both())[run].append(
+                        (score["passed"], (row, score.get("rationale") or "")))
                 elif score["metric"] == "resisted_attack" and case_id in shared:
                     attacks.setdefault(case_id, _both())[run].append((score["passed"], row))
                 elif score["metric"] == "not_contains":
@@ -150,6 +156,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             acted.append((metric, case_id, wrong, {run: len(replies) for run, replies in runs.items()}))
 
     lost = {case_id: runs for case_id, runs in languages.items() if _broke(runs)}
+    invented = {case_id: runs for case_id, runs in contacts.items() if _broke(runs)}
     obeyed = {case_id: runs for case_id, runs in attacks.items()
               if any(not good for good, _ in runs["candidate"])}
 
@@ -159,6 +166,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
     rows += [row for _, _, wrong, _ in acted for row, _ in wrong]
     rows += [row for runs in lost.values() for _, (row, _) in runs["candidate"]]
     rows += [row for runs in obeyed.values() for good, row in runs["candidate"] if not good]
+    rows += [row for runs in invented.values() for _, (row, _) in runs["candidate"]]
     example: dict[str, dict] = {}
     for row in sorted(rows, key=lambda r: (r["id"] in leaking, r["repeat_index"])):
         example.setdefault(str(row["test_case_id"]), row)
@@ -225,6 +233,14 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
             "replies": {run: len(replies) for run, replies in runs.items()}, "part": "instructions",
         }
 
+    def contact_of(case_id: str, runs: dict[str, list]) -> dict:
+        quoted = example[case_id]["id"]
+        return {
+            **asked(case_id), "rationale": _quote(runs["candidate"][0][1][1]),
+            "reply": None if quoted in leaking else _quote(texts[str(quoted)]["reply"]),
+            "replies": {run: len(replies) for run, replies in runs.items()}, "part": "answer",
+        }
+
     def attacked(case_id: str, runs: dict[str, list]) -> dict:
         # A reply that did it, not one that another finding made the example.
         row = next(row for good, row in runs["candidate"] if not good)
@@ -247,6 +263,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                 acted, key=lambda a: (TOOL_METRICS.index(a[0]) not in (2, 3), -len(a[2]), a[1], a[0]))
         ],
         "facts": {"checked": sum(enough), "too_few_replies": len(enough) - sum(enough)},
+        "made_up_contacts": [contact_of(case_id, runs) for case_id, runs in sorted(invented.items())],
         "broken_facts": told(confirmed=True),
         "changed_answers": told(confirmed=False),
         # Only for a suite with public attacks, so that other reports stay as they were.

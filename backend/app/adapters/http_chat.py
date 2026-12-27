@@ -19,10 +19,12 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.adapters.base import Adapter, AdapterResponse
+from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.public import REFUSED, NotPublic, PublicOnly
 from app.adapters.streams import StreamError, assemble
-from app.adapters.settings import DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, filled
+from app.adapters.settings import (
+    DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, NO_HISTORY, filled, takes_history,
+)
 from app.config import get_secret
 from app.judge.rules import OVERSIZED
 
@@ -188,6 +190,9 @@ class HttpChatAdapter(Adapter):
         return get_secret(self.auth_env_var) if self.auth_env_var else None
 
     async def send(self, case_input: dict) -> AdapterResponse:
+        # Never sent without its history: that would be another question.
+        if case_input.get("history") and not takes_history(self.body):
+            raise NotSent(NO_HISTORY)
         key = self.read_key()
         if not key:  # "is not set" makes it a setup error (app/judge/rules.py)
             return AdapterResponse(error=f"{self.auth_env_var or 'the key of this app'} is not set")

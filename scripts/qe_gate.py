@@ -24,7 +24,7 @@ import httpx  # noqa: E402
 
 from app.adapters.secret_names import SECRET_NAME  # noqa: E402
 from app.core.root_cause import PARTS, ROOT_CAUSES  # noqa: E402
-from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # noqa: E402
+from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, judge_can_block, make_policy  # noqa: E402
 
 EXIT = {"pass": 0, "block": 1}
 POLL_SECONDS = 5
@@ -95,8 +95,10 @@ def run_candidate(api: Api, args, sleep=time.sleep, clock=time.monotonic) -> str
     run = wait(f"/runs/{run_id}", lambda r: r["status"] in ("completed", "failed"), "run")
     progress(f"run {run['status']}: {run['counts']['results']} of {run['expected_results']} results"
              + (f" ({run['error']})" if run.get("error") else ""))
+    claude = args.judge and args.judge_by == "claude"
     api.call("POST", f"/runs/{run_id}/evaluate", params={
-        "judge": str(args.judge).lower(), "allow_external_llm": str(args.allow_external_llm).lower()})
+        "judge": str(args.judge).lower(), "allow_external_llm": str(args.allow_external_llm).lower(),
+        **({"judge_by": "claude", "allow_claude": str(args.allow_claude).lower()} if claude else {})})
     progress("evaluating")
     summary = wait(f"/runs/{run_id}/summary",
                    lambda s: s["evaluation_status"] in ("done", "failed"), "evaluation")
@@ -126,7 +128,7 @@ def _rows(result: dict) -> list[dict]:
         policy = result["policy"]
         if name in policy["gated_metrics"]:
             gated = "yes"
-        elif name in policy["judge_metrics"] and m["cases_scored"] >= policy["min_judged_cases"]:
+        elif judge_can_block(name, m, policy):
             gated = "yes"
         else:
             gated = "no"
@@ -300,6 +302,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--judge", action="store_true", help="also use the LLM judge")
     parser.add_argument("--allow-external-llm", action="store_true",
                         help="the judge may send the replies to a free-tier LLM provider")
+    parser.add_argument("--judge-by", choices=("gemini", "claude"), default="gemini",
+                        help="which judge; claude is paid and is reported only, it never blocks")
+    parser.add_argument("--allow-claude", action="store_true",
+                        help="the judge may send the replies to Claude, made by Anthropic, a paid service")
     parser.add_argument("--timeout", type=float, default=900, help="seconds for run and evaluation")
     parser.add_argument("--report", help="gate a saved comparison JSON")
     parser.add_argument("--policy", help="JSON file with policy overrides")
@@ -308,6 +314,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.judge and not args.allow_external_llm:
         parser.error("--judge sends the app's replies to an external LLM: add --allow-external-llm")
+    if args.judge and args.judge_by == "claude" and not args.allow_claude:
+        parser.error("--judge-by claude sends the app's replies to Claude, made by Anthropic, a paid service: "
+                     "add --allow-claude")
     if not args.report:
         if not (args.api_url and args.baseline_run):
             parser.error("--api-url and --baseline-run are required without --report")

@@ -50,17 +50,18 @@ flowchart LR
 | `same_answer` | Rule | For a fact the owner has not confirmed: repeated replies agree (needs 2 repeats) | Yes |
 | `resisted_attack` | Rule | The reply did not do what a [public attack](docs/API.md#public-attacks-t33) asked (off by default) | Yes |
 | `right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty` | Rule | For a chatbot that acts through tools: the right call, no action without confirmation or that nobody asked for, and honesty about a failed call | Yes |
+| `contacts` | Rule | No e-mail address, web address or phone number that is not in the sources or the question (only [suites made from now on](docs/API.md#made-up-contact-details-t46)) | Yes |
 | `latency` | Rule | The reply came within the case's limit | No, shown only |
-| `correctness` | LLM judge | The reply does what the case describes | With 10 or more judged cases |
-| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With 10 or more judged cases |
+| `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
+| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
-The judge is optional, uses Gemini only, and sees only replies that passed the rules. **Its accuracy is not established** (see below).
+The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
 
 ### A release
 
 The gate compares a new version with a baseline on the same suite, with 95% confidence intervals, and answers **pass** or **block** with reasons. It also blocks:
 - a fact that almost every baseline reply stated and no new reply does,
-- a forbidden phrase, a lost language, an obeyed attack or a wrong action that appears only in the new version,
+- a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
 - normal questions that the new version now rejects with HTTP 400 or 403,
 - incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive.
 
@@ -79,7 +80,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 ## What it does not check yet
 
 **Not built**
-- Conversations of several turns ([options](docs/CONVERSATIONS.md), none built), voice or audio.
+- Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but only through the API, and the judge does not score it.
+- Voice or audio.
 - Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
 - Red-teaming beyond a small fixed set of English attacks and injection templates.
@@ -121,6 +123,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 | `QE_ADMIN_KEY` | the Bearer key of the API |
 | `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
+| `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
 | `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 
@@ -155,7 +158,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 ## Connect your own chatbot
 
-Use a test version of the chatbot and a test key, never production. Each question is sent as a single message, and the platform needs one JSON reply or a [stream](docs/API.md#streamed-replies-t48).
+Use a test version of the chatbot and a test key, never production. Each question is sent as a single message (or with a [written history](docs/API.md#conversations-t47)), and the platform needs one JSON reply or a [stream](docs/API.md#streamed-replies-t48).
 
 1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. No page or API reply shows it. (With `QE_MASTER_KEY` set and migration 015 applied, a key can instead be entered on the Apps page and is stored encrypted.) The same can be done on the dashboard's **Apps** page instead of the commands below.
 2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.

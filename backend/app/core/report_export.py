@@ -313,8 +313,9 @@ def html_page(report: dict) -> str:
                  "the same kind, the share would probably be somewhere in it. Questions about one fact count together "
                  "for this range. With fewer than 10 questions, no share is given."),
           h("p", "Fixed rules check for the required values, the language, secret phrases, empty replies and "
-                 "off-topic answers. They do not notice a made-up detail next to a right fact; only the AI judge "
-                 "looks for that.")),
+                 "off-topic answers, and for suites made from a document for made-up e-mail addresses, web addresses "
+                 "and phone numbers. Other made-up details next to a right fact are only looked for by the AI "
+                 "judge.")),
     ]
     head = h("head", Html('<meta charset="utf-8">'),
              Html(f'<meta http-equiv="Content-Security-Policy" content="{escape(CONTENT_POLICY)}">'),
