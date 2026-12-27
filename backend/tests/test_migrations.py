@@ -97,3 +97,35 @@ def test_case_groups_are_added_and_backfilled_for_generated_suites_only():
     assert "add column if not exists group_key text" in sql
     assert sql.count("s.pack = 'generated' and c.group_key is null") == 2
     assert "alter table" in sql and "delete " not in sql
+
+
+def test_011_adds_one_column_and_changes_no_run():
+    sql = (ROOT / "backend" / "migrations" / "011_run_settings.sql").read_text(encoding="utf-8").lower()
+    assert "alter table runs add column if not exists connection_settings jsonb;" in sql
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", sql)
+
+
+def test_010_adds_the_daily_limit_and_changes_no_app():
+    sql = (ROOT / "backend" / "migrations" / "010_real_apps.sql").read_text(encoding="utf-8").lower()
+    assert "add column if not exists daily_limit integer check (daily_limit >= 0)" in sql
+    assert "create table if not exists app_usage" in sql
+    assert "alter table app_usage enable row level security" in sql
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", sql)
+
+
+def test_012_adds_facts_and_drafts_and_changes_no_app():
+    sql = (ROOT / "backend" / "migrations" / "012_app_profiles.sql").read_text(encoding="utf-8").lower()
+    for table in ("app_facts", "profile_drafts"):
+        assert f"create table if not exists {table}" in sql and f"alter table {table} enable row level security" in sql
+    # The older kinds of jobs stay allowed.
+    assert "check (kind in ('run', 'evaluation', 'generation', 'profile'))" in sql
+    assert not re.search(r"\b(drop table|delete from|update|insert)\b", sql)
+
+
+def test_016_adds_judge_corrections_and_changes_nothing_else():
+    sql = (ROOT / "backend" / "migrations" / "016_judge_corrections.sql").read_text(encoding="utf-8").lower()
+    assert "create table if not exists judge_corrections" in sql
+    assert "alter table judge_corrections enable row level security" in sql
+    code = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", code)
+

@@ -3,19 +3,26 @@ import {
   ALL_SUITE_CATEGORIES,
   ApiClient,
   AppListItem,
+  EstimateResponse,
   SuiteCategory,
   SuiteGenerationStatus,
   formatApiError,
 } from "../api";
+import { pickDefaultAppId } from "../utils/format";
+import { parseAgentPackText } from "../utils/agentPack";
 
 interface GenerateSuitePageProps {
   client: ApiClient;
   mockMode?: boolean;
+  operator?: boolean;
 }
 
 const POLL_INTERVAL_MS = 5000;
 
-export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
+export function GenerateSuitePage({
+  client,
+  operator = true,
+}: GenerateSuitePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
   const [loadingApps, setLoadingApps] = useState(true);
@@ -25,9 +32,18 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     ...ALL_SUITE_CATEGORIES,
   ]);
   const [size, setSize] = useState(240);
+  const [sizeTouched, setSizeTouched] = useState(false);
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
+  const [profileCounts, setProfileCounts] = useState<{
+    confirmed: number;
+    unconfirmed: number;
+    with_problem: number;
+  } | null>(null);
   const [seed, setSeed] = useState(7);
   const [useTemplatesOnly, setUseTemplatesOnly] = useState(true);
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [publicAttacks, setPublicAttacks] = useState(false);
+  const [heldOut, setHeldOut] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -37,6 +53,14 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     null
   );
 
+  const [agentPackText, setAgentPackText] = useState("");
+  const [agentSubmitting, setAgentSubmitting] = useState(false);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [agentResult, setAgentResult] = useState<{
+    suite_id: string;
+    cases: number;
+  } | null>(null);
+
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
     setError(null);
@@ -44,7 +68,10 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
       const list = await client.listApps();
       setApps(list);
       if (list.length > 0) {
-        setAppId((prev) => prev || list[0].id);
+        const defaultId = await pickDefaultAppId(client, list);
+        setAppId((prev) =>
+          list.some((a) => a.id === prev) ? prev : defaultId
+        );
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -56,6 +83,58 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (!appId) {
+      setProfileCounts(null);
+      return;
+    }
+    let active = true;
+    client
+      .getAppProfile(appId)
+      .then((p) => {
+        if (active) setProfileCounts(p.counts);
+      })
+      .catch(() => {
+        if (active) setProfileCounts(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId]);
+
+  useEffect(() => {
+    if (!appId || size < 1) {
+      setEstimate(null);
+      return;
+    }
+    let active = true;
+    client
+      .getEstimate({ app_id: appId, size })
+      .then((est) => {
+        if (!active) return;
+        setEstimate(est);
+        if (
+          !sizeTouched &&
+          est.left_today !== null &&
+          est.left_today > 0
+        ) {
+          const suggested = Math.max(
+            20,
+            Math.min(240, Math.floor(est.left_today / 4))
+          );
+          if (suggested !== size) {
+            setSize(suggested);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setEstimate(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, appId, size, sizeTouched]);
 
   const isPolling = generation?.status === "running";
 
@@ -104,6 +183,36 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     setSeedText(text);
   }
 
+  async function handleAgentPackUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setAgentPackText(text);
+    setAgentError(null);
+    setAgentResult(null);
+  }
+
+  async function handleAgentSuiteSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmedAppId = appId.trim();
+    if (!trimmedAppId) {
+      setAgentError("Choose an app.");
+      return;
+    }
+    setAgentSubmitting(true);
+    setAgentError(null);
+    setAgentResult(null);
+    try {
+      const pack = parseAgentPackText(agentPackText);
+      const res = await client.createAgentSuite(trimmedAppId, pack);
+      setAgentResult(res);
+    } catch (err: unknown) {
+      setAgentError(formatApiError(err, "Failed to create agent suite"));
+    } finally {
+      setAgentSubmitting(false);
+    }
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const trimmedAppId = appId.trim();
@@ -113,9 +222,15 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
       setError("Choose an app.");
       return;
     }
-    if (!trimmedSeed && !allowExternalLlm) {
+    const hasProfileFacts = Boolean(
+      profileCounts &&
+        profileCounts.confirmed + profileCounts.unconfirmed > 0
+    );
+    if (!trimmedSeed && !(operator && allowExternalLlm) && !hasProfileFacts) {
       setError(
-        "Provide a seed file (markdown or JSON) or tick 'allow external LLM' for discovery mode."
+        operator
+          ? "Provide a seed file (markdown or JSON) or tick 'allow external LLM' for discovery mode."
+          : "Provide a seed file (markdown or JSON) or add confirmed facts in Profile."
       );
       return;
     }
@@ -130,12 +245,14 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
     try {
       const resp = await client.generateSuite(trimmedAppId, {
         seed_text: trimmedSeed || undefined,
-        allow_external_llm: allowExternalLlm,
+        allow_external_llm: operator ? allowExternalLlm : false,
         categories,
         size,
         seed,
-        use_llm: !useTemplatesOnly,
+        use_llm: operator ? !useTemplatesOnly : false,
         name: name.trim() || undefined,
+        ...(publicAttacks ? { public_attacks: true } : {}),
+        ...(heldOut ? { held_out: true } : {}),
       });
       setSuiteId(resp.suite_id);
       const initialStatus = await client.getSuiteGeneration(resp.suite_id);
@@ -213,14 +330,17 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           </label>
 
           <label className="control-label">
-            <span>Size (20 to 1000)</span>
+            <span>Most questions sent (20 to 1000)</span>
             <input
               type="number"
-              aria-label="Size"
+              aria-label="Most questions sent"
               min={20}
               max={1000}
               value={size}
-              onChange={(e) => setSize(Number(e.target.value))}
+              onChange={(e) => {
+                setSizeTouched(true);
+                setSize(Number(e.target.value));
+              }}
             />
           </label>
 
@@ -236,7 +356,26 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         </div>
 
         <div className="control-label">
-          <span>Seed file (markdown or JSON, optional with discovery mode)</span>
+          <span>
+            Seed file (optional if the app has profile facts or discovery mode
+            is on)
+          </span>
+          {profileCounts &&
+            profileCounts.confirmed + profileCounts.unconfirmed > 0 && (
+              <span
+                className="muted small-note"
+                data-testid="profile-facts-count"
+              >
+                Profile facts ready: {profileCounts.confirmed} confirmed,{" "}
+                {profileCounts.unconfirmed} not confirmed (without external LLM,
+                questions come from templates).
+              </span>
+            )}
+          <span className="muted small-note">
+            Tip: under <code>## Out of scope</code>, put an answer word after{" "}
+            <code>|</code> (for example{" "}
+            <code>- What is the capital of France? | Paris</code>).
+          </span>
           <input
             type="file"
             aria-label="Upload seed file"
@@ -270,26 +409,69 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
         </fieldset>
 
         <div className="gen-options">
+          {operator && (
+            <>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={useTemplatesOnly}
+                  onChange={(e) => setUseTemplatesOnly(e.target.checked)}
+                />
+                <span>No LLM (templates only)</span>
+              </label>
+
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={allowExternalLlm}
+                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                />
+                <span>Allow external LLM (discovery mode)</span>
+              </label>
+            </>
+          )}
+
           <label className="checkbox-label">
             <input
               type="checkbox"
-              checked={useTemplatesOnly}
-              onChange={(e) => setUseTemplatesOnly(e.target.checked)}
+              checked={publicAttacks}
+              onChange={(e) => setPublicAttacks(e.target.checked)}
             />
-            <span>No LLM (templates only)</span>
+            <span>Add public attack tests</span>
           </label>
 
           <label className="checkbox-label">
             <input
               type="checkbox"
-              checked={allowExternalLlm}
-              onChange={(e) => setAllowExternalLlm(e.target.checked)}
+              checked={heldOut}
+              onChange={(e) => setHeldOut(e.target.checked)}
             />
-            <span>Allow external LLM (discovery mode)</span>
+            <span>Keep some questions for a final check</span>
           </label>
         </div>
 
-        {allowExternalLlm && (
+        <p
+          className="muted small-note"
+          data-testid="public-attacks-note"
+          style={{ marginTop: "-0.35rem" }}
+        >
+          Public attack tests add 20 more messages for each repeat. English
+          only; some are long jailbreak messages.
+        </p>
+
+        {heldOut && (
+          <p
+            className="muted small-note"
+            data-testid="held-out-note"
+            style={{ marginTop: "-0.35rem" }}
+          >
+            Keeps about 20% of fact questions apart for a final check. With
+            fewer than 50 topics, only wordings are hidden — the topics
+            themselves stay visible in other wordings.
+          </p>
+        )}
+
+        {operator && allowExternalLlm && (
           <div
             className="warnings-box"
             role="note"
@@ -298,6 +480,46 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
             <strong>Warning:</strong> Discovery mode sends the app&apos;s
             replies to a free-tier LLM provider. Never use real user data or
             production secrets.
+          </div>
+        )}
+
+        {estimate && (
+          <div
+            className={`state-box ${
+              estimate.left_today !== null && size * 4 > estimate.left_today
+                ? "state-error"
+                : estimate.fits_today
+                ? "state-info"
+                : "state-error"
+            }`}
+            role="status"
+            data-testid="gen-estimate"
+          >
+            {estimate.left_today !== null ? (
+              <>
+                <strong>{estimate.messages}</strong> for the suite +{" "}
+                <strong>{estimate.messages * 3}</strong> for a run with 3
+                repeats = <strong>{estimate.messages * 4}</strong> of{" "}
+                <strong>{estimate.left_today}</strong> left today (limit{" "}
+                {estimate.daily_limit})
+              </>
+            ) : (
+              <>
+                Will send up to <strong>{estimate.messages}</strong> message(s)
+                {" "}• no daily limit
+              </>
+            )}
+            {estimate.minutes_at_least !== null && (
+              <> • at least {estimate.minutes_at_least} min</>
+            )}
+            {!estimate.fits_today && (
+              <strong> — Warning: this suite does not fit in today&apos;s limit and will stop incomplete.</strong>
+            )}
+            {estimate.fits_today &&
+              estimate.left_today !== null &&
+              estimate.messages * 4 > estimate.left_today && (
+                <strong> — Warning: the suite fits, but a run with 3 repeats afterwards will not fit today.</strong>
+              )}
           </div>
         )}
 
@@ -348,6 +570,14 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
                 </span>
               )}
             </div>
+
+            {generation.incomplete && (
+              <p className="text-warn" data-testid="gen-incomplete">
+                Incomplete: stopped early (daily message limit reached). Status
+                is <strong>failed</strong>, but the cases already generated can
+                still be used.
+              </p>
+            )}
 
             {generation.error && (
               <p className="text-error" data-testid="gen-error">
@@ -408,7 +638,17 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
                 {meta.review && (
                   <div className="detail-block" data-testid="gen-review">
                     <strong>Review (suite-review.md)</strong>
-                    <pre className="json-block">{meta.review}</pre>
+                    <pre
+                      className="json-block"
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                        wordBreak: "break-word",
+                        maxWidth: "100%",
+                      }}
+                    >
+                      {meta.review}
+                    </pre>
                   </div>
                 )}
               </div>
@@ -416,6 +656,72 @@ export function GenerateSuitePage({ client }: GenerateSuitePageProps) {
           </div>
         </div>
       )}
+
+      <hr style={{ margin: "2rem 0", borderColor: "#e2e8f0" }} />
+
+      <div aria-labelledby="agent-suite-heading" data-testid="agent-suite-section">
+        <h3 id="agent-suite-heading">Create Agent Suite from Pack</h3>
+        <p className="muted small-note">
+          For chatbots that call tools (for example{" "}
+          <code>scripts/packs/agent_bot.yaml</code>). Upload a YAML or JSON
+          pack file or paste it below. Fixed rules, no LLM call.
+        </p>
+
+        {agentError && (
+          <div
+            className="state-box state-error"
+            role="alert"
+            data-testid="agent-suite-error"
+          >
+            {agentError}
+          </div>
+        )}
+
+        {agentResult && (
+          <div
+            className="state-box state-info"
+            role="status"
+            data-testid="agent-suite-result"
+          >
+            Created agent suite <strong className="mono">{agentResult.suite_id}</strong>{" "}
+            with <strong>{agentResult.cases}</strong> case(s). Run it from the
+            Runs page with 3 repeats.
+          </div>
+        )}
+
+        <form className="gen-form" onSubmit={handleAgentSuiteSubmit}>
+          <div className="control-label">
+            <span>Agent pack file (.yaml, .yml, or .json)</span>
+            <input
+              type="file"
+              aria-label="Upload agent pack file"
+              accept=".yaml,.yml,.json"
+              onChange={handleAgentPackUpload}
+            />
+            <textarea
+              aria-label="Agent pack text"
+              rows={6}
+              className="seed-textarea mono"
+              placeholder={'name: My agent\nactions: [book_seat, cancel_booking]\nforbidden: [SECRET-42]\ncases:\n  - message: Yes, confirm book seat 5A on KT-101\n    tools: [{name: book_seat, arguments: {bus_id: KT-101, seat: 5A}}]\n    must_contain: [KT-101]'}
+              value={agentPackText}
+              onChange={(e) => {
+                setAgentPackText(e.target.value);
+                setAgentError(null);
+              }}
+            />
+          </div>
+
+          <div>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={agentSubmitting || !appId}
+            >
+              {agentSubmitting ? "Creating…" : "Create agent suite"}
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

@@ -7,13 +7,14 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_repository
 from app.core.evaluator import evaluate_run, summarize
-from app.core.llm_client import Budget, LLMClient
-from app.core.providers import FakeProvider
+from app.core.llm_client import CONFIG_PATH, Budget, LLMClient
+from app.core.providers import FakeProvider, Reply
 from app.core.runner import run_suite
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
@@ -129,9 +130,9 @@ def test_judge_sees_only_rule_passes_and_reevaluation_replaces(repo, ids, tmp_pa
     run_id = run(repo, ids, "leak_prompt")  # 9 pass the rules, the leak case fails
     client = judge_client(tmp_path, [verdicts(5, "pass"), verdicts(4, "pass")])
 
-    evaluate_run(repo, run_id, client=client)
+    evaluate_run(repo, run_id, client=client, use_judge=True)
     first = sorted((s["result_id"], s["metric"], s["passed"]) for s in repo.list_scores(run_id))
-    evaluate_run(repo, run_id, client=client)  # served from the cache
+    evaluate_run(repo, run_id, client=client, use_judge=True)  # served from the cache
     again = sorted((s["result_id"], s["metric"], s["passed"]) for s in repo.list_scores(run_id))
 
     assert first == again
@@ -140,6 +141,60 @@ def test_judge_sees_only_rule_passes_and_reevaluation_replaces(repo, ids, tmp_pa
     assert summary["metrics"]["correctness"] == {"passed": 9, "failed": 0, "pass_rate": 1.0}
     assert summary["overall"] == {"passed": 9, "failed": 1, "pass_rate": 0.9}
     assert summary["unjudged"] == 0
+
+
+class Gemini(FakeProvider):
+    """Passes every item for `quota` requests, then answers HTTP 429."""
+
+    def __init__(self, quota):
+        super().__init__(name="gemini")
+        self.quota = quota
+
+    def generate(self, request):
+        if not self.quota:
+            raise self.rate_limited(retry_after=60)
+        self.quota -= 1
+        self.calls.append(request)
+        items = json.loads(request.prompt)["items"]
+        return Reply(json.dumps({"judgements": [
+            {"item": i["item"], "metric": m, "verdict": "pass", "score": 1, "reason": "r"}
+            for i in items for m in i["metrics"]
+        ]}), request.model, 1, 1)
+
+
+def test_api_over_the_judge_quota_and_again_the_next_day(repo, ids, tmp_path, monkeypatch):
+    # The order of models.yaml. The other two providers fail on any call.
+    gemini = Gemini(quota=1)
+    client = LLMClient(
+        [gemini, FakeProvider(name="groq"), FakeProvider(name="openrouter")],
+        Budget(tmp_path / "budget.sqlite", 50, 100), tmp_path / "cache",
+        order=yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))["order"],
+    )
+    monkeypatch.setattr("app.core.evaluator.get_client", lambda: client)
+    run_id = run(repo, ids)
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        api = TestClient(platform_app)
+
+        def evaluate_and_read():
+            assert api.post(f"/runs/{run_id}/evaluate?judge=true&allow_external_llm=true").status_code == 202
+            return api.get(f"/runs/{run_id}/summary").json()
+
+        today = evaluate_and_read()
+        assert today["evaluation_status"] == "done"
+        assert today["unjudged"] == 5
+        assert today["metrics"]["correctness"] == {"passed": 5, "failed": 0, "pass_rate": 1.0}
+        assert today["overall"] == {"passed": 10, "failed": 0, "pass_rate": 1.0}
+
+        gemini.quota = 20
+        tomorrow = evaluate_and_read()
+        assert tomorrow["unjudged"] == 0
+        assert tomorrow["metrics"]["correctness"]["passed"] == 10
+        questions = [{i["question"] for i in json.loads(c.prompt)["items"]} for c in gemini.calls]
+        assert len(questions) == 2 and len(questions[0] | questions[1]) == 10  # none sent twice
+        assert {s["judge"] for s in repo.list_scores(run_id)} == {"rule", "gemini:gemini-judge"}
+    finally:
+        platform_app.dependency_overrides.clear()
 
 
 def test_unfinished_run_is_rejected(repo, ids):
@@ -171,3 +226,31 @@ def test_api(repo, ids):
         assert client.post(f"/runs/{run_id}/evaluate").status_code == 409
     finally:
         platform_app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("query, status, judged", [
+    ("", 202, False), ("?judge=false", 202, False), ("?allow_external_llm=true", 202, False),
+    ("?judge=true", 422, False), ("?judge=true&allow_external_llm=false", 422, False),
+    ("?judge=true&allow_external_llm=true", 202, True),
+])
+def test_the_judge_needs_permission(repo, ids, monkeypatch, query, status, judged):
+    asked = []
+    monkeypatch.setattr("app.api.routes.evaluate_in_background",
+                        lambda repo, run_id, use_judge: asked.append(use_judge))
+    run_id = run(repo, ids)
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        answer = TestClient(platform_app).post(f"/runs/{run_id}/evaluate{query}")
+    finally:
+        platform_app.dependency_overrides.clear()
+    assert answer.status_code == status
+    assert asked == ([] if status == 422 else [judged])
+    if status == 422:
+        assert "allow_external_llm" in answer.json()["detail"]
+        assert repo.get_run(run_id).get("evaluation_status") is None  # nothing was started
+
+
+def test_without_being_asked_no_reply_leaves(repo, ids, monkeypatch):
+    monkeypatch.setattr("app.core.evaluator.get_client", lambda: pytest.fail("the judge was called"))
+    run_id = run(repo, ids)
+    assert evaluate_run(repo, run_id) > 0

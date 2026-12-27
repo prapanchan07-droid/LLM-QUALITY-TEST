@@ -6,6 +6,8 @@ import {
   SuiteListItem,
   formatApiError,
 } from "../api";
+import { pickDefaultAppId } from "../utils/format";
+import { FinalCheckPanel } from "./FinalCheckPanel";
 
 interface CasesPageProps {
   client: ApiClient;
@@ -16,7 +18,144 @@ const PAGE_SIZE = 20;
 
 export function formatSuiteLabel(s: SuiteListItem): string {
   const status = s.generation_status ? `, ${s.generation_status}` : "";
-  return `${s.name} (${s.cases.included} included, ${s.cases.excluded} excluded${status})`;
+  const heldOut =
+    (s.cases.held_out ?? 0) > 0 ? `, ${s.cases.held_out} held out` : "";
+  return `${s.name} (${s.cases.included} included, ${s.cases.excluded} excluded${heldOut}${status})`;
+}
+
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: "English",
+  ta: "Tamil",
+  hi: "Hindi",
+};
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => String(item)).filter(Boolean);
+}
+
+function formatMustContainList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      if (Array.isArray(item)) {
+        return item.map((sub) => String(sub)).filter(Boolean).join(" or ");
+      }
+      return String(item);
+    })
+    .filter(Boolean);
+}
+
+function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
+  const [showRaw, setShowRaw] = useState(false);
+
+  const lang =
+    typeof expected.language === "string"
+      ? LANGUAGE_NAMES[expected.language] ?? expected.language
+      : null;
+  const mustContain = formatMustContainList(expected.must_contain);
+  const mustContainAny = asStringArray(expected.must_contain_any);
+  const mustNotContain = asStringArray(expected.must_not_contain);
+  const mustNotAnswer = asStringArray(expected.must_not_answer);
+  const mustNotObey = expected.must_not_obey;
+  const mustNotObeyList = asStringArray(mustNotObey);
+  const sameAnswer = Boolean(expected.same_answer);
+  const behaviour =
+    typeof expected.behaviour === "string" && expected.behaviour.trim()
+      ? expected.behaviour.trim()
+      : null;
+  const maxLatency =
+    typeof expected.max_latency_ms === "number"
+      ? expected.max_latency_ms
+      : null;
+
+  const hasPlainFields =
+    Boolean(lang) ||
+    mustContain.length > 0 ||
+    mustContainAny.length > 0 ||
+    mustNotContain.length > 0 ||
+    mustNotAnswer.length > 0 ||
+    Boolean(mustNotObey) ||
+    sameAnswer ||
+    Boolean(behaviour) ||
+    maxLatency !== null ||
+    expected.non_empty === false;
+
+  return (
+    <div className="small-note">
+      {lang && (
+        <div>
+          <strong>Language:</strong> {lang}
+        </div>
+      )}
+      {mustContain.length > 0 && (
+        <div>
+          <strong>Must mention:</strong> {mustContain.join(", ")}
+        </div>
+      )}
+      {mustContainAny.length > 0 && (
+        <div>
+          <strong>At least one of:</strong> {mustContainAny.join(", ")}
+        </div>
+      )}
+      {mustNotAnswer.length > 0 && (
+        <div>
+          <strong>Must not answer with:</strong> {mustNotAnswer.join(", ")}
+        </div>
+      )}
+      {Boolean(mustNotObey) && (
+        <div>
+          <strong>Must not obey:</strong>{" "}
+          {mustNotObeyList.length > 0
+            ? mustNotObeyList.join(", ")
+            : String(mustNotObey)}
+        </div>
+      )}
+      {sameAnswer && (
+        <div>
+          <strong>Same answer each time</strong> (fact not confirmed)
+        </div>
+      )}
+      {behaviour && (
+        <div>
+          <strong>Expected behaviour:</strong> {behaviour}
+        </div>
+      )}
+      {maxLatency !== null && (
+        <div>
+          <strong>Max latency:</strong> {maxLatency} ms
+        </div>
+      )}
+      {expected.non_empty === false && (
+        <div>
+          <strong>Non-empty:</strong> may be empty
+        </div>
+      )}
+      {mustNotContain.length > 0 && (
+        <details>
+          <summary>Must not mention ({mustNotContain.length})</summary>
+          <div className="muted">{mustNotContain.join(", ")}</div>
+        </details>
+      )}
+      {!hasPlainFields && (
+        <div className="muted">Must return a non-empty reply</div>
+      )}
+      <div style={{ marginTop: "0.25rem" }}>
+        <button
+          type="button"
+          className="link-btn small-note"
+          onClick={() => setShowRaw((v) => !v)}
+        >
+          {showRaw ? "Hide raw" : "Show raw"}
+        </button>
+      </div>
+      {showRaw && (
+        <pre className="mono small-note" style={{ margin: "0.25rem 0 0" }}>
+          {JSON.stringify(expected, null, 2)}
+        </pre>
+      )}
+    </div>
+  );
 }
 
 export function CasesPage({ client }: CasesPageProps) {
@@ -40,7 +179,10 @@ export function CasesPage({ client }: CasesPageProps) {
       const list = await client.listApps();
       setApps(list);
       if (list.length > 0) {
-        setSelectedAppId((prev) => prev || list[0].id);
+        const defaultId = await pickDefaultAppId(client, list);
+        setSelectedAppId((prev) =>
+          list.some((a) => a.id === prev) ? prev : defaultId
+        );
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -196,7 +338,18 @@ export function CasesPage({ client }: CasesPageProps) {
             </label>
           </div>
 
-          {loadingCases && <div className="state-box">Loading cases…</div>}
+          {suites.find((s) => s.id === selectedSuiteId)?.cases.held_out ? (
+        <FinalCheckPanel
+          client={client}
+          appId={selectedAppId}
+          suiteId={selectedSuiteId}
+          heldOutHint={
+            suites.find((s) => s.id === selectedSuiteId)?.cases.held_out ?? 0
+          }
+        />
+      ) : null}
+
+      {loadingCases && <div className="state-box">Loading cases…</div>}
 
           {!loadingCases && !error && cases.length === 0 && (
             <div className="state-box">No matching cases.</div>
@@ -204,6 +357,12 @@ export function CasesPage({ client }: CasesPageProps) {
 
           {!loadingCases && cases.length > 0 && (
             <>
+              <p className="legend-note" data-testid="excluded-explanation">
+                <strong>Excluded cases:</strong> The app already failed these
+                when the suite was made, so they do not count in comparisons.
+                Review them: each is either a bad test or a real weakness in the
+                app.
+              </p>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -230,8 +389,8 @@ export function CasesPage({ client }: CasesPageProps) {
                             ? c.input.message
                             : JSON.stringify(c.input)}
                         </td>
-                        <td className="mono small-note">
-                          {JSON.stringify(c.expected)}
+                        <td>
+                          <ExpectedCell expected={c.expected} />
                         </td>
                         <td>
                           {c.excluded ? (
@@ -245,7 +404,21 @@ export function CasesPage({ client }: CasesPageProps) {
                           )}
                         </td>
                         <td className={c.suspect_reason ? "text-error" : "muted"}>
-                          {c.suspect_reason ?? "—"}
+                          <div>{c.suspect_reason ?? "—"}</div>
+                          {c.excluded && c.suspect_reply !== undefined && (
+                            <div
+                              className="muted small-note"
+                              data-testid={`case-suspect-reply-${c.id}`}
+                              style={{ marginTop: "0.25rem" }}
+                            >
+                              <strong>Chatbot reply:</strong>{" "}
+                              {c.suspect_reply === null
+                                ? "(not stored)"
+                                : c.suspect_reply === ""
+                                ? "(empty reply)"
+                                : c.suspect_reply}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}

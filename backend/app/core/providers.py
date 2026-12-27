@@ -3,6 +3,7 @@ register it in PROVIDERS, then list it in models.yaml."""
 
 import json
 import re
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -17,6 +18,13 @@ class Request:
     json_schema: dict | None = None
     seed: int | None = None
     temperature: float = 0.0
+    effort: str | None = None  # how much a reasoning model may think: low, medium or high
+
+    @property
+    def prompt_tokens(self) -> int:
+        """Rather too many: about 3 bytes for a token."""
+        sent = (self.prompt, self.system or "", json.dumps(self.json_schema or ""))
+        return sum(len(text.encode()) for text in sent) // 3
 
 
 @dataclass(frozen=True)
@@ -29,15 +37,26 @@ class Reply:
 
 class ProviderError(Exception):
     def __init__(
-        self, message: str, *, retryable: bool = True, retry_after: float | None = None
+        self, message: str, *, retryable: bool = True, retry_after: float | None = None, broken: bool = False,
+        usage: tuple[int, int] | None = None, may_be_billed: bool = False, refused: bool = False,
     ):
         super().__init__(message)
         self.retryable = retryable
         self.retry_after = retry_after
+        self.broken = broken  # the model did answer, but with JSON that is wrong or cut off
+        # For a paid provider: the tokens that the failed request used, or that
+        # nobody knows whether it was charged (no answer came).
+        self.usage = usage
+        self.may_be_billed = may_be_billed
+        self.refused = refused  # the model would not answer this text
 
 
 class Provider(ABC):
     name: str
+    # A paid provider costs money for each request. It is never used unless a
+    # caller names it, and it has a spending cap (llm_client).
+    paid = False
+    spend_cap_usd: float | None = None
 
     def __init__(
         self,
@@ -45,11 +64,20 @@ class Provider(ABC):
         requests_per_minute: int,
         requests_per_day: int | None = None,
         api_key: str | None = None,
+        tokens_per_minute: int | None = None,
+        max_output_tokens: int | None = None,
     ):
         self.models = models
         self.requests_per_minute = requests_per_minute
         self.requests_per_day = requests_per_day
+        self.tokens_per_minute = tokens_per_minute
+        self.max_output_tokens = max_output_tokens
         self._api_key = api_key
+
+    def output_tokens(self, request: Request) -> int:
+        """The most an answer may have: what fits in a minute next to the prompt."""
+        most = self.max_output_tokens or 3000
+        return max(500, min(most, (self.tokens_per_minute or 10**6) - request.prompt_tokens))
 
     @property
     def available(self) -> bool:
@@ -64,12 +92,17 @@ def _schema_instruction(schema: dict) -> str:
     return "Reply with only a JSON value matching this JSON Schema:\n" + json.dumps(schema)
 
 
-def _quota(response: httpx.Response) -> tuple[str, float | None]:
+# For a whole answer. OpenRouter sends blanks while it waits for a model, so a
+# limit between two bytes alone would let a request hang for ever.
+TIMEOUT_S = 120
+
+
+def _quota(body: object) -> tuple[str, float | None]:
     """Which quota a Google 429 names, and the wait it asks for. Only the
     quota's id, its number and the delay are taken from the body."""
     names, delay = [], None
     try:
-        for detail in response.json()["error"]["details"]:
+        for detail in body["error"]["details"]:
             for violation in detail.get("violations", []):
                 quota = re.fullmatch(r"[\w-]{1,100}", str(violation.get("quotaId", "")))
                 value = re.fullmatch(r"\d{1,12}", str(violation.get("quotaValue", "")))
@@ -85,29 +118,41 @@ def _quota(response: httpx.Response) -> tuple[str, float | None]:
 
 def _post(name: str, url: str, headers: dict, body: dict) -> dict:
     # Error messages carry no headers or bodies, so keys cannot leak into logs.
+    ends, content = time.monotonic() + TIMEOUT_S, b""
     try:
-        response = httpx.post(url, headers=headers, json=body, timeout=120)
+        with httpx.stream("POST", url, headers=headers, json=body, timeout=TIMEOUT_S) as response:
+            for part in response.iter_bytes():
+                content += part
+                if time.monotonic() > ends:
+                    raise ProviderError(f"{name}: no answer within {TIMEOUT_S} s", retryable=False)
     except httpx.HTTPError as exc:
         raise ProviderError(f"{name}: {type(exc).__name__}") from None
+    try:
+        data = json.loads(content)
+    except ValueError:
+        data = None
     status = response.status_code
     if status != 200:
         try:
             retry_after = float(response.headers.get("retry-after", ""))
         except ValueError:
             retry_after = None
+        # Groq's answer if the model itself wrote broken JSON: the next try can be right.
+        error = data.get("error") if isinstance(data, dict) else None
+        broken = isinstance(error, dict) and error.get("code") == "json_validate_failed"
         quota = ""
         if status == 429:
-            quota, delay = _quota(response)
+            quota, delay = _quota(data)
             retry_after = delay if retry_after is None else retry_after
         raise ProviderError(
-            f"{name}: HTTP {status}{quota}",
-            retryable=status in (408, 429) or status >= 500,
+            f"{name}: HTTP {status}{' (the model wrote broken JSON)' if broken else quota}",
+            retryable=broken or status in (408, 429) or status >= 500,
             retry_after=retry_after,
+            broken=broken,
         )
-    try:
-        return response.json()
-    except ValueError:
-        raise ProviderError(f"{name}: response was not JSON") from None
+    if data is None:
+        raise ProviderError(f"{name}: response was not JSON")
+    return data
 
 
 class GeminiProvider(Provider):
@@ -150,6 +195,9 @@ class GeminiProvider(Provider):
 class OpenAICompatibleProvider(Provider):
     url: str
 
+    def options(self, request: Request) -> dict:
+        return {}
+
     def generate(self, request: Request) -> Reply:
         system = request.system or ""
         if request.json_schema is not None:
@@ -160,6 +208,7 @@ class OpenAICompatibleProvider(Provider):
             "model": request.model,
             "messages": messages,
             "temperature": request.temperature,
+            **self.options(request),
         }
         if request.seed is not None:
             body["seed"] = request.seed
@@ -187,6 +236,13 @@ class GroqProvider(OpenAICompatibleProvider):
     name = "groq"
     url = "https://api.groq.com/openai/v1/chat/completions"
 
+    def options(self, request: Request) -> dict:
+        """Without a limit of our own, an answer ended after 3,072 tokens, hidden
+        thoughts included, and JSON that stops in the middle is an HTTP 400."""
+        thinks = request.effort and "gpt-oss" in request.model
+        return {"max_completion_tokens": self.output_tokens(request),
+                **({"reasoning_effort": request.effort} if thinks else {})}
+
 
 class OpenRouterProvider(OpenAICompatibleProvider):
     name = "openrouter"
@@ -202,8 +258,96 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         super().__init__(models, *args, **kwargs)
 
 
+
+class ClaudeProvider(Provider):
+    """Claude, through Anthropic's SDK. Paid: used only when named. Current
+    models take no temperature and no seed, so two answers can differ."""
+
+    name = "claude"
+    paid = True
+    base_url = "https://api.anthropic.com"
+
+    def __init__(
+        self,
+        models: dict[str, str],
+        requests_per_minute: int,
+        requests_per_day: int | None = None,
+        api_key: str | None = None,
+        tokens_per_minute: int | None = None,
+        max_output_tokens: int | None = None,
+        *,
+        prices_usd_per_mtok: dict[str, list[float]],
+        spend_cap_usd: float,
+        effort: str = "medium",
+        http_client=None,
+    ):
+        super().__init__(models, requests_per_minute, requests_per_day, api_key,
+                         tokens_per_minute, max_output_tokens)
+        unpriced = sorted(set(models.values()) - set(prices_usd_per_mtok))
+        if unpriced:  # without a price there is no cap
+            raise ValueError(f"claude: no price for {unpriced}")
+        self.prices = prices_usd_per_mtok
+        self.spend_cap_usd = float(spend_cap_usd)
+        self.effort = effort
+        self._http_client = http_client
+
+    def cost_usd(self, model: str, input_tokens: int, output_tokens: int) -> float:
+        input_price, output_price = self.prices[model]
+        return (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+
+    def generate(self, request: Request) -> Reply:
+        try:  # imported here, so that the platform runs without it until it is used
+            import anthropic
+        except ImportError:
+            raise ProviderError("claude: the anthropic package is not installed "
+                                "(pip install -r backend/requirements.txt)", retryable=False) from None
+        output_config: dict = {"effort": request.effort or self.effort}
+        if request.json_schema is not None:
+            # Claude's schemas know no limits on numbers or lengths. llm_client checks them.
+            output_config["format"] = {"type": "json_schema",
+                                       "schema": anthropic.transform_schema(request.json_schema)}
+        params: dict = {
+            "model": request.model,
+            "max_tokens": self.output_tokens(request),
+            "messages": [{"role": "user", "content": request.prompt}],
+            "output_config": output_config,
+        }
+        if request.system:
+            params["system"] = request.system
+        # The address is given, so that no environment variable can change it. The
+        # SDK does not retry: llm_client counts and pays for every attempt.
+        client = anthropic.Anthropic(api_key=self._api_key, base_url=self.base_url, max_retries=0,
+                                     timeout=TIMEOUT_S, http_client=self._http_client)
+        try:
+            message = client.messages.create(**params)
+        except anthropic.APIStatusError as exc:
+            status = exc.status_code
+            try:
+                retry_after = float(exc.response.headers.get("retry-after", ""))
+            except ValueError:
+                retry_after = None
+            # Never the body of the answer: it may repeat what was sent.
+            raise ProviderError(f"claude: HTTP {status}", retryable=status in (408, 409, 429) or status >= 500,
+                                retry_after=retry_after) from None
+        except anthropic.AnthropicError as exc:  # no connection, a timeout, an unreadable answer
+            raise ProviderError(f"claude: {type(exc).__name__}", may_be_billed=True) from None
+
+        usage = message.usage
+        used = (usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0),
+                usage.output_tokens)
+        stop = message.stop_reason
+        if stop == "refusal":
+            raise ProviderError("claude: refused to answer", retryable=False, usage=used, refused=True)
+        if stop == "max_tokens":
+            raise ProviderError("claude: the answer was cut off at max_tokens", broken=True, usage=used)
+        if stop not in ("end_turn", "stop_sequence"):
+            raise ProviderError(f"claude: stopped with {stop}", broken=True, usage=used)
+        text = "".join(block.text for block in message.content if block.type == "text")
+        return Reply(text, message.model, *used)
+
+
 PROVIDERS: dict[str, type[Provider]] = {
-    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider)
+    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider, ClaudeProvider)
 }
 
 
@@ -217,9 +361,10 @@ class FakeProvider(Provider):
         name: str = "fake",
         requests_per_minute: int = 1000,
         requests_per_day: int | None = None,
+        tokens_per_minute: int | None = None,
     ):
         models = {"judge": f"{name}-judge", "generate": f"{name}-generate"}
-        super().__init__(models, requests_per_minute, requests_per_day, api_key="fake")
+        super().__init__(models, requests_per_minute, requests_per_day, "fake", tokens_per_minute)
         self.name = name
         self.replies = list(replies or [])
         self.calls: list[Request] = []

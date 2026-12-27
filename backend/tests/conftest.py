@@ -4,15 +4,16 @@ import pytest
 
 from app.api import auth
 
-_connect = socket.socket.connect
+_connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
 
 
 @pytest.fixture(autouse=True)
 def no_admin_key(monkeypatch):
-    """No key, whatever .env says, and TestClient counts as this machine.
-    test_auth.py puts the real loopback check back."""
-    monkeypatch.setenv("QE_ADMIN_KEY", "")
-    monkeypatch.setattr(auth, "is_loopback", lambda host: True)
+    """No key and no sign-in, whatever .env says, and TestClient counts as this
+    machine. test_auth.py puts the real check back."""
+    for name in ("QE_ADMIN_KEY", "QE_SUPABASE_URL", "QE_SUPABASE_JWT_SECRET", "QE_OPERATOR_ID", "QE_MASTER_KEY"):
+        monkeypatch.setenv(name, "")
+    monkeypatch.setattr(auth, "from_this_computer", lambda host, headers: True)
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +26,8 @@ def no_network(monkeypatch):
         return _connect(sock, address)
 
     def no_dns(host, *args, **kwargs):
+        if host in ("127.0.0.1", "::1"):  # an address already: nobody is asked
+            return _getaddrinfo(host, *args, **kwargs)
         raise AssertionError(f"DNS lookup attempted: {host}")
 
     monkeypatch.setattr(socket.socket, "connect", guarded)

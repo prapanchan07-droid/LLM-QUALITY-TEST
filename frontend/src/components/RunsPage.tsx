@@ -3,10 +3,17 @@ import {
   ApiClient,
   AppListItem,
   AppVersionItem,
+  EstimateResponse,
   Run,
   SuiteListItem,
   formatApiError,
 } from "../api";
+import {
+  formatLocalTime,
+  formatNameWithId,
+  pickDefaultAppId,
+  shortId,
+} from "../utils/format";
 import { formatSuiteLabel } from "./CasesPage";
 import { StatusBadge } from "./StatusBadge";
 
@@ -17,14 +24,6 @@ interface RunsPageProps {
 
 const POLL_INTERVAL_MS = 5000;
 
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const d = new Date(value);
-  return Number.isNaN(d.getTime())
-    ? value
-    : d.toISOString().replace("T", " ").slice(0, 19);
-}
-
 export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [apps, setApps] = useState<AppListItem[]>([]);
@@ -33,6 +32,16 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [selectedAppId, setSelectedAppId] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [selectedSuiteId, setSelectedSuiteId] = useState("");
+  const [repeats, setRepeats] = useState(3);
+  const [runModel, setRunModel] = useState("");
+  const [runPromptVersion, setRunPromptVersion] = useState("");
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
+  const [showNewVersion, setShowNewVersion] = useState(false);
+  const [newVersionLabel, setNewVersionLabel] = useState("");
+  const [newVersionNotes, setNewVersionNotes] = useState("");
+  const [creatingVersion, setCreatingVersion] = useState(false);
+  const [versionError, setVersionError] = useState<string | null>(null);
+  const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startMessage, setStartMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,7 +59,10 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       setRuns(runData);
       setApps(appData);
       if (appData.length > 0) {
-        setSelectedAppId((prev) => prev || appData[0].id);
+        const defaultId = await pickDefaultAppId(client, appData);
+        setSelectedAppId((prev) =>
+          appData.some((a) => a.id === prev) ? prev : defaultId
+        );
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load runs"));
@@ -118,15 +130,69 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     };
   }, [client, hasActiveRun]);
 
+  useEffect(() => {
+    if (!selectedSuiteId || repeats < 1) {
+      setEstimate(null);
+      return;
+    }
+    let active = true;
+    client
+      .getEstimate({ suite_id: selectedSuiteId, repeats })
+      .then((est) => {
+        if (active) setEstimate(est);
+      })
+      .catch(() => {
+        if (active) setEstimate(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, selectedSuiteId, repeats]);
+
+  async function handleCreateVersion() {
+    const label = newVersionLabel.trim();
+    if (!selectedAppId || !label) {
+      setVersionError("Enter a version label.");
+      return;
+    }
+    setCreatingVersion(true);
+    setVersionError(null);
+    setVersionMessage(null);
+    try {
+      const created = await client.createAppVersion(selectedAppId, {
+        label,
+        notes: newVersionNotes.trim() || null,
+      });
+      const vList = await client.listAppVersions(selectedAppId);
+      setVersions(vList);
+      setSelectedVersionId(created.id);
+      setNewVersionLabel("");
+      setNewVersionNotes("");
+      setShowNewVersion(false);
+      setVersionMessage(`Created version "${label}".`);
+    } catch (err: unknown) {
+      setVersionError(formatApiError(err, "Failed to create version"));
+    } finally {
+      setCreatingVersion(false);
+    }
+  }
+
   async function handleStartRun() {
     if (!selectedVersionId || !selectedSuiteId) return;
     setStarting(true);
     setStartMessage(null);
     setError(null);
     try {
+      const config: Record<string, unknown> = {};
+      if (runModel.trim()) config.model = runModel.trim();
+      if (runPromptVersion.trim()) {
+        config.prompt_version = runPromptVersion.trim();
+      }
       const created = await client.createRun({
         app_version_id: selectedVersionId,
         suite_id: selectedSuiteId,
+        repeats,
+        ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       setStartMessage(`Started run ${created.id} (${created.status}).`);
       const refreshed = await client.listRuns();
@@ -141,7 +207,13 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   return (
     <section className="panel" aria-labelledby="runs-heading">
       <div className="panel-header">
-        <h2 id="runs-heading">Runs</h2>
+        <div>
+          <h2 id="runs-heading">Runs</h2>
+          <p className="legend-note" data-testid="completed-explanation">
+            Note: <strong>completed</strong> means the run finished executing —
+            not that all tests passed. Open a run to check its pass rates.
+          </p>
+        </div>
       </div>
 
       {!loading && apps.length > 0 && (
@@ -162,20 +234,33 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           </label>
           <label className="control-label">
             <span>Version</span>
-            <select
-              aria-label="Run version"
-              value={selectedVersionId}
-              onChange={(e) => setSelectedVersionId(e.target.value)}
-            >
-              {versions.length === 0 && (
-                <option value="">No versions</option>
-              )}
-              {versions.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+            <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
+              <select
+                aria-label="Run version"
+                value={selectedVersionId}
+                onChange={(e) => setSelectedVersionId(e.target.value)}
+              >
+                {versions.length === 0 && (
+                  <option value="">No versions</option>
+                )}
+                {versions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!selectedAppId}
+                onClick={() => {
+                  setShowNewVersion((v) => !v);
+                  setVersionError(null);
+                }}
+              >
+                {showNewVersion ? "Cancel" : "New version"}
+              </button>
+            </div>
           </label>
           <label className="control-label">
             <span>Suite</span>
@@ -192,6 +277,59 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               ))}
             </select>
           </label>
+          <label className="control-label">
+            <span>Repeats</span>
+            <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+              <input
+                type="number"
+                aria-label="Repeats"
+                min={1}
+                max={20}
+                value={repeats}
+                onChange={(e) =>
+                  setRepeats(Math.max(1, Number(e.target.value) || 1))
+                }
+                style={{ width: "4.5rem" }}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRepeats(3)}
+              >
+                3
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setRepeats(5)}
+              >
+                5
+              </button>
+            </div>
+            <span className="muted small-note">
+              3 recommended (default). 5 sends more messages.
+            </span>
+          </label>
+          <label className="control-label">
+            <span>Model (optional)</span>
+            <input
+              type="text"
+              aria-label="Run model"
+              placeholder="e.g. gpt-4o-mini"
+              value={runModel}
+              onChange={(e) => setRunModel(e.target.value)}
+            />
+          </label>
+          <label className="control-label">
+            <span>Prompt version (optional)</span>
+            <input
+              type="text"
+              aria-label="Run prompt version"
+              placeholder="e.g. v2-concise"
+              value={runPromptVersion}
+              onChange={(e) => setRunPromptVersion(e.target.value)}
+            />
+          </label>
           <button
             type="button"
             className="btn-primary compare-btn"
@@ -200,6 +338,84 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           >
             {starting ? "Starting…" : "Start run"}
           </button>
+        </div>
+      )}
+
+      {!loading && showNewVersion && selectedAppId && (
+        <div
+          className="summary-card"
+          data-testid="new-version-form"
+          style={{ marginBottom: "0.75rem" }}
+        >
+          <div className="controls">
+            <label className="control-label">
+              <span>New version label</span>
+              <input
+                type="text"
+                aria-label="New version label"
+                placeholder="v1-baseline"
+                value={newVersionLabel}
+                onChange={(e) => setNewVersionLabel(e.target.value)}
+              />
+            </label>
+            <label className="control-label">
+              <span>Notes (optional)</span>
+              <input
+                type="text"
+                aria-label="New version notes"
+                placeholder="Initial healthy run"
+                value={newVersionNotes}
+                onChange={(e) => setNewVersionNotes(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="btn-primary compare-btn"
+              disabled={creatingVersion || !newVersionLabel.trim()}
+              onClick={handleCreateVersion}
+            >
+              {creatingVersion ? "Creating…" : "Create version"}
+            </button>
+          </div>
+          {versionError && (
+            <div className="state-box state-error" role="alert">
+              {versionError}
+            </div>
+          )}
+        </div>
+      )}
+
+      {versionMessage && (
+        <div className="state-box state-info" role="status">
+          {versionMessage}
+        </div>
+      )}
+
+      {!loading && estimate && (
+        <div
+          className={`state-box ${
+            estimate.fits_today ? "state-info" : "state-error"
+          }`}
+          role="status"
+          data-testid="run-estimate"
+          style={{ marginBottom: "0.75rem" }}
+        >
+          Will send up to <strong>{estimate.messages}</strong> message(s)
+          {estimate.left_today !== null ? (
+            <>
+              {" "}
+              • <strong>{estimate.left_today}</strong> left today (limit{" "}
+              {estimate.daily_limit})
+            </>
+          ) : (
+            " • no daily limit"
+          )}
+          {estimate.minutes_at_least !== null && (
+            <> • at least {estimate.minutes_at_least} min</>
+          )}
+          {!estimate.fits_today && (
+            <strong> — Warning: this run does not fit in today&apos;s limit and will stop incomplete.</strong>
+          )}
         </div>
       )}
 
@@ -237,9 +453,9 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           <table>
             <thead>
               <tr>
-                <th>Run ID</th>
+                <th>Run</th>
                 <th>Status</th>
-                <th>App Version</th>
+                <th>App / Version</th>
                 <th>Suite</th>
                 <th>Model</th>
                 <th>Results</th>
@@ -248,49 +464,66 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               </tr>
             </thead>
             <tbody>
-              {runs.map((run) => (
-                <tr key={run.id}>
-                  <td>
-                    <button
-                      type="button"
-                      className="link-btn mono"
-                      onClick={() => onSelectRun(run.id)}
-                    >
-                      {run.id}
-                    </button>
-                  </td>
-                  <td>
-                    <div className="status-cell">
-                      <StatusBadge status={run.status} />
-                      {run.incomplete && (
-                        <span
-                          className="badge badge-incomplete"
-                          data-testid={`incomplete-badge-${run.id}`}
+              {runs.map((run) => {
+                const versionDisplay = run.version_label
+                  ? `${run.app_name ? `${run.app_name} • ` : ""}${
+                      run.version_label
+                    } (${shortId(run.app_version_id)})`
+                  : shortId(run.app_version_id);
+                return (
+                  <tr key={run.id}>
+                    <td>
+                      <button
+                        type="button"
+                        className="link-btn mono"
+                        onClick={() => onSelectRun(run.id)}
+                      >
+                        {run.id}
+                      </button>
+                    </td>
+                    <td>
+                      <div className="status-cell">
+                        <StatusBadge status={run.status} />
+                        {run.incomplete && (
+                          <span
+                            className="badge badge-incomplete"
+                            data-testid={`incomplete-badge-${run.id}`}
+                          >
+                            incomplete
+                          </span>
+                        )}
+                      </div>
+                      {run.status === "failed" && run.error && (
+                        <div
+                          className="text-error small-note"
+                          data-testid={`run-error-${run.id}`}
                         >
-                          incomplete
-                        </span>
+                          {run.error}
+                        </div>
                       )}
-                    </div>
-                  </td>
-                  <td className="mono">{run.app_version_id}</td>
-                  <td className="mono">{run.suite_id}</td>
-                  <td className="mono">{run.model ?? "—"}</td>
-                  <td>
-                    {run.counts.results}
-                    {typeof run.expected_results === "number" &&
-                      run.incomplete && (
-                        <span className="muted small-note">
-                          {" "}
-                          / {run.expected_results} expected
-                        </span>
-                      )}
-                  </td>
-                  <td className={run.counts.errors > 0 ? "text-error" : ""}>
-                    {run.counts.errors}
-                  </td>
-                  <td className="mono">{formatDate(run.created_at)}</td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="mono">{versionDisplay}</td>
+                    <td className="mono">
+                      {formatNameWithId(run.suite_name, run.suite_id)}
+                    </td>
+                    <td className="mono">{run.model ?? "—"}</td>
+                    <td>
+                      {run.counts.results}
+                      {typeof run.expected_results === "number" &&
+                        run.incomplete && (
+                          <span className="muted small-note">
+                            {" "}
+                            / {run.expected_results} expected
+                          </span>
+                        )}
+                    </td>
+                    <td className={run.counts.errors > 0 ? "text-error" : ""}>
+                      {run.counts.errors}
+                    </td>
+                    <td className="mono">{formatLocalTime(run.created_at)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

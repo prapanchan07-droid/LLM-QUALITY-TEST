@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx
@@ -207,7 +208,7 @@ def test_a_429_names_the_quota_and_nothing_else(monkeypatch):
     body = {"error": {"message": "secret-text", "details": [
         {"violations": [{"quotaId": "RequestsPerDay-FreeTier", "quotaValue": "20"}]},
         {"retryDelay": "41.5s"}]}}
-    monkeypatch.setattr(providers.httpx, "post", lambda *a, **k: httpx.Response(429, json=body))
+    monkeypatch.setattr(providers.httpx, "stream", lambda *a, **k: nullcontext(httpx.Response(429, json=body)))
     with pytest.raises(ProviderError) as caught:
         providers._post("gemini", "https://x.test", {}, {})
     assert str(caught.value) == "gemini: HTTP 429 (RequestsPerDay-FreeTier=20)"
@@ -217,6 +218,6 @@ def test_a_429_names_the_quota_and_nothing_else(monkeypatch):
 @pytest.mark.parametrize("body", [[], {"error": "x"}, {"error": {"details": [{"violations": [
     {"quotaId": "has spaces and secret-text"}]}]}}])
 def test_other_429_bodies_are_ignored(monkeypatch, body):
-    monkeypatch.setattr(providers.httpx, "post", lambda *a, **k: httpx.Response(429, json=body))
+    monkeypatch.setattr(providers.httpx, "stream", lambda *a, **k: nullcontext(httpx.Response(429, json=body)))
     with pytest.raises(ProviderError, match=r"^gemini: HTTP 429$"):
         providers._post("gemini", "https://x.test", {}, {})

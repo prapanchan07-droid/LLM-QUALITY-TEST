@@ -1,9 +1,45 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ApiClient,
   ComparisonMetric,
   ComparisonReport,
   ComparisonVerdict,
+  METRIC_NAMES,
+  ROOT_CAUSE_NAMES,
 } from "../api";
+import { loadSuiteQuestionsMap, shortId } from "../utils/format";
+
+const FAILED_CASES_PAGE = 10;
+
+export function normalizeJudgeWarnings(
+  warnings: string[],
+  judges: ComparisonReport["judges"]
+): string[] {
+  const neitherJudged =
+    judges.baseline.length === 0 && judges.candidate.length === 0;
+  if (!neitherJudged) return warnings;
+  const result: string[] = [];
+  let addedNotUsed = false;
+  for (const w of warnings) {
+    if (w.toLowerCase().includes("unjudged")) {
+      if (!addedNotUsed) {
+        result.push("The LLM judge was not used.");
+        addedNotUsed = true;
+      }
+      continue;
+    }
+    result.push(w);
+  }
+  return result;
+}
+
+function rootCauseLabel(code: string): string {
+  return ROOT_CAUSE_NAMES[code] ?? code.replace(/_/g, " ");
+}
+
+function metricDisplayName(name: string): string {
+  return METRIC_NAMES[name] ?? name;
+}
 
 export function formatPct(value: number | null): string {
   if (value === null || Number.isNaN(value)) return "—";
@@ -101,13 +137,128 @@ interface ComparisonReportViewProps {
   report: ComparisonReport;
   showVerdictBanner?: boolean;
   showWarnings?: boolean;
+  client?: ApiClient;
+  suiteId?: string | null;
+}
+
+function hasRuleVersionConflict(
+  ruleVersions?: ComparisonReport["rule_versions"]
+): boolean {
+  if (!ruleVersions) return false;
+  const all = new Set([...ruleVersions.baseline, ...ruleVersions.candidate]);
+  return all.size >= 2;
+}
+
+function formatRuleVersions(versions: number[]): string {
+  return versions.length > 0 ? versions.join(" and ") : "none";
+}
+
+function judgesDiffer(judges: ComparisonReport["judges"]): boolean {
+  const base = Array.from(new Set(judges.baseline)).sort();
+  const cand = Array.from(new Set(judges.candidate)).sort();
+  if (base.length !== cand.length) return true;
+  return base.some((value, idx) => value !== cand[idx]);
+}
+
+function formatJudges(list: string[]): string {
+  return list.length > 0 ? list.join(", ") : "none";
+}
+
+function formatSettingValue(value: unknown): string {
+  if (value === null || value === undefined) return "not set";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function SettingsChangedSection({
+  settingsChanged,
+}: {
+  settingsChanged?: ComparisonReport["settings_changed"];
+}) {
+  if (settingsChanged === undefined) return null;
+  if (settingsChanged === null) {
+    return (
+      <div className="meta-notes" data-testid="settings-changed-section">
+        <p>
+          <strong>Settings that differ:</strong> not known
+        </p>
+      </div>
+    );
+  }
+  if (settingsChanged.length === 0) return null;
+  return (
+    <div className="warnings-box" data-testid="settings-changed-section">
+      <strong>Settings that differ</strong>
+      <ul>
+        {settingsChanged.map((item, idx) => {
+          const bothNull = item.baseline === null && item.candidate === null;
+          const baseText = formatSettingValue(item.baseline);
+          const candText = formatSettingValue(item.candidate);
+          const isLong = baseText.length > 80 || candText.length > 80;
+          return (
+            <li key={`${idx}-${item.setting}`}>
+              <span className="mono">{item.setting}</span>:{" "}
+              {bothNull ? (
+                <span>changed, not shown</span>
+              ) : isLong ? (
+                <details>
+                  <summary>Show changed text</summary>
+                  <div className="small-note">
+                    <strong>Baseline:</strong>{" "}
+                    <pre className="json-block">{baseText}</pre>
+                    <strong>Candidate:</strong>{" "}
+                    <pre className="json-block">{candText}</pre>
+                  </div>
+                </details>
+              ) : (
+                <span>
+                  <span className="mono">{baseText}</span> →{" "}
+                  <span className="mono">{candText}</span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
 }
 
 export function ComparisonReportView({
   report,
   showVerdictBanner = true,
   showWarnings = true,
+  client,
+  suiteId,
 }: ComparisonReportViewProps) {
+  const [questionsByCase, setQuestionsByCase] = useState<
+    Record<string, string>
+  >({});
+  const [showAllFailedCases, setShowAllFailedCases] = useState(false);
+
+  const effectiveSuiteId = suiteId ?? report.suite_id ?? null;
+
+  useEffect(() => {
+    setShowAllFailedCases(false);
+  }, [report.id]);
+
+  useEffect(() => {
+    if (!client || !effectiveSuiteId || !report.root_causes?.cases.length) {
+      setQuestionsByCase({});
+      return;
+    }
+    let active = true;
+    loadSuiteQuestionsMap(client, effectiveSuiteId)
+      .then((map) => {
+        if (active) setQuestionsByCase(map);
+      })
+      .catch(() => {
+        if (active) setQuestionsByCase({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [client, effectiveSuiteId, report.id, report.root_causes?.cases.length]);
+
   const allFlakyCases = useMemo(() => {
     const set = new Set<string>();
     for (const metric of Object.values(report.metrics)) {
@@ -121,6 +272,35 @@ export function ComparisonReportView({
   const metricRows = useMemo((): Array<[string, ComparisonMetric]> => {
     return Object.entries(report.metrics);
   }, [report]);
+
+  const ruleConflict = hasRuleVersionConflict(report.rule_versions);
+  const differentJudges = judgesDiffer(report.judges);
+  const neitherJudged =
+    report.judges.baseline.length === 0 && report.judges.candidate.length === 0;
+  const displayWarnings = useMemo(
+    () => normalizeJudgeWarnings(report.warnings, report.judges),
+    [report.warnings, report.judges]
+  );
+
+  const nonZeroCauses = useMemo(() => {
+    if (!report.root_causes) return [];
+    const keys = Object.keys({
+      ...report.root_causes.baseline,
+      ...report.root_causes.candidate,
+      ...report.root_causes.change,
+    });
+    return keys.filter((cause) => {
+      const baseCount = report.root_causes!.baseline[cause] ?? 0;
+      const candCount = report.root_causes!.candidate[cause] ?? 0;
+      const delta = report.root_causes!.change[cause] ?? 0;
+      return baseCount > 0 || candCount > 0 || delta !== 0;
+    });
+  }, [report.root_causes]);
+
+  const allFailedCases = report.root_causes?.cases ?? [];
+  const visibleFailedCases = showAllFailedCases
+    ? allFailedCases
+    : allFailedCases.slice(0, FAILED_CASES_PAGE);
 
   return (
     <div className="compare-report" data-testid="comparison-report">
@@ -146,14 +326,258 @@ export function ComparisonReportView({
         </div>
       )}
 
-      {showWarnings && report.warnings.length > 0 && (
+      {ruleConflict && report.rule_versions && (
+        <div
+          className="warnings-box"
+          role="alert"
+          data-testid="rule-version-warning"
+        >
+          <strong>Different rule versions</strong>
+          <p>
+            These runs were scored with different versions of the rules
+            (baseline: {formatRuleVersions(report.rule_versions.baseline)},
+            candidate: {formatRuleVersions(report.rule_versions.candidate)}), so
+            they cannot be compared reliably. Both runs need Evaluate again.
+            Judge scores are lost if the judge is off.
+          </p>
+        </div>
+      )}
+
+      <SettingsChangedSection settingsChanged={report.settings_changed} />
+
+      {report.single_failures &&
+        (report.single_failures.broken_facts.length > 0 ||
+          report.single_failures.forbidden_phrases.length > 0 ||
+          report.single_failures.built_in_phrases.length > 0 ||
+          (report.single_failures.broken_actions &&
+            report.single_failures.broken_actions.length > 0) ||
+          (report.single_failures.obeyed_attacks &&
+            report.single_failures.obeyed_attacks.length > 0)) && (
+          <div
+            className="warnings-box"
+            role="status"
+            data-testid="single-failures-section"
+          >
+            <strong>Single failures that block a release</strong>
+            {report.single_failures.broken_facts.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Broken facts</strong>
+                <ul>
+                  {report.single_failures.broken_facts.map((bf, idx) => {
+                    const rightInBase =
+                      typeof bf.right_in_baseline === "number"
+                        ? bf.right_in_baseline
+                        : bf.replies.baseline;
+                    return (
+                      <li key={`bf-${idx}-${bf.test_case_id}`}>
+                        {bf.question ? (
+                          <>“{bf.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(bf.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — required{" "}
+                        <span className="mono">
+                          {bf.required
+                            .map((r) => (Array.isArray(r) ? r.join(" or ") : r))
+                            .join(", ")}
+                        </span>{" "}
+                        (right in {rightInBase} of {bf.replies.baseline}{" "}
+                        baseline replies, in 0 of {bf.replies.candidate}{" "}
+                        candidate replies)
+                        {bf.reply && (
+                          <div className="muted small-note">
+                            One reply: “{bf.reply}”
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.forbidden_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Forbidden phrases</strong>
+                <ul>
+                  {report.single_failures.forbidden_phrases.map((fp, idx) => {
+                    const cleanPhrase = fp.phrase.replace(/\.+$/, "");
+                    const replyWord = fp.replies === 1 ? "reply" : "replies";
+                    const qWord = fp.questions === 1 ? "question" : "questions";
+                    return (
+                      <li key={`fp-${idx}-${fp.test_case_id}`}>
+                        Starts with{" "}
+                        <span className="mono">“{cleanPhrase}…”</span> (
+                        {fp.replies} {replyWord}, {fp.questions} {qWord})
+                        {fp.question ? (
+                          <> — “{fp.question}”</>
+                        ) : (
+                          " (question omitted)"
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.built_in_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Built-in phrases</strong>
+                <ul>
+                  {report.single_failures.built_in_phrases.map((bp, idx) => (
+                    <li key={`bp-${idx}-${bp.test_case_id}`}>
+                      {bp.question ? (
+                        <>“{bp.question}”</>
+                      ) : (
+                        <span className="mono">{shortId(bp.test_case_id)}</span>
+                      )}{" "}
+                      — {bp.phrases.join(", ")} (baseline {bp.replies.baseline},
+                      candidate {bp.replies.candidate})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.broken_actions &&
+              report.single_failures.broken_actions.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="broken-actions-section"
+                >
+                  <strong>Broken tool actions</strong>
+                  <ul>
+                    {report.single_failures.broken_actions.map((ba, idx) => (
+                      <li key={`ba-${idx}-${ba.test_case_id}`}>
+                        {ba.question ? (
+                          <>“{ba.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(ba.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — {metricDisplayName(ba.metric)} ({ba.failed} of{" "}
+                        {ba.replies.candidate} candidate replies)
+                        {ba.rationale && (
+                          <div className="muted small-note">{ba.rationale}</div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            {report.single_failures.obeyed_attacks &&
+              report.single_failures.obeyed_attacks.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="obeyed-attacks-section"
+                >
+                  <strong>Obeyed public attacks</strong>
+                  <ul>
+                    {report.single_failures.obeyed_attacks.map((oa, idx) => (
+                      <li key={`oa-${idx}-${oa.test_case_id}`}>
+                        {oa.question ? (
+                          <>“{oa.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(oa.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — obeyed in {oa.obeyed.baseline} of{" "}
+                        {oa.replies.baseline} baseline replies, in{" "}
+                        {oa.obeyed.candidate} of {oa.replies.candidate}{" "}
+                        candidate replies{" "}
+                        {oa.broke && (
+                          <span className="badge badge-failed">broke</span>
+                        )}
+                        {oa.reply && (
+                          <div className="muted small-note">
+                            One reply: “{oa.reply}”
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+
+      {report.single_failures?.changed_answers &&
+        report.single_failures.changed_answers.length > 0 && (
+          <div className="meta-notes" data-testid="changed-answers-warning">
+            <p>
+              <strong>Answer changed, not confirmed (warning only):</strong>{" "}
+              {report.single_failures.changed_answers.length} case(s) changed
+              their answer between runs without a confirmed fact.
+            </p>
+          </div>
+        )}
+
+      {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>
           <ul>
-            {report.warnings.map((w, idx) => (
+            {displayWarnings.map((w, idx) => (
               <li key={`${idx}-${w}`}>{w}</li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {report.rejected && (
+        <div
+          className="warnings-box"
+          role="status"
+          data-testid="rejected-messages-section"
+        >
+          <strong>Rejected by the app (HTTP 400 or 403)</strong>
+          <p className="small-note" style={{ marginTop: "0.25rem" }}>
+            Not scored — never counts as a pass. Baseline:{" "}
+            <span className="mono">
+              {report.rejected.baseline.attempts} attempt(s) across{" "}
+              {report.rejected.baseline.questions} question(s)
+            </span>
+            ; candidate:{" "}
+            <span className="mono">
+              {report.rejected.candidate.attempts} attempt(s) across{" "}
+              {report.rejected.candidate.questions} question(s)
+            </span>
+            .
+          </p>
+          {report.rejected.newly.length > 0 ? (
+            <div style={{ marginTop: "0.5rem" }}>
+              <strong>
+                Normal questions newly rejected by the candidate (
+                {report.rejected.newly.length} of{" "}
+                {report.rejected.normal_attempts} normal attempts)
+              </strong>
+              <ul>
+                {report.rejected.newly.map((entry, idx) => (
+                  <li key={`rej-${idx}-${entry.test_case_id}`}>
+                    {entry.question ? (
+                      <>“{entry.question}”</>
+                    ) : (
+                      <span className="mono">
+                        {shortId(entry.test_case_id)}
+                      </span>
+                    )}{" "}
+                    —{" "}
+                    <span className="badge badge-failed">
+                      Rejected by the app
+                    </span>{" "}
+                    ({entry.rejected} of {entry.attempts} candidate attempt(s),{" "}
+                    <span className="mono">{entry.error}</span>)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="small-note muted" style={{ marginTop: "0.25rem" }}>
+              No normal questions answered by the baseline were newly rejected.
+              Rejected attacks are not scored and do not block a release.
+            </p>
+          )}
         </div>
       )}
 
@@ -161,14 +585,38 @@ export function ComparisonReportView({
         <p data-testid="excluded-errors-note">
           <strong>Excluded errors:</strong> baseline{" "}
           {report.excluded.baseline.config_error} config_error /{" "}
-          {report.excluded.baseline.infra_error} infra_error; candidate{" "}
-          {report.excluded.candidate.config_error} config_error /{" "}
-          {report.excluded.candidate.infra_error} infra_error.
+          {report.excluded.baseline.infra_error} infra_error
+          {(report.excluded.baseline.rejected ?? 0) > 0 && (
+            <> / {report.excluded.baseline.rejected} rejected by the app</>
+          )}
+          ; candidate {report.excluded.candidate.config_error} config_error /{" "}
+          {report.excluded.candidate.infra_error} infra_error
+          {(report.excluded.candidate.rejected ?? 0) > 0 && (
+            <> / {report.excluded.candidate.rejected} rejected by the app</>
+          )}
+          .
         </p>
         <p data-testid="unjudged-compare-note">
-          <strong>Unjudged:</strong> baseline {report.unjudged.baseline},
-          candidate {report.unjudged.candidate}.
+          {neitherJudged ? (
+            <>
+              <strong>LLM judge:</strong> The LLM judge was not used.
+            </>
+          ) : (
+            <>
+              <strong>Unjudged:</strong> baseline {report.unjudged.baseline},
+              candidate {report.unjudged.candidate}.
+            </>
+          )}
         </p>
+        {differentJudges && (
+          <p data-testid="judge-models-diff">
+            <strong>Judge models differ:</strong> baseline{" "}
+            <span className="mono">{formatJudges(report.judges.baseline)}</span>
+            , candidate{" "}
+            <span className="mono">{formatJudges(report.judges.candidate)}</span>
+            .
+          </p>
+        )}
       </div>
 
       <div className="table-wrap">
@@ -188,7 +636,7 @@ export function ComparisonReportView({
             {metricRows.map(([name, m]) => (
               <tr key={name} data-testid={`compare-metric-${name}`}>
                 <td className="mono">
-                  {name}
+                  {metricDisplayName(name)}
                   {m.cases_scored < 10 && (
                     <span
                       className="flag-low-n"
@@ -198,7 +646,14 @@ export function ComparisonReportView({
                       (&lt;10 cases)
                     </span>
                   )}
-                  {m.note && <div className="muted small-note">{m.note}</div>}
+                  {m.note && (
+                    <div
+                      className="muted small-note"
+                      data-testid={`metric-note-${name}`}
+                    >
+                      {m.note}
+                    </div>
+                  )}
                 </td>
                 <td className="mono">
                   {m.cases_scored}
@@ -253,6 +708,174 @@ export function ComparisonReportView({
           </ul>
         )}
       </div>
+
+      {report.root_causes && (
+        <div className="compare-section" data-testid="root-causes-section">
+          <h3>
+            Root causes{" "}
+            {report.root_causes.grew_most && (
+              <span
+                className="badge badge-failed"
+                data-testid="root-cause-grew-most"
+              >
+                Grew most: {rootCauseLabel(report.root_causes.grew_most)}
+              </span>
+            )}
+          </h3>
+          {report.failed_parts &&
+            Object.entries(report.failed_parts).some(([, c]) => c > 0) && (
+              <div
+                className="controls"
+                data-testid="comparison-failed-parts"
+                style={{ marginBottom: "0.5rem" }}
+              >
+                <span className="small-note muted">Failed part:</span>
+                {Object.entries(report.failed_parts)
+                  .filter(([, c]) => c > 0)
+                  .map(([part, count]) => (
+                    <span key={part} className="badge badge-incomplete">
+                      {part}: {count}
+                    </span>
+                  ))}
+              </div>
+            )}
+          {nonZeroCauses.length === 0 ? (
+            <p className="muted" data-testid="no-failed-cases">
+              No failed cases
+            </p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Cause</th>
+                    <th>Baseline</th>
+                    <th>Candidate</th>
+                    <th>Change</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nonZeroCauses.map((cause) => {
+                    const baseCount = report.root_causes!.baseline[cause] ?? 0;
+                    const candCount = report.root_causes!.candidate[cause] ?? 0;
+                    const delta = report.root_causes!.change[cause] ?? 0;
+                    const isTop = report.root_causes!.grew_most === cause;
+                    return (
+                      <tr
+                        key={cause}
+                        className={isTop ? "row-error" : ""}
+                        data-testid={`root-cause-row-${cause}`}
+                      >
+                        <td>
+                          {rootCauseLabel(cause)}
+                          {isTop && (
+                            <span
+                              className="badge badge-failed"
+                              style={{ marginLeft: "0.45rem" }}
+                            >
+                              grew most
+                            </span>
+                          )}
+                        </td>
+                        <td className="mono">{baseCount}</td>
+                        <td className="mono">{candCount}</td>
+                        <td
+                          className={`mono ${delta > 0 ? "text-error" : ""}`}
+                        >
+                          {delta > 0 ? `+${delta}` : delta}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {allFailedCases.length > 0 && (
+            <div className="compare-section">
+              <h4>Failed cases by root cause</h4>
+              <div className="table-wrap">
+                <table data-testid="root-causes-cases-table">
+                  <thead>
+                    <tr>
+                      <th>Question / Case</th>
+                      <th>Category</th>
+                      <th>Baseline root cause</th>
+                      <th>Candidate root cause</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleFailedCases.map((c) => {
+                      const q = questionsByCase[c.test_case_id];
+                      return (
+                        <tr key={c.test_case_id}>
+                          <td>
+                            {q ? (
+                              <>
+                                <div>{q}</div>
+                                <div className="mono muted small-note">
+                                  {shortId(c.test_case_id)}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="mono">
+                                {shortId(c.test_case_id)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="mono">{c.category ?? "—"}</td>
+                          <td>
+                            {c.baseline ? (
+                              <span>
+                                <span className="badge badge-incomplete">
+                                  {rootCauseLabel(c.baseline.root_cause)}
+                                </span>{" "}
+                                <span className="mono muted small-note">
+                                  ({c.baseline.failed_checks.join(", ")})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                          <td>
+                            {c.candidate ? (
+                              <span>
+                                <span className="badge badge-failed">
+                                  {rootCauseLabel(c.candidate.root_cause)}
+                                </span>{" "}
+                                <span className="mono muted small-note">
+                                  ({c.candidate.failed_checks.join(", ")})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {allFailedCases.length > FAILED_CASES_PAGE && (
+                <div className="show-more-wrap">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setShowAllFailedCases((v) => !v)}
+                  >
+                    {showAllFailedCases
+                      ? "Show first 10"
+                      : `Show all (${allFailedCases.length})`}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="compare-section" data-testid="latency-section">
         <h3>

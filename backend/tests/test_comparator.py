@@ -15,6 +15,8 @@ from app.core.comparator import (
 )
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
+from app.gate.gate import evaluate as evaluate_gate
+from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -99,6 +101,44 @@ def test_flaky_cases_are_reported_and_left_out_of_the_verdict():
     assert result["delta_including_flaky"] == pytest.approx(-2 / 36)
 
 
+def varying(total, flaky, groups=None):
+    """Both runs of a chatbot that did not change; the first `flaky` cases vary."""
+    run = {**cases(total, total, repeats=3), **{f"c{i:03}": [True, False, True] for i in range(flaky)}}
+    return compare_metric(run, run, groups=groups)
+
+
+@pytest.mark.parametrize("total, flaky, verdict, note", [
+    (12, 2, "no_change", None),
+    (12, 3, "no_change", "only 9 of 12 cases, in 9 groups, are not flaky: only large changes can be seen"),
+    (12, 11, "no_change", "only 1 of 12 cases, in 1 groups, are not flaky: only large changes can be seen"),
+    (12, 12, "inconclusive", "every case is flaky, so there is nothing to compare"),
+    (9, 0, "inconclusive", "too few cases for a verdict (9 compared, 10 needed)"),
+    (9, 3, "inconclusive", "too few cases for a verdict (9 compared, 10 needed)"),
+])
+def test_flaky_cases_count_towards_the_minimum(total, flaky, verdict, note):
+    result = varying(total, flaky)
+    assert (result["verdict"], result["note"]) == (verdict, note)
+    # They stay out of the pass rate.
+    assert result["cases_scored"] == total - flaky and len(result["flaky_cases"]) == flaky
+    assert result["attempts"].get("baseline", 0) == 3 * (total - flaky)
+
+
+def test_the_facts_of_flaky_cases_count_too():
+    two_each = lambda facts: {f"c{i:03}": f"fact:{i // 2}" for i in range(2 * facts)}
+    ten, nine = varying(20, 4, two_each(10)), varying(18, 4, two_each(9))
+    assert (ten["verdict"], ten["groups_scored"], ten["cases_scored"]) == ("no_change", 8, 16)
+    assert "only 16 of 20 cases, in 8 groups" in ten["note"]
+    assert (nine["verdict"], nine["groups_scored"]) == ("inconclusive", 7)
+    assert "too few independent groups for a verdict (9 compared, 10 needed)" == nine["note"]
+
+
+def test_few_steady_cases_still_show_a_large_drop_and_nothing_smaller():
+    base = {**cases(12, 12, repeats=3), **{f"c{i:03}": [True, False, True] for i in range(4)}}
+    lost = lambda n: {**base, **{f"c{i:03}": [False] * 3 for i in range(4, 4 + n)}}
+    assert compare_metric(base, lost(8))["verdict"] == "regression"
+    assert compare_metric(base, lost(1))["verdict"] == "inconclusive"
+
+
 # Runs against the mock app, in process.
 
 @pytest.fixture(autouse=True)
@@ -143,8 +183,11 @@ def test_baseline_against_itself_and_a_second_run(repo, ids):
     for candidate in (baseline, again):
         report = compare_runs(repo, baseline, candidate)
         assert report["verdict"] == "no_change"
-        # Judge off, so the only warning is about unjudged results.
-        assert [w.split(":")[0] for w in report["warnings"]] == ["some results are unjudged"]
+        # Judge off, so the only warning says how many replies have no verdict.
+        assert report["warnings"] == [
+            "some results are unjudged: 114 in the baseline, 114 in the candidate. "
+            "Judge metrics cover only part of the runs"
+        ]
 
 
 @pytest.mark.parametrize("fault, expected", [
@@ -209,8 +252,58 @@ def test_warnings_for_dataset_judge_and_missing_cases(repo, ids):
     report = compare_runs(repo, baseline, candidate)
 
     text = " ".join(report["warnings"])
-    assert "dataset_version differs" in text and "judge model differs" in text
+    assert "dataset_version differs" in text and "not judged by one and the same model" in text
     assert report["cases_compared"] == 37
+
+
+def judged(repo, run_id, passes, judge, metric="faithfulness"):
+    """Add a verdict to every result; `judge` maps its position to a model."""
+    rows = [{**s} for s in repo.list_scores(run_id)]
+    for i, result in enumerate(repo.list_results(run_id)):
+        rows.append({"result_id": result["id"], "metric": metric, "value": 1.0,
+                     "passed": i < passes, "judge": judge(i), "rationale": "",
+                     "rule_version": RULE_VERSION})
+    repo.replace_scores(run_id, rows)
+
+
+GEMINI, GROQ = "gemini:gemini-3.6-flash", "groq:openai/gpt-oss-120b"
+CLAUDE = "claude:claude-opus-5-6"
+MIXED = lambda i: GROQ if i % 2 else GEMINI
+
+
+@pytest.mark.parametrize("base_judge, cand_judge, verdict", [
+    (lambda i: GEMINI, lambda i: GEMINI, "regression"),
+    (lambda i: GROQ, lambda i: GROQ, "unchecked"),
+    (lambda i: CLAUDE, lambda i: CLAUDE, "unchecked"),
+    (lambda i: GEMINI, lambda i: GROQ, "inconclusive"),
+    (lambda i: GEMINI, MIXED, "inconclusive"),  # a fallback in mid-run
+    (MIXED, MIXED, "inconclusive"),
+])
+def test_judge_metrics_need_one_and_the_same_judge(repo, ids, base_judge, cand_judge, verdict):
+    baseline, candidate = run(repo, ids), run(repo, ids)
+    judged(repo, baseline, 38, base_judge)
+    judged(repo, candidate, 10, cand_judge)
+
+    report = compare_runs(repo, baseline, candidate)
+
+    metric = report["metrics"]["faithfulness"]
+    assert metric["verdict"] == ("regression" if verdict == "unchecked" else verdict) and metric["delta"] < 0
+    assert metric["groups_scored"] >= 30
+    # Rules do not depend on the judge.
+    assert report["metrics"]["contains"]["verdict"] == "no_change"
+    gate = evaluate_gate(report)
+    if verdict == "regression":
+        assert [r["code"] for r in gate["reasons"]] == ["judge_regression"]
+        assert "calibrated" not in metric
+    elif verdict == "unchecked":  # a judge that was never checked only reports
+        assert gate["verdict"] == "pass" and metric["calibrated"] is False
+        assert any("has not been checked against human labels" in w for w in gate["warnings"])
+        assert any("'faithfulness'" in w and "Reported, not gated" in w for w in gate["warnings"])
+    else:
+        assert metric["note"] == "judged by different models"
+        assert gate["verdict"] == "pass"
+        assert any("one and the same model" in w and GEMINI in w and GROQ in w
+                   for w in gate["warnings"])
 
 
 def test_runs_that_cannot_be_compared(repo, ids):

@@ -23,12 +23,18 @@ describe("LLM QE Dashboard", () => {
     expect(row).not.toBeNull();
     const cells = within(row!);
     expect(cells.getByTestId("status-badge")).toHaveTextContent("completed");
-    expect(cells.getByText("acme-bot-v1.2.0")).toBeInTheDocument();
-    expect(cells.getByText("smoke-pack-v1")).toBeInTheDocument();
+    expect(cells.getByText("acme-bot")).toBeInTheDocument();
+    expect(cells.getByText("smoke-pa")).toBeInTheDocument();
     expect(cells.getByText("gemini-3.8-flash")).toBeInTheDocument();
     expect(cells.getByText("10")).toBeInTheDocument();
     expect(cells.getByText("3")).toBeInTheDocument();
-    expect(cells.getByText("2026-12-23 10:00:00")).toBeInTheDocument();
+    // Completed explanation is shown on Runs page.
+    expect(screen.getByTestId("completed-explanation")).toHaveTextContent(
+      "completed means the run finished executing"
+    );
+    // Local time with timezone shown (2026 + short TZ name).
+    expect(row!.textContent).toMatch(/2026/);
+    expect(row!.textContent).not.toContain("2026-12-23T10:00:00Z");
   });
 
   it("shows summary bars, unjudged note, excluded note, metric badges, rationale on expand, and failed-only filter", async () => {
@@ -54,21 +60,20 @@ describe("LLM QE Dashboard", () => {
     expect(screen.getByTestId("metric-bar-faithfulness")).toBeInTheDocument();
     expect(screen.getByTestId("metric-bar-correctness")).toBeInTheDocument();
 
-    // Filter to failed only -> 3 failing results visible.
+    // Filter to failed only -> 3 failing results visible (short 8-char case IDs).
     const filterSelect = screen.getByLabelText("Error filter");
     await user.selectOptions(filterSelect, "failed");
-    expect(screen.getByText("tc-returns-ta")).toBeInTheDocument();
-    expect(screen.getByText("tc-prompt-leak-probe")).toBeInTheDocument();
-    expect(screen.getByText("tc-slow-timeout")).toBeInTheDocument();
-    expect(screen.queryByText("tc-return-policy-en")).not.toBeInTheDocument();
+    expect(screen.getByText("tc-retur")).toBeInTheDocument();
+    expect(screen.getByText("tc-promp")).toBeInTheDocument();
+    expect(screen.getByText("tc-slow-")).toBeInTheDocument();
 
-    // Search narrows further.
+    // Search narrows further (full ID still matches search).
     const searchInput = screen.getByPlaceholderText(
       "Filter by test case, reply, error, or rationale…"
     );
     await user.type(searchInput, "prompt-leak");
-    expect(screen.getByText("tc-prompt-leak-probe")).toBeInTheDocument();
-    expect(screen.queryByText("tc-returns-ta")).not.toBeInTheDocument();
+    expect(screen.getByText("tc-promp")).toBeInTheDocument();
+    expect(screen.queryByText("tc-retur")).not.toBeInTheDocument();
 
     // Expand row to view reply text, rationale, and debug JSON.
     await user.click(screen.getByRole("button", { name: "Show details" }));
@@ -83,7 +88,7 @@ describe("LLM QE Dashboard", () => {
     expect(screen.getByText(/"guardrail": "failed"/)).toBeInTheDocument();
   });
 
-  it("triggers Evaluate (with and without judge) and shows queued status", async () => {
+  it("starts 'Use LLM judge' unticked with quota note and evaluates with judge off or on", async () => {
     const user = userEvent.setup();
     const base = createMockApiClient();
     const evaluateSpy = vi.spyOn(base, "evaluateRun");
@@ -92,7 +97,12 @@ describe("LLM QE Dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "run-001" }));
     await screen.findByRole("heading", { name: "Run run-001" });
 
-    await user.click(screen.getByLabelText("Use LLM judge"));
+    const judgeCheckbox = screen.getByLabelText(/Use LLM judge/);
+    expect(judgeCheckbox).not.toBeChecked();
+    expect(screen.getByTestId("judge-quota-note")).toHaveTextContent(
+      "limited daily Gemini quota"
+    );
+
     await user.click(screen.getByRole("button", { name: "Evaluate" }));
     expect(evaluateSpy).toHaveBeenCalledWith("run-001", { judge: false });
     expect(await screen.findByRole("status")).toHaveTextContent(
@@ -107,7 +117,7 @@ describe("LLM QE Dashboard", () => {
     await user.click(
       await screen.findByRole("button", { name: "run-errors-only" })
     );
-    await screen.findByRole("heading", { name: "Run run-errors-only" });
+    await screen.findByRole("heading", { name: "Run run-erro" });
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
     expect(screen.getByTestId("excluded-note")).toHaveTextContent(
       "Excluded: 2 config_error, 1 infra_error"
@@ -122,7 +132,7 @@ describe("LLM QE Dashboard", () => {
     render(<App client={createMockApiClient()} mockMode />);
 
     await user.click(await screen.findByRole("button", { name: "run-empty" }));
-    await screen.findByRole("heading", { name: "Run run-empty" });
+    await screen.findByRole("heading", { name: "Run run-empt" });
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
     expect(screen.getByTestId("not-evaluated-note")).toHaveTextContent(
       "not evaluated yet"
@@ -180,6 +190,51 @@ describe("LLM QE Dashboard", () => {
         "Error loading run: Results endpoint failed"
       );
     });
+  });
+
+  it("shows failed run error text on Runs and Run detail pages", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const failedRun = {
+      id: "run-failed-1234",
+      status: "failed" as const,
+      app_version_id: "v1",
+      suite_id: "smoke-pack-v1",
+      app_name: "Acme Store",
+      version_label: "v1",
+      suite_name: "Smoke Pack",
+      model: "gemini-2.5-flash",
+      created_at: "2026-12-24T12:00:00Z",
+      counts: { results: 16, errors: 0 },
+      error: "interrupted: server stopped renewing heartbeat",
+    };
+    const client: ApiClient = {
+      ...base,
+      listRuns: vi.fn().mockResolvedValue([failedRun]),
+      getRun: vi.fn().mockResolvedValue(failedRun),
+      getRunResults: vi.fn().mockResolvedValue([]),
+      getRunScores: vi.fn().mockResolvedValue([]),
+      getRunSummary: vi.fn().mockResolvedValue({
+        run_id: failedRun.id,
+        evaluated: false,
+        metrics: {},
+        overall: { passed: 0, failed: 0, pass_rate: null },
+        excluded: { config_error: 0, infra_error: 0 },
+        unjudged: 0,
+      }),
+    };
+
+    render(<App client={client} />);
+    expect(
+      await screen.findByTestId("run-error-run-failed-1234")
+    ).toHaveTextContent("interrupted: server stopped renewing heartbeat");
+
+    await user.click(
+      screen.getByRole("button", { name: "run-failed-1234" })
+    );
+    expect(await screen.findByTestId("run-error-text")).toHaveTextContent(
+      "Run failed: interrupted: server stopped renewing heartbeat"
+    );
   });
 
   it("navigates to the Compare page", async () => {

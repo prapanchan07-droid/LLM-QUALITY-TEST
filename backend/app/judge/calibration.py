@@ -175,7 +175,7 @@ def run_pass(client: LLMClient, items: list[Labelled], progress: Progress, promp
         if before - start_count >= max_requests:
             return "limit"
         scores = judge(client, [s.item for s in batch],
-                       None if name == "main" else f"calibration-{name}", system)
+                       None if name == "main" else f"calibration-{name}", system=system)
         rows = [{"requests": client.budget.run_count - before}]
         if scores:
             for s in batch:

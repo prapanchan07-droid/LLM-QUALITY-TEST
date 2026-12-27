@@ -174,11 +174,14 @@ describe("Admin key, Run health, and Gate page", () => {
     render(<App client={createMockApiClient()} mockMode />);
 
     await user.click(screen.getByRole("button", { name: "Gate" }));
-    await user.click(await screen.findByRole("button", { name: "gate-block" }));
+    await user.click(await screen.findByRole("button", { name: "gate-blo" }));
 
     const banner = await screen.findByTestId("gate-verdict-banner");
     expect(banner).toHaveTextContent("Gate: BLOCK");
     expect(banner).toHaveClass("gate-banner-block");
+    expect(screen.getByTestId("gate-row-gate-blo" + "ck")).toHaveClass(
+      "row-selected"
+    );
 
     const reasons = screen.getByTestId("gate-reasons");
     expect(reasons).toHaveTextContent("Gated metric regressed");
@@ -191,8 +194,17 @@ describe("Admin key, Run health, and Gate page", () => {
       "only one run has judge verdicts"
     );
     expect(screen.getByTestId("compare-metric-contains")).toBeInTheDocument();
+    expect(screen.getByTestId("root-cause-grew-most")).toHaveTextContent(
+      "Grew most: Missing fact"
+    );
+    expect(screen.getByTestId("root-causes-cases-table")).toHaveTextContent(
+      "Wrong language"
+    );
+    expect(screen.getByTestId("judge-models-diff")).toHaveTextContent(
+      "baseline gemini:gemini-3.6-flash, candidate none"
+    );
 
-    await user.click(screen.getByRole("button", { name: "gate-pass" }));
+    await user.click(screen.getByRole("button", { name: "gate-pas" }));
     await waitFor(() => {
       expect(screen.getByTestId("gate-verdict-banner")).toHaveTextContent(
         "Gate: PASS"

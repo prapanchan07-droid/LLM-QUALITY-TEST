@@ -6,7 +6,7 @@ Read this file fully before doing anything. Claude Code reads it via `CLAUDE.md`
 Quality Engineering Platform for LLM-enabled systems. It connects to any chatbot or LLM app through an endpoint and a test key, generates tests, runs them, scores them (rules plus LLM judge), compares versions with confidence intervals, explains the likely root cause, and gives a release-gate verdict (pass or block). Requirements live in `docs/SRS.md`. Do not invent requirements; if something is unclear, write the question in `docs/QUESTIONS.md` and continue with the safest assumption.
 
 ## Stack
-React + Vite (frontend), FastAPI (backend), Supabase Postgres (database, with pgvector if needed), NumPy and SciPy (statistics), GitHub Actions (gate). Platform LLMs use free tiers only: Gemini first, then Groq and OpenRouter as fallback, through a single `llm_client`. Embeddings run locally.
+React + Vite (frontend), FastAPI (backend), Supabase Postgres (database, with pgvector if needed), NumPy and SciPy (statistics), GitHub Actions (gate). Platform LLMs use free tiers only, through a single `llm_client`: the judge uses Gemini and has no fallback; suite generation and discovery use Groq, then OpenRouter. Embeddings run locally.
 
 ## Repo layout
 ```
@@ -52,7 +52,7 @@ How to run / test: ...
 
 ## Rules
 1. **Secrets:** never write real keys, tokens or database URLs into any file or commit. Read them from `.env` (git-ignored). Keep `.env.example` with empty placeholders, and update it when you add a variable.
-2. **Cost:** never call a paid API in tests or development. Use the mock app and recorded replies. Platform LLM calls go only through `llm_client`, which caches, retries with fallback on HTTP 429, and enforces a request budget.
+2. **Cost:** never call a paid API in tests or development. Use the mock app and recorded replies. Platform LLM calls go only through `llm_client`, which caches, retries on HTTP 429, and enforces a request budget. Only suite generation falls back to a second provider; replies the judge cannot get a verdict for stay unjudged.
 3. **Data:** send only synthetic data to free-tier LLM providers.
 4. **Tests:** every task adds tests and they must pass before you mark it done. Run them and paste the result summary in `HANDOFF.md`.
 5. **Scope:** do only what the task brief asks. Do not refactor unrelated code.

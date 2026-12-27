@@ -1,8 +1,18 @@
-# Free tiers only. Model names and limits change often: edit them here.
+# Free tiers, except claude, which is paid and off without QE_ANTHROPIC_KEY.
+# Model names and limits change often: edit them here.
 # Checked against provider docs on 2026-12-23. Gemini and Groq free-plan
 # per-minute limits could not be confirmed, so these values are deliberately low.
 
-# Tried in this order.
+# Which providers serve each purpose, in this order. Send them synthetic or
+# public data only.
+order:
+  # Gemini only, on purpose (Q14): T11 calibrates this one model, and verdicts
+  # of two models cannot be compared. Replies over its quota stay unjudged.
+  judge: [gemini]
+  # Without gemini on purpose: its free tier has 20 requests a day for this
+  # model, and the judge needs them. If both fail, templates fill the suite.
+  generate: [groq, openrouter]
+
 providers:
   - name: gemini
     requests_per_minute: 5
@@ -14,6 +24,10 @@ providers:
   - name: groq
     requests_per_minute: 10
     requests_per_day: 100
+    # From its reply headers on 2026-12-25. The prompt and the longest allowed
+    # answer are booked together, so a larger request is refused.
+    tokens_per_minute: 8000
+    max_output_tokens: 6000
     models:
       judge: openai/gpt-oss-120b
       generate: openai/gpt-oss-120b
@@ -24,6 +38,25 @@ providers:
       # Only "openrouter/free" or ids ending ":free" are accepted.
       judge: openrouter/free
       generate: openrouter/free
+
+  # Paid, and only for the judge when an evaluation asks for it (judge_by=claude).
+  # It is never a fallback, also if it is put into `order` above.
+  - name: claude
+    requests_per_minute: 10
+    max_output_tokens: 16000   # hidden thinking counts too
+    effort: medium             # low, medium, high, xhigh or max
+    # The most that this installation may ever spend, counted in .llm_cache/.
+    # Set a spend limit in the Anthropic Console as well: it is the sure one.
+    spend_cap_usd: 5.0
+    # USD per million tokens, input and output, from
+    # platform.claude.com/docs/en/about-claude/pricing on 2026-12-27.
+    # Haiku 5.5 is dearer for prompts over 100,000 tokens; the judge's are far smaller.
+    prices_usd_per_mtok:
+      claude-opus-5-6: [4.0, 20.0]
+      claude-sonnet-5-6: [2.0, 10.0]
+      claude-haiku-5-5: [0.10, 0.50]
+    models:
+      judge: claude-opus-5-6
 
 temperature:
   judge: 0.0

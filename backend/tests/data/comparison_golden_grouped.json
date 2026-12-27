@@ -32,14 +32,14 @@
   },
   "judges": {
    "baseline": [
-    "gemini:judge"
+    "gemini:gemini-3.6-flash"
    ],
    "candidate": [
-    "gemini:judge"
+    "gemini:gemini-3.6-flash"
    ]
   },
   "warnings": [
-   "some results are unjudged: judge metrics cover only part of the runs",
+   "some results are unjudged: 15 in the baseline, 8 in the candidate. Judge metrics cover only part of the runs",
    "the candidate run is incomplete: not every attempt has a stored result",
    "1 case(s) are flaky only in the candidate and are not in the verdict; see flaky_cases and delta_including_flaky"
   ],
@@ -623,7 +623,7 @@
      -0.03671142573905914
     ],
     "delta_including_flaky": -0.2,
-    "note": "too few independent groups for a verdict (4 scored, 10 needed)",
+    "note": "too few independent groups for a verdict (4 compared, 10 needed)",
     "cases": [
      {
       "test_case_id": "case-01",

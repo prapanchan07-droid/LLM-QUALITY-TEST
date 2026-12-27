@@ -4,15 +4,20 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 
-from app.api.auth import AdminKeyMiddleware, warn_if_open
+from app.api import profile
+from app.api.access import guard
+from app.api.auth import AuthMiddleware, Caller, current_caller, warn_if_open
 from app.api.routes import router
+from app.core.jobs import Watcher
+from app.core.repository import PostgresRepository
 from app.db import NoAnswer, close_pool, open_pool
 
 logger = logging.getLogger(__name__)
@@ -21,15 +26,19 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     warn_if_open()
-    open_pool()
+    watcher = Watcher(PostgresRepository()) if open_pool() else None
+    if watcher:
+        watcher.start()
     yield
+    if watcher:
+        watcher.stop()
     close_pool()
 
 
 app = FastAPI(title="LLM Quality Engineering Platform", lifespan=lifespan)
 # Added first so that CORS wraps it: a 401 still carries the CORS headers, and
 # preflight requests (which have no key) are answered by CORS.
-app.add_middleware(AdminKeyMiddleware)
+app.add_middleware(AuthMiddleware)
 # The dashboard's dev server only.
 app.add_middleware(
     CORSMiddleware,
@@ -38,7 +47,9 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
     allow_credentials=False,
 )
-app.include_router(router)
+# The guard: with sign-in, only the caller's own things (app/api/access.py).
+app.include_router(router, dependencies=[Depends(guard)])
+app.include_router(profile.router, dependencies=[Depends(guard)])
 
 
 @app.exception_handler(OperationalError)  # after any retry
@@ -51,6 +62,19 @@ def database_failure(request: Request, exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": detail}, status_code=503)
 
 
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Where and what, without what was sent: it can be a key (FastAPI repeats it by default)."""
+    errors = [{name: error[name] for name in ("type", "loc", "msg")} for error in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/me")
+def me(caller: Caller = Depends(current_caller)) -> dict:
+    """For the dashboard: whether sign-in is on, and what to show."""
+    return {"user_id": caller.user_id, "operator": caller.operator, "sign_in": caller.user_id is not None}

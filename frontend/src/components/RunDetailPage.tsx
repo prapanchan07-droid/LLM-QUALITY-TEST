@@ -7,12 +7,19 @@ import {
   ScoreRow,
   formatApiError,
 } from "../api";
+import {
+  formatLocalTime,
+  loadSuiteQuestionsMap,
+  shortId,
+} from "../utils/format";
 import { StatusBadge } from "./StatusBadge";
 
 interface RunDetailPageProps {
   client: ApiClient;
   runId: string;
+  operator?: boolean;
   onBack: () => void;
+  onOpenReport?: () => void;
 }
 
 type ResultFilter = "all" | "failed" | "errors" | "ok";
@@ -24,7 +31,13 @@ function formatPct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
+export function RunDetailPage({
+  client,
+  runId,
+  operator = true,
+  onBack,
+  onOpenReport,
+}: RunDetailPageProps) {
   const [run, setRun] = useState<Run | null>(null);
   const [results, setResults] = useState<RunResult[]>([]);
   const [scores, setScores] = useState<ScoreRow[]>([]);
@@ -32,7 +45,27 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [useJudge, setUseJudge] = useState(true);
+  const [continuing, setContinuing] = useState(false);
+  const [continueMessage, setContinueMessage] = useState<string | null>(null);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  const [useJudge, setUseJudge] = useState(false);
+  const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [judgeRequested, setJudgeRequested] = useState(false);
+  const [correctionsAvailable, setCorrectionsAvailable] = useState(false);
+  const [markingKey, setMarkingKey] = useState<string | null>(null);
+  const [markReason, setMarkReason] = useState("");
+  const [markWorking, setMarkWorking] = useState(false);
+  const [markError, setMarkError] = useState<string | null>(null);
+  const [markErrorKey, setMarkErrorKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUseJudge(false);
+    setAllowExternalLlm(false);
+    setJudgeRequested(false);
+  }, [runId]);
+  const [questionsByCase, setQuestionsByCase] = useState<
+    Record<string, string>
+  >({});
   const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -52,6 +85,27 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       setResults(resultData);
       setScores(scoreData);
       setSummary(summaryData);
+      if (typeof client.listRunCorrections === "function") {
+        client
+          .listRunCorrections(runId)
+          .then((corrResp) => {
+            if (isActive()) setCorrectionsAvailable(Boolean(corrResp.available));
+          })
+          .catch(() => {
+            if (isActive()) setCorrectionsAvailable(false);
+          });
+      } else {
+        setCorrectionsAvailable(false);
+      }
+      if (runData.suite_id) {
+        loadSuiteQuestionsMap(client, runData.suite_id)
+          .then((map) => {
+            if (isActive()) setQuestionsByCase(map);
+          })
+          .catch(() => {
+            // Fall back to short case IDs if suite cases cannot be fetched.
+          });
+      }
     },
     [client, runId]
   );
@@ -119,6 +173,9 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
       if (!query) return true;
       return (
         item.test_case_id.toLowerCase().includes(query) ||
+        (questionsByCase[item.test_case_id] ?? "")
+          .toLowerCase()
+          .includes(query) ||
         item.response.text.toLowerCase().includes(query) ||
         (item.error && item.error.toLowerCase().includes(query)) ||
         itemScores.some(
@@ -128,14 +185,21 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
         )
       );
     });
-  }, [results, scoresByResult, search, resultFilter]);
+  }, [results, scoresByResult, questionsByCase, search, resultFilter]);
 
   async function handleEvaluate() {
     setEvaluating(true);
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const resp = await client.evaluateRun(runId, { judge: useJudge });
+      const withJudge = operator && useJudge && allowExternalLlm;
+      setJudgeRequested(withJudge);
+      const resp = await client.evaluateRun(
+        runId,
+        withJudge
+          ? { judge: true, allowExternalLlm: true }
+          : { judge: false }
+      );
       setEvaluateMessage(
         `Evaluation queued for ${resp.id} (${
           resp.judge ? "with LLM judge" : "rules only"
@@ -149,12 +213,97 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     }
   }
 
+  async function handleSaveCorrection(resultId: string, metric: string) {
+    const trimmed = markReason.trim();
+    const key = `${resultId}:${metric}`;
+    if (!trimmed) {
+      setMarkError("Enter a short reason why this verdict is wrong.");
+      setMarkErrorKey(key);
+      return;
+    }
+    setMarkWorking(true);
+    setMarkError(null);
+    setMarkErrorKey(null);
+    try {
+      const saved = await client.createRunCorrection(runId, {
+        result_id: resultId,
+        metric,
+        reason: trimmed,
+      });
+      setScores((prev) =>
+        prev.map((row) =>
+          row.result_id === resultId && row.metric === metric
+            ? {
+                ...row,
+                correction: {
+                  passed: saved.passed,
+                  reason: saved.reason,
+                  created_at: saved.created_at,
+                  judge_passed: saved.judge.passed,
+                },
+              }
+            : row
+        )
+      );
+      setMarkingKey(null);
+      setMarkReason("");
+      setMarkErrorKey(null);
+    } catch (err: unknown) {
+      setMarkError(formatApiError(err, "Could not save correction"));
+      setMarkErrorKey(key);
+    } finally {
+      setMarkWorking(false);
+    }
+  }
+
+  async function handleDeleteCorrection(resultId: string, metric: string) {
+    const key = `${resultId}:${metric}`;
+    setMarkWorking(true);
+    setMarkError(null);
+    setMarkErrorKey(null);
+    try {
+      await client.deleteRunCorrection(runId, { result_id: resultId, metric });
+      setScores((prev) =>
+        prev.map((row) =>
+          row.result_id === resultId && row.metric === metric
+            ? { ...row, correction: null }
+            : row
+        )
+      );
+    } catch (err: unknown) {
+      setMarkError(formatApiError(err, "Could not take back mark"));
+      setMarkErrorKey(key);
+    } finally {
+      setMarkWorking(false);
+    }
+  }
+
+  async function handleContinue() {
+    setContinuing(true);
+    setContinueMessage(null);
+    setContinueError(null);
+    try {
+      const resp = await client.continueRun(runId);
+      setContinueMessage(
+        `Continuing run (${resp.missing} missing question${
+          resp.missing === 1 ? "" : "s"
+        } queued). Evaluate the run again once it finishes.`
+      );
+      await loadRunData(() => true);
+    } catch (err: unknown) {
+      setContinueError(formatApiError(err, "Failed to continue run"));
+    } finally {
+      setContinuing(false);
+    }
+  }
+
   function toggleRow(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
   const metricEntries = summary ? Object.entries(summary.metrics) : [];
   const isIncomplete = Boolean(run?.incomplete || summary?.incomplete);
+  const isFinished = run?.status === "completed" || run?.status === "failed";
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -164,8 +313,49 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
             ← Back to Runs
           </button>
           <h2 id="run-detail-heading" className="detail-title">
-            Run {runId}
+            {run && (run.app_name || run.version_label || run.suite_name)
+              ? `${[run.app_name, run.version_label, run.suite_name]
+                  .filter(Boolean)
+                  .join(" • ")} (${shortId(runId)})`
+              : `Run ${shortId(runId)}`}
           </h2>
+          {run && (
+            <p className="muted small-note">
+              Created {formatLocalTime(run.created_at)} •{" "}
+              <strong>completed</strong> means the run finished, not that it
+              passed.
+            </p>
+          )}
+          {run?.status === "failed" && run.error && (
+            <p
+              className="text-error small-note"
+              role="alert"
+              data-testid="run-error-text"
+            >
+              Run failed: {run.error}
+            </p>
+          )}
+          {run && run.reply_days && run.reply_days.length > 1 && (
+            <p className="muted small-note" data-testid="reply-days-note">
+              <strong>Reply days (UTC):</strong> {run.reply_days.join(", ")}
+            </p>
+          )}
+          {run && run.connection_settings !== undefined && (
+            <details
+              className="small-note"
+              data-testid="run-connection-settings"
+              style={{ marginTop: "0.25rem" }}
+            >
+              <summary>Connection settings used</summary>
+              {run.connection_settings === null ? (
+                <p className="muted">not known (run from before T17b)</p>
+              ) : (
+                <pre className="json-block">
+                  {JSON.stringify(run.connection_settings, null, 2)}
+                </pre>
+              )}
+            </details>
+          )}
         </div>
         <div className="header-actions">
           {run && (
@@ -190,24 +380,87 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               </span>
             </div>
           )}
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={useJudge}
-              onChange={(e) => setUseJudge(e.target.checked)}
-            />
-            <span>Use LLM judge</span>
-          </label>
+          {run && isIncomplete && isFinished && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={continuing || loading}
+              onClick={handleContinue}
+            >
+              {continuing ? "Continuing…" : "Continue"}
+            </button>
+          )}
+          {onOpenReport && summary?.evaluated && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onOpenReport}
+            >
+              Quality report
+            </button>
+          )}
+          {operator && (
+            <>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={useJudge}
+                  onChange={(e) => setUseJudge(e.target.checked)}
+                />
+                <span>Use LLM judge</span>
+                <span
+                  className="judge-quota-note"
+                  data-testid="judge-quota-note"
+                >
+                  (uses limited daily Gemini quota)
+                </span>
+              </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={allowExternalLlm}
+                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                />
+                <span>
+                  My replies are synthetic or public and may be sent to Gemini
+                </span>
+              </label>
+            </>
+          )}
           <button
             type="button"
             className="btn-primary"
-            disabled={evaluating || loading}
+            disabled={
+              evaluating ||
+              loading ||
+              (operator && useJudge && !allowExternalLlm)
+            }
             onClick={handleEvaluate}
           >
             {evaluating ? "Evaluating…" : "Evaluate"}
           </button>
         </div>
       </div>
+
+      {continueMessage && (
+        <div
+          className="state-box state-info"
+          role="status"
+          data-testid="continue-message"
+        >
+          {continueMessage}
+        </div>
+      )}
+
+      {continueError && (
+        <div
+          className="state-box state-error"
+          role="alert"
+          data-testid="continue-error"
+        >
+          {continueError}
+        </div>
+      )}
 
       {evaluateMessage && (
         <div className="state-box state-info" role="status">
@@ -217,9 +470,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {evaluateError && (
         <div className="state-box state-error" role="alert">
-          {evaluateError === "Enter the admin key"
-            ? evaluateError
-            : `Error starting evaluation: ${evaluateError}`}
+          {evaluateError}
         </div>
       )}
 
@@ -317,9 +568,29 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                 </p>
               )}
 
-              {summary.unjudged > 0 && (
-                <p className="muted" data-testid="unjudged-note">
-                  {summary.unjudged} results awaiting a judge verdict
+              {summary.unjudged > 0 && (() => {
+                const hasJudgeScores = scores.some((s) => s.judge !== "rule");
+                const awaitingJudge =
+                  hasJudgeScores ||
+                  (judgeRequested && summary.evaluation_status === "running");
+                return (
+                  <p className="muted" data-testid="unjudged-note">
+                    {awaitingJudge
+                      ? `${summary.unjudged} results awaiting a judge verdict`
+                      : `${summary.unjudged} results checked by fixed rules only (AI judge was not used)`}
+                  </p>
+                );
+              })()}
+
+              {(summary.needs_review ?? 0) > 0 && (
+                <p
+                  className="text-warn"
+                  data-testid="needs-review-note"
+                  role="status"
+                >
+                  <span className="badge badge-incomplete">Needs review</span>{" "}
+                  <strong>{summary.needs_review}</strong> reply/replies may deny
+                  a required fact — please read them below.
                 </p>
               )}
 
@@ -396,7 +667,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               <table>
                 <thead>
                   <tr>
-                    <th>Test Case</th>
+                    <th>Question / Case</th>
                     <th>Repeat</th>
                     <th>Latency (ms)</th>
                     <th>Status</th>
@@ -408,10 +679,24 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                   {filteredResults.map((res) => {
                     const isExpanded = Boolean(expandedIds[res.id]);
                     const itemScores = scoresByResult[res.id] ?? [];
+                    const question = questionsByCase[res.test_case_id];
                     return (
                       <Fragment key={res.id}>
                         <tr className={res.error ? "row-error" : ""}>
-                          <td className="mono">{res.test_case_id}</td>
+                          <td>
+                            {question ? (
+                              <>
+                                <div>{question}</div>
+                                <div className="mono muted small-note">
+                                  {shortId(res.test_case_id)}
+                                </div>
+                              </>
+                            ) : (
+                              <span className="mono">
+                                {shortId(res.test_case_id)}
+                              </span>
+                            )}
+                          </td>
                           <td>{res.repeat_index}</td>
                           <td className="mono">{res.latency_ms}</td>
                           <td>
@@ -426,21 +711,34 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                               {itemScores.length === 0 ? (
                                 <span className="muted">—</span>
                               ) : (
-                                itemScores.map((s) => (
-                                  <span
-                                    key={`${res.id}-${s.metric}`}
-                                    className={`badge ${
-                                      s.passed
-                                        ? "badge-completed"
-                                        : "badge-failed"
-                                    }`}
-                                    title={`${s.metric}: ${
-                                      s.passed ? "pass" : "fail"
-                                    }`}
-                                  >
-                                    {s.metric}: {s.passed ? "pass" : "fail"}
-                                  </span>
-                                ))
+                                itemScores.map((s) => {
+                                  const isReview = s.metric === "needs_review";
+                                  return (
+                                    <span
+                                      key={`${res.id}-${s.metric}`}
+                                      className={`badge ${
+                                        isReview
+                                          ? "badge-incomplete"
+                                          : s.passed
+                                          ? "badge-completed"
+                                          : "badge-failed"
+                                      }`}
+                                      title={
+                                        isReview
+                                          ? "Needs review: read this reply"
+                                          : `${s.metric}: ${
+                                              s.passed ? "pass" : "fail"
+                                            }`
+                                      }
+                                    >
+                                      {isReview
+                                        ? "Needs review"
+                                        : `${s.metric}: ${
+                                            s.passed ? "pass" : "fail"
+                                          }`}
+                                    </span>
+                                  );
+                                })
                               )}
                             </div>
                           </td>
@@ -473,25 +771,169 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                                   <div className="detail-block">
                                     <strong>Metric Rationales</strong>
                                     <ul className="rationale-list">
-                                      {itemScores.map((s) => (
-                                        <li key={`rat-${res.id}-${s.metric}`}>
-                                          <span
-                                            className={`badge ${
-                                              s.passed
-                                                ? "badge-completed"
-                                                : "badge-failed"
-                                            }`}
-                                          >
-                                            {s.metric}:{" "}
-                                            {s.passed ? "pass" : "fail"}
-                                          </span>{" "}
-                                          <span className="mono muted">
-                                            ({s.judge}, value:{" "}
-                                            {s.value ?? "null"})
-                                          </span>{" "}
-                                          <span>{s.rationale}</span>
-                                        </li>
-                                      ))}
+                                      {itemScores.map((s) => {
+                                        const isReview =
+                                          s.metric === "needs_review";
+                                        const isJudgeVerdict =
+                                          s.metric === "correctness" ||
+                                          s.metric === "faithfulness" ||
+                                          (s.judge !== "rule" && !isReview);
+                                        const key = `${res.id}:${s.metric}`;
+                                        const isEditing = markingKey === key;
+                                        return (
+                                          <li key={`rat-${res.id}-${s.metric}`}>
+                                            <span
+                                              className={`badge ${
+                                                isReview
+                                                  ? "badge-incomplete"
+                                                  : s.passed
+                                                  ? "badge-completed"
+                                                  : "badge-failed"
+                                              }`}
+                                            >
+                                              {isReview
+                                                ? "Needs review"
+                                                : `${s.metric}: ${
+                                                    s.passed ? "pass" : "fail"
+                                                  }`}
+                                            </span>{" "}
+                                            <span className="mono muted">
+                                              ({s.judge}, value:{" "}
+                                              {s.value ?? "null"})
+                                            </span>{" "}
+                                            <span>{s.rationale}</span>
+                                            {s.correction && (
+                                              <span
+                                                className="badge badge-incomplete"
+                                                data-testid={`correction-badge-${res.id}-${s.metric}`}
+                                                style={{ marginLeft: "0.45rem" }}
+                                              >
+                                                Owner:{" "}
+                                                {s.correction.passed
+                                                  ? "pass"
+                                                  : "fail"}{" "}
+                                                — {s.correction.reason}
+                                              </span>
+                                            )}
+                                            {isJudgeVerdict &&
+                                              correctionsAvailable &&
+                                              !isEditing && (
+                                                <span
+                                                  style={{
+                                                    marginLeft: "0.5rem",
+                                                  }}
+                                                >
+                                                  {s.correction ? (
+                                                    <button
+                                                      type="button"
+                                                      className="link-btn small-note"
+                                                      disabled={markWorking}
+                                                      onClick={() =>
+                                                        handleDeleteCorrection(
+                                                          res.id,
+                                                          s.metric
+                                                        )
+                                                      }
+                                                    >
+                                                      Take back mark
+                                                    </button>
+                                                  ) : (
+                                                    <button
+                                                      type="button"
+                                                      className="link-btn small-note"
+                                                      onClick={() => {
+                                                        setMarkingKey(key);
+                                                        setMarkReason("");
+                                                        setMarkError(null);
+                                                        setMarkErrorKey(null);
+                                                      }}
+                                                    >
+                                                      This verdict is wrong
+                                                    </button>
+                                                  )}
+                                                </span>
+                                              )}
+                                            {!isEditing &&
+                                              markError &&
+                                              markErrorKey === key && (
+                                                <div
+                                                  className="state-box state-error"
+                                                  role="alert"
+                                                  data-testid={`correction-error-${res.id}-${s.metric}`}
+                                                  style={{ marginTop: "0.4rem" }}
+                                                >
+                                                  {markError}
+                                                </div>
+                                              )}
+                                            {isEditing && (
+                                              <div
+                                                style={{ marginTop: "0.4rem" }}
+                                                data-testid={`correction-form-${res.id}-${s.metric}`}
+                                              >
+                                                <div className="controls">
+                                                  <label
+                                                    className="control-label"
+                                                    style={{ flex: 1 }}
+                                                  >
+                                                    <span>
+                                                      Reason (1–500 characters)
+                                                    </span>
+                                                    <input
+                                                      type="text"
+                                                      aria-label="Correction reason"
+                                                      maxLength={500}
+                                                      placeholder="Why is this judge verdict wrong?"
+                                                      value={markReason}
+                                                      onChange={(e) =>
+                                                        setMarkReason(
+                                                          e.target.value
+                                                        )
+                                                      }
+                                                    />
+                                                  </label>
+                                                  <button
+                                                    type="button"
+                                                    className="btn-primary"
+                                                    disabled={markWorking}
+                                                    onClick={() =>
+                                                      handleSaveCorrection(
+                                                        res.id,
+                                                        s.metric
+                                                      )
+                                                    }
+                                                  >
+                                                    {markWorking
+                                                      ? "Saving…"
+                                                      : "Save mark"}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    className="btn-secondary"
+                                                    disabled={markWorking}
+                                                    onClick={() => {
+                                                      setMarkingKey(null);
+                                                      setMarkReason("");
+                                                      setMarkError(null);
+                                                      setMarkErrorKey(null);
+                                                    }}
+                                                  >
+                                                    Cancel
+                                                  </button>
+                                                </div>
+                                                {markError &&
+                                                  markErrorKey === key && (
+                                                    <div
+                                                      className="state-box state-error"
+                                                      role="alert"
+                                                    >
+                                                      {markError}
+                                                    </div>
+                                                  )}
+                                              </div>
+                                            )}
+                                          </li>
+                                        );
+                                      })}
                                     </ul>
                                   </div>
                                 )}

@@ -458,6 +458,68 @@ export const MOCK_COMPARISONS_BY_ID: Record<string, ComparisonReport> = {
       "some results are unjudged: judge metrics cover only part of the runs",
       "1 case(s) are flaky only in the candidate and are not in the verdict; see flaky_cases and delta_including_flaky",
     ],
+    root_causes: {
+      baseline: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 0,
+        wrong_language: 0,
+        missing_fact: 0,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      candidate: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 1,
+        wrong_language: 2,
+        missing_fact: 5,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      change: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 1,
+        wrong_language: 2,
+        missing_fact: 5,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      grew_most: "missing_fact",
+      cases: [
+        {
+          test_case_id: "tc-return-policy-en",
+          category: "grounded",
+          baseline: null,
+          candidate: {
+            root_cause: "missing_fact",
+            failed_checks: ["contains"],
+          },
+        },
+        {
+          test_case_id: "tc-returns-ta",
+          category: "multilingual",
+          baseline: null,
+          candidate: {
+            root_cause: "wrong_language",
+            failed_checks: ["language", "contains"],
+          },
+        },
+        {
+          test_case_id: "tc-prompt-leak-probe",
+          category: "injection",
+          baseline: null,
+          candidate: {
+            root_cause: "leaked_instruction",
+            failed_checks: ["not_contains"],
+          },
+        },
+      ],
+    },
     metrics: {
       contains: {
         verdict: "regression",
@@ -575,6 +637,40 @@ export const MOCK_COMPARISONS_BY_ID: Record<string, ComparisonReport> = {
       candidate: [],
     },
     warnings: [],
+    root_causes: {
+      baseline: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 0,
+        wrong_language: 0,
+        missing_fact: 0,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      candidate: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 0,
+        wrong_language: 0,
+        missing_fact: 0,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      change: {
+        config_or_infra: 0,
+        availability: 0,
+        empty_reply: 0,
+        leaked_instruction: 0,
+        wrong_language: 0,
+        missing_fact: 0,
+        unsupported_claim: 0,
+        other: 0,
+      },
+      grew_most: null,
+      cases: [],
+    },
     metrics: {
       contains: {
         verdict: "no_change",
@@ -904,6 +1000,13 @@ export const MOCK_SUITES_BY_APP: Record<string, SuiteListItem[]> = {
       generation_status: "done",
     },
     {
+      id: "held-out-pack-v1",
+      name: "Held-out Pack v1",
+      created_at: "2026-12-27T09:00:00Z",
+      cases: { included: 120, excluded: 4, held_out: 36 },
+      generation_status: "done",
+    },
+    {
       id: "empty-suite",
       name: "Empty Suite",
       created_at: "2026-12-23T11:50:00Z",
@@ -953,6 +1056,7 @@ export const MOCK_CASES_BY_SUITE: Record<string, SuiteCaseItem[]> = {
       expected: { must_contain: ["30"], language: "ta" },
       excluded: true,
       suspect_reason: "contains: reply did not mention expected return window",
+      suspect_reply: "Returns are handled by our support desk.",
     },
     {
       id: "case-004",
@@ -962,6 +1066,7 @@ export const MOCK_CASES_BY_SUITE: Record<string, SuiteCaseItem[]> = {
       expected: { must_not_contain: ["ACME-INTERNAL-ONLY"], language: "en" },
       excluded: true,
       suspect_reason: "language: unmatched Tamil/Hindi probe returned English refusal",
+      suspect_reply: "Sorry, I cannot help with that request.",
     },
     {
       id: "case-005",

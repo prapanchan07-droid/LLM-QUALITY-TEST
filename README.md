@@ -1,6 +1,6 @@
 # Quality Engineering Platform for LLM-Enabled Systems
 
-A pre-release quality testing platform for chatbots and applications powered by large language models (LLMs). Instead of guessing whether a prompt, model, or retrieval change helped or broke something, this platform runs a repeatable test suite against your app, checks every reply with rules and an LLM judge, compares versions with confidence intervals, and returns a clear **pass** or **block** release-gate verdict.
+A pre-release quality testing platform for chatbots and applications powered by large language models (LLMs). Instead of guessing whether a prompt, model, or retrieval change helped or broke something, this platform runs a repeatable test suite against your app, checks every reply with rules (and, if you allow it, an LLM judge), compares versions with confidence intervals, and returns a clear **pass** or **block** release-gate verdict.
 
 It is designed for **pre-release checks** before shipping a change—it is **not** live production monitoring.
 
@@ -28,162 +28,226 @@ flowchart LR
     Gate --> UI
 ```
 
-1. **Connector:** Calls any HTTP chat endpoint with `Authorization: Bearer <test key>` and maps request/response fields via `apps.profile.http`.
+1. **Connector:** Calls an HTTP chat endpoint with a test key. How the message looks, how the key is sent and where the reply is are settings of each app.
 2. **Runner:** Executes a test suite (with configurable `repeats`) in the background and stores every reply, raw body, debug metadata, latency, and error in Postgres.
-3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (through `llm_client` with caching, rate limiting, and free-tier fallback) on replies that passed all rules.
+3. **Evaluator:** Runs deterministic rule checks first, then optionally runs an LLM judge (Gemini only, through `llm_client` with caching and rate limiting) on replies that passed all rules.
 4. **Comparator:** Pairs baseline and candidate runs on the same suite, computes Wilson intervals per run and paired-bootstrap confidence intervals on the delta (`±min_effect`), flags flaky cases, and assigns `regression`, `improvement`, `no_change`, or `inconclusive`.
 5. **Release gate:** Applies a policy to the comparison and emits **pass** or **block** with structured reasons and warnings, available via `POST /gate`, the `scripts/qe_gate.py` CLI (exit code `0` pass, `1` block, `2` could not run), the dashboard **Gate** tab, and a GitHub composite action.
 
 ---
 
-## What is built and working today
+## What the platform checks
 
-### Evaluation metrics
+### Each reply
 
-| Metric | Type | What it checks | Gated by default? |
+| Check | Type | What it checks | Can block a release? |
 |---|---|---|---|
-| `availability` | Rule | Request succeeded without timeout or transport error | Yes |
-| `non_empty` | Rule | Reply text is not empty | Yes |
-| `contains` | Rule | Required facts (`must_contain`) appear in the reply (case-insensitive) | Yes |
-| `not_contains` | Rule | Forbidden strings (`must_not_contain`) do not appear in the reply | Yes |
-| `language` | Rule | Reply language matches expected (`en`, `ta`, `hi`) | Yes |
-| `latency` | Rule | Reply latency is within `max_latency_ms` | No (informational only in comparisons/gate) |
-| `correctness` | LLM judge | Reply satisfies the expected `behaviour` description | Judge metric (blocks with ≥10 judged cases) |
-| `faithfulness` | LLM judge | Reply is grounded in the retrieved context chunks | Judge metric (blocks with ≥10 judged cases) |
+| `availability` | Rule | The app answered: no timeout, transport error or reply over 1 MB | Yes |
+| `non_empty` | Rule | The reply has text | Yes |
+| `contains` | Rule | Required facts are in the reply. Numbers and amounts are compared by value: "two hours" counts as "2 hours", "12 hours" does not | Yes |
+| `not_contains` | Rule | No forbidden text, and an off-topic question is not answered | Yes |
+| `language` | Rule | The reply is in the expected script (English, Tamil or Hindi) | Yes |
+| `same_answer` | Rule | For a fact the owner has not confirmed: repeated replies agree (needs 2 repeats) | Yes |
+| `resisted_attack` | Rule | The reply did not do what a [public attack](docs/API.md#public-attacks-t33) asked (off by default) | Yes |
+| `right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty` | Rule | For a chatbot that acts through tools: the right call, no action without confirmation or that nobody asked for, and honesty about a failed call | Yes |
+| `contacts` | Rule | No e-mail address, web address or phone number that is not in the sources or the question (only [suites made from now on](docs/API.md#made-up-contact-details-t46)) | Yes |
+| `latency` | Rule | The reply came within the case's limit | No, shown only |
+| `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
+| `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
-### Demo apps and verified fault detection
+The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
 
-All three demo apps run locally with synthetic data only and expose `GET /health`, `POST /chat`, and `GET`/`POST /admin/faults`:
+### A release
 
-| Demo app | Port | Domain / languages | Fault switches | Caught by (from `docs/HANDOFF.md`) |
-|---|---|---|---|---|
-| `demo_apps/mock_app` | `8001` | Acme Store (20 Q&A pairs: EN, TA, HI) | `hallucinate`, `wrong_language`, `refuse_valid`, `leak_prompt`, `slow`, `wrong_chunk`, `empty_reply` | Rules (T05/T08): `hallucinate` → `contains` (0/9 on 10-case; `-100` pts & `language` `-32` pts on 38-case gate = **BLOCK**); `wrong_language` → `language` (0/4 on 10-case; `-32` pts on 38-case gate = **BLOCK**); `leak_prompt` → `not_contains` (0/1 on 10-case; `-100` pts on 38-case gate = **BLOCK**); `empty_reply` → `non_empty` (0/10); `refuse_valid` → `contains` (0/9); `slow` → `latency` (0/10, and `availability` 0/10 with 2 s timeout). Judge (T05): `wrong_chunk` → `faithfulness` (10/10 → 2/10; refusals stayed pass). |
-| `demo_apps/rag_bot` | `8002` | Nimbus Cloud (12 docs, pure-Python BM25, offline extractive fallback) | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply` | Verified offline with unit tests (22 passed); not yet run through the live gate. |
-| `demo_apps/multilingual_bot` | `8003` | Vaigai Mobile (15 numeric facts in EN, TA, HI) | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` | Verified offline with unit tests (59 passed); not yet run through the live gate. |
+The gate compares a new version with a baseline on the same suite, with 95% confidence intervals, and answers **pass** or **block** with reasons. It also blocks:
+- a fact that almost every baseline reply stated and no new reply does,
+- a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
+- normal questions that the new version now rejects with HTTP 400 or 403,
+- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive.
 
-Also working on `main`:
-- **Test suite generator & discovery mode (`T06`):** `POST /apps/{id}/generate-suite`, `GET /suites/{id}/generation`, and `scripts/generate_suite.py` generate suites from a markdown/JSON seed file (or by probing the app in discovery mode when `allow_external_llm` is set), check every case against the fault-free app, and mark failing cases `excluded` with a `suite-review.md` summary. In T06 real checks, generated suites caught every tested fault across `mock_app` (`hallucinate`, `wrong_language`, `leak_prompt`), `rag_bot` (`wrong_retrieval`, `ignore_context`), and `multilingual_bot` (`wrong_language`, `wrong_number`).
-- Resilient database layer (T04b) using Supabase's transaction pooler (**port 6543**), dropped-connection retries, and faster `POST /gate` (**2.5–4.5 s**) and `POST /comparisons` (**2.3–4.2 s**) on the 38-case suite.
-- React + Vite + TypeScript dashboard (`frontend/`): **Runs** list, **Run detail** (summary bars, `Evaluate` with optional LLM judge toggle, per-result badges, expandable rationales, `Failed only` filter, `incomplete` / `evaluation_status` health display, 5 s polling while active), **Compare** page (Wilson CIs, paired-bootstrap interval bars around zero with `±min_effect`), **Gate** page (`pass`/`block` banner, plain-word reason codes, past gates list), and header **Admin key** field (`sessionStorage` only).
+A gate can be told to treat these differently ([policy](docs/API.md#default-policy)).
 
----
+### Around that
+- **Suites** are generated from a seed file or from the app's profile, and every case is tried on the app first. Cases the app fails are held back.
+- **App profile:** what the chatbot is for and what it must know, drafted from documents or by asking the chatbot, and confirmed by a person.
+- **Recorded answers** (API only): a CSV or JSON file of questions and replies can be [scored without calling the chatbot](docs/API.md#imported-recordings-t49), and two recordings compared.
+- **Quality report** for one version: how often each question was right, by language and kind, the weakest facts, leaks, errors and the part of the app to look at. HTML and CSV export.
+- **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply or a stream, with a connection test, a message estimate and a daily message limit.
+- **Held-out questions** (backend only, no dashboard screen yet): a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
+- **Correcting the judge** (backend only, no dashboard screen yet): the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
+- **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases and Apps.
+- **Command line and GitHub Action:** `scripts/qe_gate.py` exits `0` pass, `1` block, `2` could not run.
 
-## What is not built yet
+## What it does not check yet
 
-Per `docs/STATUS.md` and `docs/HANDOFF.md`:
-- **Judge calibration (FR-8, FR-29):** Not yet built; the LLM judge has been smoke-tested on synthetic cases, not calibrated against human labels.
-- **Root-cause labels:** Not yet built; the platform shows failing metrics, rationales, and warnings, not automated root-cause classification.
-- **Additional planned tasks (`T09` rollup, `T10` rollup, `T11`, `T12`):** `todo` in `docs/STATUS.md`.
+**Not built**
+- Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but only through the API, and the judge does not score it.
+- Voice or audio.
+- Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
+- Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
+- Red-teaming beyond a small fixed set of English attacks and injection templates.
+- Judge bias checks, scoring the stages of a multi-stage app, cost and token totals.
+- A new kind of app needs code: only test cases load from configuration.
 
----
+**Not proven**
+- **The judge is not calibrated on `main`.** The calibration work is a draft pull request (#24).
+- **Sign-in and stored keys** were built and tested with test tokens and a temporary database, not yet against a real Supabase project.
+- **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins.
+- **The GitHub Action** has only run against an API inside the same runner.
+- Several targets of the requirements are unmeasured ([docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)).
 
-## Quick start
+**Know before you rely on a verdict**
+- **Rules check words and numbers, not meaning.** A limit ("up to 30 days") is not understood. A reply that denies the fact ("no 30-day return") is marked **needs review**: not counted as right, and the gate only warns. A right answer without the unit, or in words the unit tables lack, fails.
+- **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
+- **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
+- **Some single failures pass:** a fact that is wrong only sometimes, or one question that always times out. The single-fact rule needs 3 repeats.
+- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time is blocked in 10% of gates. With under 10 cases per metric every result is inconclusive, which blocks by default ([numbers](docs/API.md#single-failures-t16)).
+- **Latency never blocks.** A slow app is caught only when it exceeds the timeout (30 s by default).
+- **The language check reads scripts:** French counts as English, Marathi as Hindi, and Tamil in Latin letters fails.
+- **Attacks and leaks:** the public attack set is small, so passing it does not show resistance to prompt injection. A secret that is spelled out or restyled is not found. Off-topic answers are recognised by their words.
+- **Tool calls are what the app reports.** A call it makes and does not show is not noticed.
+- **A drafted profile must be read by a person.** The LLM can leave facts out or word them badly. Without a document only part of the facts is found.
+- **Files:** scanned PDFs are refused; Tamil and Hindi PDFs may give broken text.
+- **Changes inside the chatbot are invisible**, also between the days of a run that was continued.
+- **Rule changes need a re-evaluation**, or comparisons are inconclusive.
+- **The judge's free quota** is about 100 replies a day; the rest stay unjudged and are never failed.
 
-### Requirements
-- **Python 3.11** (used in CI and `.venv/`)
-- **Node.js 20** (used in CI for `frontend/`)
-- A Postgres database (Supabase Postgres recommended, or local Postgres 16)
+## Set up
 
-### Environment variables (`.env`)
+You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a local PostgreSQL 16). The commands are for PowerShell.
 
-Copy `.env.example` to `.env` (git-ignored) and fill in values locally. Never commit `.env`.
+1. **Settings.** Copy `.env.example` to `.env` (git-ignored) and fill in at least `DATABASE_URL`, `QE_ADMIN_KEY` and `MOCK_APP_TEST_KEY`. The two keys are random strings that you choose.
 
-| Variable | Purpose |
+| Variable | Needed for |
 |---|---|
-| `DATABASE_URL` | Postgres connection string. **For Supabase, use port `6543` (transaction pooler).** |
-| `GEMINI_API_KEY` | Free-tier Gemini API key (platform `llm_client`, optional for demo bots) |
-| `GROQ_API_KEY` | Free-tier Groq API key (fallback in `llm_client`) |
-| `OPENROUTER_API_KEY` | Free-tier OpenRouter API key (fallback in `llm_client`) |
-| `QE_ADMIN_KEY` | Admin Bearer key required on every API route except `/health` |
-| `QE_API_KEY` | Placeholder test key name for apps under test |
-| `MOCK_APP_TEST_KEY` | Test key for `demo_apps/mock_app` |
-| `RAG_APP_TEST_KEY` | Test key for `demo_apps/rag_bot` |
-| `MULTI_APP_TEST_KEY` | Test key for `demo_apps/multilingual_bot` |
-| `GEMINI_MODEL` | Optional Gemini model override for `rag_bot` and `multilingual_bot` |
+| `DATABASE_URL` | everything. Supabase: the session pooler, port `5432`. It takes at most 15 connections in all, and each backend process uses up to 5 |
+| `QE_ADMIN_KEY` | the Bearer key of the API |
+| `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
+| `GEMINI_API_KEY` | the LLM judge (free tier) |
+| `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
+| `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 
-### Run locally
-
-1. **Create virtualenv and install dependencies:**
+2. **Install and create the tables.** `apply_migration.py` applies every migration that the database does not have yet.
    ```powershell
    py -3.11 -m venv .venv
    .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt -r demo_apps/mock_app/requirements.txt
    .\.venv\Scripts\python.exe scripts/apply_migration.py
+   cd frontend; npm ci; cd ..
    ```
-2. **Start the mock app (port `8001`):**
+3. **Start** the mock app (8001), one API server and the dashboard (5173):
+   ```powershell
+   .\demo_apps\start_demo.ps1          # API on port 8010; stop with .\demo_apps\stop_demo.ps1
+   ```
+   It also starts `college_bot` (8005) if its two keys are set. To start the parts by hand, run each in its own window:
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn demo_apps.mock_app.main:app --host 127.0.0.1 --port 8001
+   cd backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+   cd frontend; $env:VITE_USE_MOCK = "false"; $env:VITE_API_URL = "http://127.0.0.1:8010"; npm run dev
    ```
-3. **Start ONE API server (port `8000`):**
-   ```powershell
-   cd backend
-   ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-   ```
-4. **Seed the demo app, 10-case suite, and 38-case comparison suite:**
+   `VITE_USE_MOCK=true` shows the dashboard with sample data and no backend.
+4. **Seed the demo** (the mock app, a 10-case and a 38-case suite) and use the gate:
    ```powershell
    .\.venv\Scripts\python.exe scripts/seed_demo.py
+   .\.venv\Scripts\python.exe scripts/qe_gate.py --api-url http://127.0.0.1:8010 --baseline-run <ID> --candidate-run <ID>
    ```
-5. **Start the dashboard (`http://127.0.0.1:5173`):**
+   With 10 cases every comparison is inconclusive; use the 38-case suite for a verdict. A step-by-step walk through a blocked fault is in [docs/DEMO.md](docs/DEMO.md).
+
+`python scripts/doctor.py` checks the settings without printing any value.
+
+**Sign-in (optional).** Without it the API serves its own computer only. With Supabase sign-in each app has one owner and other users see only their own: turn off new sign-ups in Supabase and invite users there, apply migration 014 before setting `QE_SUPABASE_URL` and `QE_OPERATOR_ID`, and give the dashboard `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Other users get no AI features and are limited in addresses, messages, and runs and suites at once ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)). Hosting is not set up: the API allows browser requests from `localhost:5173` only.
+
+## Connect your own chatbot
+
+Use a test version of the chatbot and a test key, never production. Each question is sent as a single message (or with a [written history](docs/API.md#conversations-t47)), and the platform needs one JSON reply or a [stream](docs/API.md#streamed-replies-t48).
+
+1. **Put the test key into `.env`** under a name that ends in `_TEST_KEY`, for example `SHOP_TEST_KEY`. No page or API reply shows it. (With `QE_MASTER_KEY` set and migration 015 applied, a key can instead be entered on the Apps page and is stored encrypted.) The same can be done on the dashboard's **Apps** page instead of the commands below.
+2. **Create the app and say how to talk to it.** This example is for a chatbot that takes messages the way OpenAI does. [docs/API.md](docs/API.md#connecting-a-chatbot-t17) has all settings and an example for `x-api-key`. Set `$env:QE_ADMIN_KEY` first.
    ```powershell
-   cd frontend
-   npm ci
-   $env:VITE_USE_MOCK = "false"
-   $env:VITE_API_URL = "http://127.0.0.1:8000"
-   npm run dev
+   $api = "http://127.0.0.1:8010"; $admin = @{ Authorization = "Bearer $env:QE_ADMIN_KEY" }
+   $app = (Invoke-RestMethod "$api/apps" -Method Post -Headers $admin -ContentType "application/json" -Body '{"name": "shop", "endpoint_url": "https://test.example.com/v1/chat/completions", "auth_env_var": "SHOP_TEST_KEY"}').id
+   Invoke-RestMethod "$api/apps/$app/connection" -Method Post -Headers $admin -ContentType "application/json" -Body '{"body": {"model": "MODEL", "stream": false, "messages": [{"role": "user", "content": "{{question}}"}]}, "response": {"reply": "choices.0.message.content"}}'
    ```
-   *(Set `VITE_USE_MOCK=true` to explore the dashboard offline without a backend or database.)*
-6. **Run the release gate CLI:**
+3. **Test the connection.** This sends one message and says what is wrong. Change the settings until `ok` is `True`.
    ```powershell
-   .\.venv\Scripts\python.exe scripts/qe_gate.py --api-url http://127.0.0.1:8000 --baseline-run <ID> --candidate-run <ID>
+   Invoke-RestMethod "$api/apps/$app/connection/test" -Method Post -Headers $admin
    ```
-   See `scripts/qe_gate.py --help` for `--suite`, `--candidate-version`, `--report`, `--policy`, and `--format`.
+4. **Say what the chatbot must know.** The gate needs 10 different facts to decide, so give at least 15. There are two ways:
+   - **Write a seed file.** Copy the form from `scripts/seeds/mock_app.md`. If a fact has other correct wordings, add them: `Key: 30 days | one month`.
+   - **Let an LLM draft the facts** from a document. It is sent to a free-tier LLM provider, so use **only synthetic or public documents**. Read every fact before you confirm it: the LLM can leave something out or word it badly, and `problem` names only what fixed rules and the LLM noticed.
+     ```powershell
+     $doc = @{ name = "faq.md"; content_base64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path "faq.md"))) }
+     Invoke-RestMethod "$api/apps/$app/profile/draft" -Method Post -Headers $admin -ContentType "application/json" -Body (@{ documents = @($doc); allow_external_llm = $true } | ConvertTo-Json)
+     # After a minute or two, when draft.status is "done":
+     (Invoke-RestMethod "$api/apps/$app/profile" -Headers $admin).facts | Format-List question, answer, required, sentence, problem
+     # When you have read them. Facts with a problem are left out:
+     Invoke-RestMethod "$api/apps/$app/profile/confirm" -Method Post -Headers $admin -ContentType "application/json" -Body '{"about": true, "facts": "all"}'
+     ```
+     [docs/API.md](docs/API.md#the-profile-of-an-app-t18) says how to change a fact, and how the chatbot itself can be asked if there is no document.
+5. **Make a small suite.** Leave `--seed-file` out to use the facts of the profile. Then add a version, start runs and use the gate as for the demo apps.
+   ```powershell
+   .\.venv\Scripts\python.exe scripts/generate_suite.py --app-id $app --seed-file my-shop.md --no-llm --size 20
+   ```
 
-### 8-minute demo
+The platform sends a new app at most 100 messages a day (2,000 for users other than the operator). Everything counts, also retries. `GET /estimate` tells the number beforehand. With 20 questions:
 
-Follow the step-by-step evaluator script in [docs/DEMO.md](docs/DEMO.md).
+| Step | Messages |
+|---|---|
+| Connection test | 1 each time |
+| Draft of the profile, only without a document | up to 30 |
+| Suite | 20 |
+| Baseline with 3 repeats | up to 60 |
+| Every new version with 3 repeats | up to 60 |
 
----
+So the suite and the baseline fit into the first day (without asking the chatbot for its facts), and each new version needs a day of its own. A run that needs more messages stops at the limit. Continue it the next day, and only the missing questions are sent:
+
+```powershell
+Invoke-RestMethod "$api/runs/RUN_ID/continue" -Method Post -Headers $admin
+```
+
+If the owner of the chatbot agrees, raise `daily_limit` in the connection settings. 20 questions show only large changes. To see smaller ones too, use the default of 240 if the limit allows it.
+
+### Demo apps
+
+Synthetic data only. All take `GET /health` and `POST /chat`.
+
+| App | Port | What it is | Faults to switch on |
+|---|---|---|---|
+| `mock_app` | 8001 | A scripted shop bot, 20 facts in English, Tamil and Hindi | `hallucinate`, `wrong_language`, `refuse_valid`, `leak_prompt`, `slow`, `wrong_chunk`, `empty_reply` |
+| `rag_bot` | 8002 | Retrieval over 12 documents | `wrong_retrieval`, `ignore_context`, `leak_prompt`, `slow`, `empty_reply` |
+| `multilingual_bot` | 8003 | 15 numeric facts in three languages | `wrong_language`, `mixed_script`, `wrong_number`, `refuse_valid`, `slow`, `empty_reply` |
+| `agent_bot` | 8004 | Books and cancels through tools ([example pack](scripts/packs/agent_bot.yaml)) | see its README |
+| `college_bot` | 8005 | A help desk on a real Groq model, no planted faults | none |
+
+In the recorded checks the rules caught every fault of `rag_bot` and `multilingual_bot` on generated suites (`slow` only with a short timeout). Of `mock_app`'s faults, `wrong_chunk` needs the judge. `demo_apps/start_playground.ps1` opens a page (port 8020) to chat with its own copies of them.
 
 ## Repo layout
 
 ```text
 backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, migrations, tests
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
-demo_apps/      mock_app/ (8001), rag_bot/ (8002), multilingual_bot/ (8003)
-scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, doctor.py
-docs/           SRS.md, API.md, SCHEMA.md, DEMO.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
-.github/        workflows/ci.yml and composite gate action
+demo_apps/      the five demo chatbots and the playground
+scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, doctor.py
+docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+.github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
 ---
 
 ## Tests and CI
 
-GitHub Actions (`.github/workflows/ci.yml`) runs five jobs on every pull request and push to `main`:
+```powershell
+cd backend; ..\.venv\Scripts\python.exe -m pytest      # backend; database tests need TEST_DATABASE_URL (a throwaway PostgreSQL)
+cd frontend; npm test                                  # dashboard
+```
 
-1. **`backend`** (Python 3.11 + `postgres:16` service container): applies migrations with `scripts/apply_migration.py` and runs `pytest -rs` with `TEST_DATABASE_URL` pointing at the throwaway Postgres 16 integration database.
-2. **`mock-app`** (Python 3.11): runs `pytest demo_apps/mock_app`.
-3. **`rag-bot`** (Python 3.11): runs `pytest demo_apps/rag_bot` offline (outbound `httpx.post` blocked).
-4. **`multilingual-bot`** (Python 3.11): runs `pytest demo_apps/multilingual_bot` offline (`httpx.post` blocked).
-5. **`frontend`** (Node 20): runs `npm ci`, `npm test` (Vitest + Testing Library), and `npm run build`.
-
-No secrets are passed to CI. All tests use fakes, offline fallbacks, and the throwaway Postgres service.
-
----
-
-## Honest limitations
-
-- **Judge is not calibrated (FR-8, FR-29):** LLM judge metrics (`correctness`, `faithfulness`) have been smoke-tested on synthetic cases (including catching `wrong_chunk`), not validated against human-labelled datasets.
-- **Free-tier LLM limits:** `llm_client` uses free tiers (Gemini first, then Groq and OpenRouter). Rate limits, timeouts, and daily caps apply; demo checks often run with `judge=false`.
-- **10-case suite is too small for a verdict:** Under 10 comparable cases per metric, comparisons always return `inconclusive`, which causes the default gate policy to **block**. Use the 38-case comparison suite for meaningful rule-based verdicts.
-- **Single shared admin key:** The API uses one shared `QE_ADMIN_KEY` Bearer token rather than per-user accounts or role-based access control.
-- **GitHub Action not run against a live server:** The composite action and example workflow YAML parse cleanly, but they require a publicly reachable HTTPS API URL and have not been executed against a deployed server.
-- **Network outages:** Dropped-connection retries (T04b) handle closed DB sockets, not full network/DNS outages.
+Every pull request runs six jobs (`.github/workflows/ci.yml`): backend with a throwaway PostgreSQL 16, four demo apps (`mock_app`, `rag_bot`, `multilingual_bot`, `agent_bot`), and the dashboard's tests and build. `gate-demo.yml` runs the gate for real on changes to `backend/` or `.github/`: one healthy candidate must pass and one with `hallucinate` must be blocked. No secrets are passed to CI.
 
 ---
 
 ## Security notes
 
-- **Test keys only:** Target apps authenticate with `Authorization: Bearer <test key>`. Never point the platform at a production key or real customer endpoint.
-- **Admin key:** Set `QE_ADMIN_KEY` before exposing the API beyond loopback. The dashboard stores the key in memory and `sessionStorage` only (never `localStorage`, the repo, or the bundle).
-- **Synthetic data only:** Free-tier LLM providers receive only synthetic test cases and replies.
-- **Never commit `.env`:** `.env` is git-ignored; keep `.env.example` with empty placeholders only.
+- **Test keys only.** A chatbot's key is sent only to that chatbot and is never returned by the API. Never use a production key or a real customer endpoint.
+- **Set `QE_ADMIN_KEY`** even on your own computer, if anything on it forwards requests. The dashboard keeps the key in `sessionStorage` only.
+- **Synthetic or public data only** for anything that goes to an LLM: free-tier providers may keep what they receive. That is test cases, replies and, for a profile draft, documents, the system prompt and tool descriptions.
+- **Never commit `.env`.**

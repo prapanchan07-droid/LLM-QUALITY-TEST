@@ -178,7 +178,8 @@ def test_multi_statement_writes_run_in_a_transaction(monkeypatch):
             events.append(sql.split()[0])
 
     monkeypatch.setattr(repository, "connection", lambda: nullcontext(Conn()))
-    row = dict(result_id="r", metric="m", value=1, passed=True, judge="rule", rationale="")
+    row = dict(result_id="r", metric="m", value=1, passed=True, judge="rule", rationale="",
+               rule_version=2)
     repository.PostgresRepository().replace_scores("run", [row])
 
     assert events == ["begin", "select", "delete", "insert", "commit"]
@@ -223,11 +224,11 @@ def test_a_lost_database_leaves_a_failed_partial_run_that_can_be_evaluated(monke
                     raise OperationalError(SECRET)
                 return super().add_result(fields)
 
-        def set_run_status(self, run_id, status):
+        def set_run_status(self, run_id, status, *rest):
             if status == "failed" and self.status_failures:
                 self.status_failures -= 1
                 raise OperationalError(SECRET)
-            super().set_run_status(run_id, status)
+            super().set_run_status(run_id, status, *rest)
 
     repo = Dropped()
     run_id = run(repo)
@@ -338,7 +339,7 @@ def test_a_lost_connection_is_a_503_not_a_500():
     from psycopg import OperationalError
 
     class Lost(FakeRepository):
-        def list_apps(self, limit):
+        def list_apps(self, limit, scope=None):
             raise OperationalError(SECRET)
 
     response = client(Lost()).get("/apps")

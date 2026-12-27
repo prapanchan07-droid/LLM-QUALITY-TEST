@@ -1,6 +1,7 @@
 """Settings read from environment variables and the repo-root .env file."""
 
 import os
+import uuid
 from functools import lru_cache
 from pathlib import Path
 
@@ -21,11 +22,22 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    # Paid. Without it the Claude judge is off. A name of our own, so that a
+    # key which other tools left in the environment is never spent.
+    qe_anthropic_key: SecretStr | None = None
 
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def operator_id() -> str | None:
+    """The account of who runs the platform, with sign-in (QE_OPERATOR_ID)."""
+    try:
+        return str(uuid.UUID((get_secret("QE_OPERATOR_ID") or "").strip()))
+    except ValueError:
+        return None
 
 
 def get_secret(name: str) -> str | None:

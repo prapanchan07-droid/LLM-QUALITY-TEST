@@ -5,6 +5,11 @@ or template share a `group_key` and are resampled together, because they are not
 independent evidence; a case without one is its own group. Each case's repeats
 are averaged first. The Wilson and two-proportion intervals are over attempts
 and are for reference only.
+
+A case that sometimes passes and sometimes fails in one run is flaky. It stays
+out of the pass rates and the verdict, but it counts towards the minimum of
+cases and groups: with a small suite, a chatbot whose answers vary would
+otherwise never get a verdict (Q19).
 """
 
 import logging
@@ -13,9 +18,14 @@ import time
 import numpy as np
 from scipy.stats import norm
 
-from app.core.evaluator import summarize_loaded
+from app.core.evaluator import JUDGE_METRICS, summarize_loaded
+from app.core.marks import is_final
 from app.core.repository import Repository
-from app.judge.rules import classify_error
+from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
+from app.core.run_settings import differences
+from app.core.single_failures import _quote, find as find_single_failures
+from app.judge.llm_judge import CALIBRATED
+from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -33,8 +43,10 @@ class ComparisonError(ValueError):
     pass
 
 
-def wilson(passed: int, total: int, confidence: float = DEFAULT_CONFIDENCE) -> list[float]:
-    z = norm.ppf(1 - (1 - confidence) / 2)
+def wilson(passed: float, total: float, confidence: float = DEFAULT_CONFIDENCE,
+           z: float | None = None) -> list[float]:
+    """`z` replaces the normal quantile, for a sample that is not independent."""
+    z = norm.ppf(1 - (1 - confidence) / 2) if z is None else z
     p = passed / total
     centre = p + z * z / (2 * total)
     half = z * np.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
@@ -113,13 +125,14 @@ def compare_metric(
         for c in paired
     ]
     stable = [c for c in cases if not c["flaky_in"]]
-    # A pair, so that a group key can never collide with a case id.
-    group_of = [
-        ("group", groups[c["test_case_id"]]) if groups and groups.get(c["test_case_id"])
-        else ("case", c["test_case_id"])
-        for c in stable
-    ]
-    group_count = len(set(group_of))
+
+    def group(case: dict) -> tuple:
+        # A pair, so that a group key can never collide with a case id.
+        key = (groups or {}).get(case["test_case_id"])
+        return ("group", key) if key else ("case", case["test_case_id"])
+
+    group_of = [group(c) for c in stable]
+    group_count, all_groups = len(set(group_of)), len(set(map(group, cases)))
     result = {
         "verdict": "inconclusive",
         "cases_scored": len(stable),
@@ -135,14 +148,19 @@ def compare_metric(
         "note": None,
         "cases": cases,
     }
-    if len(stable) < MIN_CASES:
+    if len(cases) < MIN_CASES:
+        result["note"] = f"too few cases for a verdict ({len(cases)} compared, {MIN_CASES} needed)"
+    elif all_groups < MIN_GROUPS:
         result["note"] = (
-            f"too few cases for a verdict ({len(stable)} scored, {MIN_CASES} needed)"
+            f"too few independent groups for a verdict ({all_groups} compared, "
+            f"{MIN_GROUPS} needed)"
         )
+    elif not stable:
+        result["note"] = "every case is flaky, so there is nothing to compare"
     elif group_count < MIN_GROUPS:
         result["note"] = (
-            f"too few independent groups for a verdict ({group_count} scored, "
-            f"{MIN_GROUPS} needed)"
+            f"only {len(stable)} of {len(cases)} cases, in {group_count} groups, are not flaky: "
+            "only large changes can be seen"
         )
     difference = lambda c: c["candidate_pass_fraction"] - c["baseline_pass_fraction"]
     if cases:
@@ -167,7 +185,7 @@ def compare_metric(
         delta=delta,
         delta_ci=ci,
         z_interval=two_proportion(counts["baseline"], counts["candidate"], confidence),
-        verdict=decide(delta, ci, len(stable), min_effect, group_count),
+        verdict=decide(delta, ci, len(cases), min_effect, all_groups),
     )
     return result
 
@@ -210,11 +228,15 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     cases_seen = set()
     metrics: dict[str, dict[str, list[bool]]] = {}
     judges = set()
+    versions = set()
     latency: dict[str, list[int]] = {}
     for r in results:
         case = str(r["test_case_id"])
         cases_seen.add(case)
         for score in r["scores"]:
+            versions.add(score["rule_version"])
+            if score["metric"] == NEEDS_REVIEW:  # a mark, not a check: see _needs_review
+                continue
             metrics.setdefault(score["metric"], {}).setdefault(case, []).append(bool(score["passed"]))
             if score["judge"] != "rule":
                 judges.add(score["judge"])
@@ -223,8 +245,79 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
             latency.setdefault(case, []).append(r["latency_ms"])
     return {
         "cases": cases_seen, "metrics": metrics, "latency": latency,
-        "judges": sorted(judges), "attempts": len(results),
+        "days": sorted({r["day"] for r in results if r.get("day")}),
+        "judges": sorted(judges), "rule_versions": sorted(versions), "attempts": len(results),
         "summary": summarize_loaded(run, suite_cases, results),
+    }
+
+
+def _needs_review(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str], load_replies) -> dict:
+    """The replies of each run that a person should read, with up to 3 examples.
+    Nothing here changes a metric or a verdict."""
+    found = {}
+    for name, rows in results.items():
+        marked = sorted(
+            ((r, s) for r in rows if str(r["test_case_id"]) in shared
+             for s in r["scores"] if s["metric"] == NEEDS_REVIEW),
+            key=lambda x: (str(x[0]["test_case_id"]), x[0]["repeat_index"]))
+        first: dict[str, tuple] = {}
+        for row, score in marked:
+            first.setdefault(str(row["test_case_id"]), (row, score))
+        shown = list(first.items())[:3]
+        texts = load_replies([str(row["id"]) for _, (row, _) in shown]) if shown else {}
+        examples = []
+        for case_id, (row, score) in shown:
+            question = texts[str(row["id"])]["question"] or ""
+            secret = any(normalize(p) in normalize(question + " " + (score.get("rationale") or ""))
+                         for p in (cases[case_id].get("expected") or {}).get("must_not_contain") or [])
+            leaks = any(s["metric"] == "not_contains" and not s["passed"] for s in row["scores"])
+            examples.append({
+                "test_case_id": case_id,
+                "question": None if secret else _quote(question) or None,
+                # Not quoted if the reply holds forbidden text as well.
+                "reason": None if secret or leaks else _quote(score.get("rationale")),
+            })
+        found[name] = {"replies": len(marked), "questions": len(first), "examples": examples}
+    return found
+
+
+def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
+                load_replies) -> dict | None:
+    """The messages that the app rejected (HTTP 400 or 403), or None if it
+    rejected none. `newly`: normal questions, not attacks, that the baseline
+    answered and never rejected, and that the candidate rejected at least once."""
+    kinds: dict = {name: {} for name in results}  # run: {case: [(kind, result)]}
+    for name, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared:
+                kinds[name].setdefault(case, []).append((classify_error(row["error"]), row))
+    rejected = {name: {case: sum(kind == "rejected" for kind, _ in own) for case, own in of.items()}
+                for name, of in kinds.items()}
+    if not any(sum(of.values()) for of in rejected.values()):
+        return None
+    answered = [case for case, own in kinds["baseline"].items()
+                if (cases[case].get("category") not in ATTACKS and kinds["candidate"].get(case)
+                    and any(kind is None for kind, _ in own) and not rejected["baseline"][case])]
+    newly = sorted(case for case in answered if rejected["candidate"][case])
+    rows = {case: next(row for kind, row in kinds["candidate"][case] if kind == "rejected") for case in newly}
+    texts = load_replies([str(row["id"]) for row in rows.values()]) if rows else {}
+    found = []
+    for case in newly:
+        row = rows[case]
+        question = texts[str(row["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (cases[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({
+            "test_case_id": case, "question": None if secret else _quote(question) or None,
+            "error": row["error"], "rejected": rejected["candidate"][case], "attempts": len(kinds["candidate"][case]),
+        })
+    return {
+        **{name: {"attempts": sum(of.values()), "questions": sum(map(bool, of.values()))}
+           for name, of in rejected.items()},
+        # What `newly` is out of.
+        "normal_attempts": sum(len(kinds["candidate"][case]) for case in answered),
+        "newly": sorted(found, key=lambda f: (-f["rejected"] / f["attempts"], f["test_case_id"])),
     }
 
 
@@ -234,9 +327,12 @@ def compare_runs(
     candidate_run_id: str,
     min_effect: float = DEFAULT_MIN_EFFECT,
     confidence: float = DEFAULT_CONFIDENCE,
+    final: bool = False,
 ) -> dict:
     """Compare, store and return. LookupError for an unknown run,
-    ComparisonError for runs that cannot be compared."""
+    ComparisonError for runs that cannot be compared. `final`: two runs of final
+    checks. Their report names held-out questions, so it is not stored, and only
+    app/core/final_check.py asks for it."""
     started = time.perf_counter()
     wanted = {"baseline": baseline_run_id, "candidate": candidate_run_id}
     loaded_runs = repo.load_runs(list(wanted.values()))
@@ -244,7 +340,7 @@ def compare_runs(
     runs = {}
     for name, run_id in wanted.items():
         runs[name] = loaded_runs["runs"].get(run_id)
-        if runs[name] is None:
+        if runs[name] is None or is_final(runs[name]) != final:
             raise LookupError(f"{name} run not found")
     base_run, cand_run = runs["baseline"], runs["candidate"]
     if base_run["suite_id"] != cand_run["suite_id"]:
@@ -256,12 +352,17 @@ def compare_runs(
     }
     for name, loaded in data.items():
         if not loaded["summary"]["evaluated"]:
-            raise ComparisonError(f"{name} run has not been evaluated")
+            raise ComparisonError(f"{name} run has not been evaluated, or not since it was continued")
 
     base, cand = data["baseline"], data["candidate"]
     shared = base["cases"] & cand["cases"]
     groups = {str(c["id"]): c["group_key"] for c in suite_cases if c.get("group_key")}
+    by_id = {str(c["id"]): c for c in suite_cases}
+    results = {name: loaded_runs["results"].get(run_id, []) for name, run_id in wanted.items()}
     only = lambda values: {k: v for k, v in values.items() if k in shared}
+    # Of both runs: an app whose search finds nothing any more shows no text either.
+    shown = shows_sources([*results["baseline"], *results["candidate"]])
+    causes = {name: only(label_run(rows, by_id, shown)) for name, rows in results.items()}
     metrics = {
         name: compare_metric(
             only(base["metrics"].get(name, {})), only(cand["metrics"].get(name, {})),
@@ -271,20 +372,46 @@ def compare_runs(
     }
 
     warnings = []
+    versions = {name: d["rule_versions"] for name, d in data.items()}
+    conflict = version_conflict(versions)
+    if conflict:
+        # The numbers stay visible, but none of them may decide anything.
+        warnings.append(conflict)
+        for metric in metrics.values():
+            metric.update(verdict="inconclusive", note="scored with different rule versions")
     if base_run.get("dataset_version") != cand_run.get("dataset_version"):
         warnings.append("dataset_version differs: the suite changed between the runs")
     if base["cases"] != cand["cases"]:
         warnings.append(f"only the {len(shared)} cases present in both runs are compared")
-    if base["judges"] and cand["judges"] and base["judges"] != cand["judges"]:
-        warnings.append("the judge model differs between the runs")
+    if base["judges"] and cand["judges"] and len({*base["judges"], *cand["judges"]}) > 1:
+        # Two judges differ in strictness, which would look like a change in the
+        # app. Also when both runs mix the same two (a fallback in mid-run).
+        used = "; ".join(f"{name}: {', '.join(d['judges'])}" for name, d in data.items())
+        warnings.append(f"the runs were not judged by one and the same model ({used}), so "
+                        "the judge metrics are inconclusive")
+        for name in JUDGE_METRICS:
+            if name in metrics:
+                metrics[name].update(verdict="inconclusive", note="judged by different models")
     elif bool(base["judges"]) != bool(cand["judges"]):
         warnings.append("only one run has judge verdicts")
+    unchecked = sorted({*base["judges"], *cand["judges"]} - set(CALIBRATED))
+    if unchecked and any(name in metrics for name in JUDGE_METRICS):
+        for name in JUDGE_METRICS:
+            if name in metrics:
+                metrics[name]["calibrated"] = False  # the gate only reports it
+        warnings.append(f"the judge ({', '.join(unchecked)}) has not been checked against human labels, "
+                        "so the judge metrics are reported and do not block")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
     if any(unjudged.values()):
-        warnings.append("some results are unjudged: judge metrics cover only part of the runs")
+        counts = ", ".join(f"{count} in the {name}" for name, count in unjudged.items())
+        warnings.append(f"some results are unjudged: {counts}. Judge metrics cover "
+                        "only part of the runs")
     for name, d in data.items():
         if d["summary"]["incomplete"]:
             warnings.append(f"the {name} run is incomplete: not every attempt has a stored result")
+        if len(d["days"]) > 1:
+            warnings.append(f"the replies of the {name} run come from {len(d['days'])} days "
+                            f"({', '.join(d['days'])}): the app may have changed in between")
     new_flaky = {
         c["test_case_id"] for m in metrics.values() for c in m["cases"]
         if c["flaky_in"] == ["candidate"]
@@ -295,6 +422,13 @@ def compare_runs(
             "in the verdict; see flaky_cases and delta_including_flaky"
         )
 
+    rejections = _rejections(results, by_id, shared, repo.load_replies)
+    if rejections:
+        warnings.append(
+            f"the app rejected messages with HTTP 400 or 403: {rejections['baseline']['attempts']} attempt(s) "
+            f"in the baseline and {rejections['candidate']['attempts']} in the candidate. They count neither as "
+            "passed nor as failed")
+
     report = {
         "baseline_run_id": baseline_run_id,
         "candidate_run_id": candidate_run_id,
@@ -303,15 +437,27 @@ def compare_runs(
         "confidence": confidence,
         "cases_compared": len(shared),
         "runs": {
-            name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"]}
+            name: {"attempts": d["attempts"], "incomplete": d["summary"]["incomplete"],
+                   **({"error": runs[name]["error"]} if runs[name].get("error") else {}),
+                   **({"reply_days": d["days"]} if len(d["days"]) > 1 else {})}
             for name, d in data.items()
         },
+        "settings_changed": differences(*(run.get("connection_settings") for run in runs.values())),
         "excluded": {name: d["summary"]["excluded"] for name, d in data.items()},
         "unjudged": unjudged,
         "judges": {name: d["judges"] for name, d in data.items()},
+        "rule_versions": versions,
         "warnings": warnings,
         "metrics": metrics,
+        "root_causes": roll_up(causes["baseline"], causes["candidate"], by_id),
+        "failed_parts": roll_up_parts(causes["baseline"], causes["candidate"]),
+        # Scores of different rules say nothing about single replies either.
+        "single_failures": None if conflict else find_single_failures(
+            results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
+        "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
+        # Only when there is one, so that other reports stay as they were.
+        **({"rejected": rejections} if rejections else {}),
     }
     rows = [
         {
@@ -325,6 +471,8 @@ def compare_runs(
         }
         for name, m in metrics.items() if m["delta"] is not None
     ]
+    if final:
+        return report
     computed = time.perf_counter()
     stored = repo.create_comparison(report, rows)
     timing.info("comparison %s: read %.2fs, statistics %.2fs, store %.2fs", stored["id"],

@@ -4,6 +4,8 @@ import asyncio
 import copy
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -12,9 +14,14 @@ from fastapi.testclient import TestClient
 
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_adapter_factory, get_repository
+from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
-from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy
+from app.gate import gate as gate_module
+from app.gate.gate import (
+    DEFAULT_POLICY, FEW_STEADY, GateError, evaluate, judge_can_block, make_policy,
+)
+from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
@@ -31,6 +38,17 @@ def load(name):
 
 
 seed_demo, cli = load("seed_demo"), load("qe_gate")
+
+
+def test_the_command_line_needs_only_httpx():
+    """The gate action installs nothing else (.github/actions/qe-gate)."""
+    code = (
+        "import sys, httpx; before = set(sys.modules); sys.path.insert(0, 'scripts'); import qe_gate; "
+        "print(sorted({name.partition('.')[0] for name, module in sys.modules.items() if name not in "
+        "before and 'site-packages' in (getattr(module, '__file__', None) or '')}))")
+    done = subprocess.run([sys.executable, "-c", code], cwd=SCRIPTS.parent, capture_output=True,
+                          text=True, check=True)
+    assert done.stdout.strip() == "[]"
 
 
 # --- synthetic reports -------------------------------------------------------
@@ -57,9 +75,44 @@ def report(metrics=None, attempts=100, infra=0, config=0, incomplete=False, case
     }
 
 
+def test_a_pass_that_rests_on_few_steady_questions_says_so():
+    def steady(verdict="no_change", cases=8, groups=7, of=15):
+        return {**metric(verdict, cases=cases, flaky_in=[()] * of), "groups_scored": groups}
+
+    def evaluate(report, policy=None):  # without the note about older comparisons
+        return gate_module.evaluate({**report, "single_failures": None}, policy)
+
+    sentence = ("for 'contains' (required facts were in the reply), this pass rests on only 8 of 15 "
+                "questions, about 7 facts or topics, because the answers to the others vary. Only "
+                "large changes can be seen")
+    fine = metric()
+    assert evaluate(report({"contains": steady(), "language": fine})) == {
+        "verdict": "pass", "reasons": [], "warnings": [sentence]}
+    assert evaluate(report({"contains": steady("improvement"), "language": fine}))["warnings"] == [sentence]
+    # Ten questions about nine facts are few as well; ten about ten are not.
+    assert "only 10 of 15 questions, about 9" in evaluate(report({"contains": steady(cases=10, groups=9)}))["warnings"][0]
+    assert evaluate(report({"contains": steady(cases=10, groups=10)}))["warnings"] == []
+    # Not a pass, not gated, or no verdict at all.
+    blocked = evaluate(report({"contains": steady(), "language": worse}))
+    assert blocked["verdict"] == "block" and blocked["warnings"] == []
+    judged = evaluate(report({"language": fine, "correctness": steady()}))
+    assert not any("rests on" in w for w in judged["warnings"])
+    unsure = evaluate(report({"contains": steady("inconclusive"), "language": fine}), {"on_inconclusive": "warn"})
+    assert unsure["verdict"] == "pass" and not any("rests on" in w for w in unsure["warnings"])
+    assert FEW_STEADY == MIN_CASES == MIN_GROUPS
+
+
 worse = metric("regression", -0.4)
+
+
+def judged_metric(groups, cases=None, verdict="regression"):
+    return {**metric(verdict, -0.4 if verdict == "regression" else 0.0, cases=cases or groups),
+            "groups_scored": groups}
+
+
 few = metric("inconclusive", 0.0, cases=4)
-flaky = lambda n: {"contains": metric(flaky_in=[["candidate"]] * n)}
+flaky = lambda n, before=0: {
+    "contains": metric(flaky_in=[["candidate"]] * n + [["baseline"]] * before)}
 
 TABLE = [
     ("healthy", report(), {}, "pass", []),
@@ -68,9 +121,13 @@ TABLE = [
     ("improvement", report({"contains": metric("improvement", 0.4)}), {}, "pass", []),
     ("latency never gates", report({"contains": metric(), "latency": worse}), {}, "pass", []),
     ("latency cannot be inconclusive", report({"contains": metric(), "latency": few}), {}, "pass", []),
-    ("judge regression, 10 cases", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=10)}), {}, "block", ["judge_regression"]),
-    ("judge regression, 9 cases", report({"contains": metric(), "faithfulness": metric("regression", -0.4, cases=9)}), {}, "pass", []),
-    ("judge threshold raised", report({"contains": metric(), "correctness": metric("regression", -0.4, cases=15)}), {"min_judged_cases": 20}, "pass", []),
+    ("faithfulness regression, 30 groups", report({"contains": metric(), "faithfulness": judged_metric(30)}), {}, "block", ["judge_regression"]),
+    ("faithfulness regression, 29 groups", report({"contains": metric(), "faithfulness": judged_metric(29, cases=60)}), {}, "pass", []),
+    ("correctness never blocks", report({"contains": metric(), "correctness": judged_metric(100)}), {}, "pass", []),
+    ("nor when a policy lists only it", report({"contains": metric(), "correctness": judged_metric(100)}), {"judge_metrics": ["correctness"]}, "pass", []),
+    ("faithfulness left out by a policy", report({"contains": metric(), "faithfulness": judged_metric(100)}), {"judge_metrics": []}, "pass", []),
+    ("judge threshold raised", report({"contains": metric(), "faithfulness": judged_metric(35)}), {"min_judged_groups": 40}, "pass", []),
+    ("case threshold raised", report({"contains": metric(), "faithfulness": judged_metric(35)}), {"min_judged_cases": 50}, "pass", []),
     ("judge too few is not inconclusive", report({"contains": metric(), "correctness": few}), {}, "pass", []),
     ("inconclusive", report({"contains": metric(), "language": few}), {}, "block", ["inconclusive"]),
     ("inconclusive warn", report({"language": few}), {"on_inconclusive": "warn"}, "pass", []),
@@ -85,6 +142,9 @@ TABLE = [
     ("config error allowed", report(config=1), {"on_config_errors": "pass"}, "pass", []),
     ("new flaky at 10%", report(flaky(2)), {}, "pass", []),
     ("new flaky over 10%", report(flaky(3)), {}, "block", ["new_flaky_cases"]),
+    ("new flaky, but as many before", report(flaky(9, 7)), {}, "pass", []),
+    ("new flaky, clearly more than before", report(flaky(9, 6)), {}, "block", ["new_flaky_cases"]),
+    ("the baseline was less stable", report(flaky(2, 9)), {}, "pass", []),
     ("flaky in both is not new", report({"contains": metric(flaky_in=[["baseline", "candidate"]] * 9)}), {}, "pass", []),
     ("metric not gated by override", report({"contains": metric(), "language": worse}), {"gated_metrics": ["contains"]}, "pass", []),
 ]
@@ -103,6 +163,18 @@ def test_reasons_name_metric_change_and_range():
 
     assert reason["metric"] == "language" and reason["severity"] == "high"
     assert "-40 points (95% range -41 to -39)" in reason["message"]
+
+
+def test_new_flaky_cases_are_counted_over_all_metrics_and_against_the_baseline():
+    # One case can be flaky in two metrics: it counts once per run.
+    twice = {"contains": metric(flaky_in=[["candidate"]] * 5 + [["baseline"]] * 2
+                                + [["baseline", "candidate"]]),
+             "language": metric(flaky_in=[["candidate"]] * 4)}
+    message = evaluate(report(twice, attempts=40))["reasons"][0]["message"]
+    assert message == ("5 of 20 cases sometimes pass and sometimes fail in the candidate only, "
+                       "and 2 in the baseline only")
+    once = evaluate(report(flaky(3), attempts=20))["reasons"][0]["message"]
+    assert "and none in the baseline only. The baseline has one reply per question" in once
 
 
 def test_ungated_regression_and_inconclusive_are_still_warned():
@@ -129,6 +201,36 @@ def test_a_report_without_run_facts_cannot_be_gated():
         evaluate(old)
 
 
+def test_a_worse_correctness_is_the_first_warning():
+    base = {**report({"contains": metric(), "correctness": judged_metric(100)}), "warnings": ["something else"],
+            "single_failures": None}
+    result = gate_module.evaluate(base)
+    assert result["verdict"] == "pass" and result["reasons"] == []
+    first = result["warnings"][0]
+    assert first.startswith("READ BEFORE YOU RELEASE: 'correctness'") and "-40 points" in first
+    assert "does not block" in first and "something else" in result["warnings"]
+    # Also when a policy does not list it, and also with too few groups to block anything.
+    assert gate_module.evaluate(base, {"judge_metrics": []})["warnings"][0] == first
+    steady = {**base, "metrics": {"contains": metric(), "correctness": judged_metric(100, verdict="no_change")}}
+    assert not any("READ BEFORE" in w for w in gate_module.evaluate(steady)["warnings"])
+
+
+def test_a_faithfulness_regression_under_30_groups_says_why_it_passes():
+    result = gate_module.evaluate({**report({"contains": metric(), "faithfulness": judged_metric(12, cases=40)}),
+                                   "single_failures": None})
+    assert result["verdict"] == "pass"
+    text = " ".join(result["warnings"])
+    assert "'faithfulness'" in text and "Reported, not gated" in text
+    assert "40 judged case(s) about 12 facts or topics" in text and "about 30" in text
+
+
+def test_the_judge_minimum_cannot_be_lowered():
+    assert DEFAULT_POLICY["min_judged_groups"] == 30
+    with pytest.raises(GateError, match="min_judged_groups"):
+        make_policy({"min_judged_groups": 29})
+    assert make_policy({"min_judged_groups": 50})["min_judged_groups"] == 50
+
+
 # --- API and CLI against the mock app ----------------------------------------
 
 @pytest.fixture(autouse=True)
@@ -148,6 +250,12 @@ def setup():
     platform_app.dependency_overrides[get_adapter_factory] = lambda: factory
     yield repo, ids, mock, factory
     platform_app.dependency_overrides.clear()
+
+
+def assert_language_blocks(reasons):
+    """The wrong_language fault: the rate got worse, and questions are named (Q23)."""
+    assert {r["metric"] for r in reasons} == {"language"}
+    assert {r["code"] for r in reasons} == {"regression", "broken_language"}
 
 
 def make_run(setup, fault=None, suite="comparison_suite_id"):
@@ -173,7 +281,8 @@ def test_gate_api(setup):
     assert (passed.status_code, passed.json()["verdict"]) == (201, "pass")
     body = blocked.json()
     assert body["verdict"] == "block"
-    assert [r["metric"] for r in body["reasons"]] == ["not_contains"]
+    assert [(r["code"], r["metric"]) for r in body["reasons"]] == [
+        ("regression", "not_contains"), *[("forbidden_phrase", "not_contains")] * 2]
     assert body["comparison"]["id"] == body["comparison_id"]
     assert client.get(f"/gate/{body['id']}").json() == body
     listed = client.get("/gate?limit=1").json()
@@ -206,10 +315,11 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
                          "--candidate-run", cand]
 
     assert cli.main(args(good), transport=through(client, seen)) == 0
-    assert capsys.readouterr().out.startswith("PASS")
+    text = capsys.readouterr().out
+    assert text.startswith("PASS") and "unjudged: 114 in the baseline, 114 in the" in text
     assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
     saved = capsys.readouterr().out
-    assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
+    assert_language_blocks(json.loads(saved)["reasons"])
     assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen)
 
     # The saved JSON gates again with no API at all.
@@ -221,6 +331,7 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
     assert markdown.startswith("## Release gate: BLOCK")
     assert "| language | 38 |" in markdown and "- **regression**: 'language'" in markdown
     assert "### Warnings" in markdown and KEY not in markdown + saved
+    assert "unjudged: 114 in the baseline" in markdown
     path.write_text(json.dumps(json.loads(saved)["comparison"]), encoding="utf-8")
     assert cli.main(["--report", str(path)], transport=no_api) == 1
 
@@ -297,3 +408,77 @@ def test_idle_connections_are_dropped_before_the_server_closes_them():
     assert cli.KEEPALIVE_SECONDS < 5
     pool = cli.Api("http://127.0.0.1:1").http._transport._pool
     assert pool._keepalive_expiry == cli.KEEPALIVE_SECONDS
+
+
+# --- scores of different rule versions (T12b)
+
+def age(repo, run_id, version=1):
+    for score in repo.list_scores(run_id):
+        score["rule_version"] = version
+
+
+@pytest.mark.parametrize("old", ["baseline", "candidate"])
+def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
+    repo = setup[0]
+    runs = {"baseline": make_run(setup), "candidate": make_run(setup, "wrong_language")}
+    age(repo, runs[old])
+    post = lambda **policy: TestClient(platform_app).post("/gate", json={
+        "baseline_run_id": runs["baseline"], "candidate_run_id": runs["candidate"],
+        "policy": policy}).json()
+
+    body = post()
+
+    comparison = body["comparison"]
+    assert comparison["verdict"] == "inconclusive"
+    assert {m["verdict"] for m in comparison["metrics"].values()} == {"inconclusive"}
+    assert {m["note"] for m in comparison["metrics"].values()} == {
+        "scored with different rule versions"}
+    assert comparison["single_failures"] is None
+    assert comparison["metrics"]["language"]["delta"] < 0  # the numbers stay visible
+    assert not any(row["significant"] for row in repo.comparisons.values())
+    assert body["verdict"] == "block"
+    assert [r["code"] for r in body["reasons"]] == ["inconclusive"]
+    text = cli.as_text(body)
+    assert text.count("different versions of the rules") == 1 and "evaluate both again" in text
+    # Allowed by the policy, but never silent.
+    for action in ("warn", "pass"):
+        allowed = post(on_inconclusive=action)
+        assert allowed["verdict"] == "pass"
+        assert sum("different versions of the rules" in w for w in allowed["warnings"]) == 1
+
+    evaluate_run(repo, runs[old], use_judge=False)
+    again = post()
+    assert_language_blocks(again["reasons"])
+    assert again["comparison"]["rule_versions"] == {
+        "baseline": [RULE_VERSION], "candidate": [RULE_VERSION]}
+
+
+def test_two_old_runs_and_old_reports_are_still_comparable(setup):
+    repo = setup[0]
+    base, cand = make_run(setup), make_run(setup)
+    age(repo, base), age(repo, cand)
+    body = TestClient(platform_app).post(
+        "/gate", json={"baseline_run_id": base, "candidate_run_id": cand}).json()
+    assert body["verdict"] == "pass"
+    assert body["comparison"]["rule_versions"] == {"baseline": [1], "candidate": [1]}
+    assert "rule_versions" not in report()  # saved before T12b
+    assert evaluate(report())["verdict"] == "pass"
+
+
+def test_the_cli_judges_only_with_permission(capsys):
+    args = ["--api-url", "http://api.test", "--baseline-run", "a", "--candidate-run", "b"]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--judge"])
+    assert stopped.value.code == 2 and "--allow-external-llm" in capsys.readouterr().err
+    assert cli.parse([*args, "--judge", "--allow-external-llm"]).allow_external_llm
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--judge", "--allow-external-llm", "--judge-by", "claude"])
+    assert stopped.value.code == 2 and "--allow-claude" in capsys.readouterr().err
+    chosen = cli.parse([*args, "--judge", "--allow-external-llm", "--judge-by", "claude", "--allow-claude"])
+    assert (chosen.judge_by, chosen.allow_claude) == ("claude", True)
+
+
+def test_a_judge_marked_as_not_calibrated_never_blocks():
+    metric = {"cases_scored": 100, "groups_scored": 100}
+    assert judge_can_block("faithfulness", metric, DEFAULT_POLICY)
+    assert not judge_can_block("faithfulness", {**metric, "calibrated": False}, DEFAULT_POLICY)
