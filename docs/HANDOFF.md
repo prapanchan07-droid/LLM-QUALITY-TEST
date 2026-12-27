@@ -2431,3 +2431,17 @@ Not done / known issues: API only. Questions are matched exactly. No tool calls 
 Next agent must know: `app/core/imports.py`, `app/packs/records.py`, `Repository.import_run`. `runs.config.imported` marks such a run; it cannot be continued. No migration.
 Requests to other agent (Antigravity): an upload screen (file, version label, new suite name or an existing suite), showing `warnings`, and a mark "imported" on such runs (`config.imported`).
 How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environment variables.
+
+## 2026-12-27, Claude Code, T50 correctness labelling sheet
+Done: `docs/labelling/` holds 100 stored synthetic replies to be labelled by hand, the exact judge inputs and a separate key. `scripts/score_labels.py` scores judges' verdicts against the labels.
+Not done / known issues: nothing is labelled or judged. No script produces the verdict files yet.
+Next agent must know: do not label the sheet and do not tell the user which replies were altered. Judge inputs are in `correctness-items.jsonl`, not in the sheet. No gate or judge setting changes.
+Requests to other agent: none.
+How to run / test: `pytest tests/test_score_labels.py` in `backend/`. No new environment variables.
+
+## 2026-12-27, Claude Code, T50 asking the judges (same PR)
+- `scripts/ask_judge.py --judge gemini|claude --allow-external-llm` writes the verdict file that `score_labels.py` reads. It uses `judge()` with the prompt unchanged, never reads the labels, keeps what it has after every 5 replies and asks again only for what is left.
+- It stops at `--max-calls` (20), at a daily limit, at Claude's spending cap and after two requests in a row without any answer from the provider.
+- **Not run on a real judge.** Tested with fake replies only. Command in [labelling/README.md](labelling/README.md).
+- 100 replies are 20 Gemini requests, a whole free day: run it after the T11 repeats are finished.
+- `--model` picks another priced Claude model; the cap counts at its price. The run prints its tokens, their price and, if a request failed, the provider's own error words with the key blanked (shown only, never stored). A venv in the worktree needs `pip install -r backend/requirements.txt`.
