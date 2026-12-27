@@ -130,9 +130,9 @@ def test_judge_sees_only_rule_passes_and_reevaluation_replaces(repo, ids, tmp_pa
     run_id = run(repo, ids, "leak_prompt")  # 9 pass the rules, the leak case fails
     client = judge_client(tmp_path, [verdicts(5, "pass"), verdicts(4, "pass")])
 
-    evaluate_run(repo, run_id, client=client)
+    evaluate_run(repo, run_id, client=client, use_judge=True)
     first = sorted((s["result_id"], s["metric"], s["passed"]) for s in repo.list_scores(run_id))
-    evaluate_run(repo, run_id, client=client)  # served from the cache
+    evaluate_run(repo, run_id, client=client, use_judge=True)  # served from the cache
     again = sorted((s["result_id"], s["metric"], s["passed"]) for s in repo.list_scores(run_id))
 
     assert first == again
@@ -177,7 +177,7 @@ def test_api_over_the_judge_quota_and_again_the_next_day(repo, ids, tmp_path, mo
         api = TestClient(platform_app)
 
         def evaluate_and_read():
-            assert api.post(f"/runs/{run_id}/evaluate").status_code == 202
+            assert api.post(f"/runs/{run_id}/evaluate?judge=true&allow_external_llm=true").status_code == 202
             return api.get(f"/runs/{run_id}/summary").json()
 
         today = evaluate_and_read()
@@ -226,3 +226,31 @@ def test_api(repo, ids):
         assert client.post(f"/runs/{run_id}/evaluate").status_code == 409
     finally:
         platform_app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("query, status, judged", [
+    ("", 202, False), ("?judge=false", 202, False), ("?allow_external_llm=true", 202, False),
+    ("?judge=true", 422, False), ("?judge=true&allow_external_llm=false", 422, False),
+    ("?judge=true&allow_external_llm=true", 202, True),
+])
+def test_the_judge_needs_permission(repo, ids, monkeypatch, query, status, judged):
+    asked = []
+    monkeypatch.setattr("app.api.routes.evaluate_in_background",
+                        lambda repo, run_id, use_judge: asked.append(use_judge))
+    run_id = run(repo, ids)
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        answer = TestClient(platform_app).post(f"/runs/{run_id}/evaluate{query}")
+    finally:
+        platform_app.dependency_overrides.clear()
+    assert answer.status_code == status
+    assert asked == ([] if status == 422 else [judged])
+    if status == 422:
+        assert "allow_external_llm" in answer.json()["detail"]
+        assert repo.get_run(run_id).get("evaluation_status") is None  # nothing was started
+
+
+def test_without_being_asked_no_reply_leaves(repo, ids, monkeypatch):
+    monkeypatch.setattr("app.core.evaluator.get_client", lambda: pytest.fail("the judge was called"))
+    run_id = run(repo, ids)
+    assert evaluate_run(repo, run_id) > 0

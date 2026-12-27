@@ -11,8 +11,16 @@ from typing import Any
 
 import httpx
 
-from app.adapters.http_chat import HttpChatAdapter, lookup, scrub
-from app.config import get_secret
+from app.adapters.http_chat import (
+    MAX_REPLY_BYTES,
+    HttpChatAdapter,
+    TooLarge,
+    lookup,
+    scrub,
+    sources_in,
+)
+from app.adapters.public import REFUSED, NotPublic
+from app.core.root_cause import source_texts
 
 CONNECT_LIMIT_S = 10.0
 SHOWN_CHARS, SHOWN_FIELDS = 300, 20
@@ -25,7 +33,7 @@ STREAMED = (
 
 def result(problem: str | None, message: str, **details) -> dict:
     return {"ok": problem is None, "problem": problem, "message": message, "http_status": None,
-            "latency_ms": None, "reply": None, "fields": [], "answer": None, **details}
+            "latency_ms": None, "reply": None, "sources": None, "fields": [], "answer": None, **details}
 
 
 def text_fields(data: Any) -> list[str]:
@@ -63,6 +71,8 @@ def _no_answer(exc: Exception, adapter: HttpChatAdapter) -> tuple[str, str]:
         cause = cause.__cause__ or cause.__context__
     is_a = lambda *types: any(isinstance(c, types) for c in causes)
 
+    if is_a(NotPublic):
+        return "wrong_address", f"Nothing was sent: {REFUSED}."
     if is_a(socket.gaierror):
         return "wrong_address", ("There is no server with this name. Check the address for typing "
                                  "errors.")
@@ -120,10 +130,10 @@ def _is_stream(text: str) -> bool:
 async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     """Send exactly one message, without a warm-up or a retry. Raises NotSent
     if the daily limit is used up."""
-    key = get_secret(adapter.auth_env_var)
+    key = adapter.read_key()
     if not key:
-        return result("key_not_set", "The server has no key for this app: its variable is empty in "
-                                     ".env. Nothing was sent.")
+        why = "no key is stored for it" if adapter.public_only else "its variable is empty in .env"
+        return result("key_not_set", f"The server has no key for this app: {why}. Nothing was sent.")
     await adapter.before_request()
     started = time.perf_counter()
 
@@ -133,14 +143,17 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
         try:
             kind = response.headers.get("content-type", "").lower()
             streamed = response.is_success and kind.startswith(STREAM_TYPES)
-            if not streamed:  # a stream may never end
-                await response.aread()
-            return response, streamed
+            # A stream may never end, so it is not read.
+            return response if streamed else await adapter.read(response), streamed
         finally:
             await response.aclose()
 
     try:
         response, streamed = await adapter.in_time(one_exchange())
+    except TooLarge:
+        return result("reply_too_large", f"The app's reply is larger than {MAX_REPLY_BYTES} bytes, which "
+                      "is more than the platform reads. Make the reply smaller, for example without the "
+                      "retrieved documents in full.")
     except Exception as exc:
         return result(*_no_answer(exc, adapter))
     seen = {"http_status": response.status_code,
@@ -170,8 +183,15 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
     path = adapter.response_map["reply"]
     reply = lookup(data, path)
     if isinstance(reply, str) and reply.strip():
-        return result(None, f"The connection works. The app answered in {seen['latency_ms'] / 1000:.1f} s.",
-                      reply=scrub(reply, key)[:SHOWN_CHARS], **{**seen, "answer": None})
+        where = adapter.response_map.get("sources")
+        found, _ = sources_in({"raw": data, "debug": lookup(data, adapter.response_map["debug"])}, where)
+        count = len(source_texts(found))
+        message = f"The connection works. The app answered in {seen['latency_ms'] / 1000:.1f} s."
+        if where and not count:
+            message += (f" There is no text at {where}, though, where the retrieved text should be. That is "
+                        "right only if the app finds nothing for this message.")
+        return result(None, message, reply=scrub(reply, key)[:SHOWN_CHARS], sources=count,
+                      **{**seen, "answer": None})
     fields = scrub(text_fields(data), key)
     if isinstance(reply, str):
         return failed("empty_reply", f"The app answered, but the text at {path} is empty.",

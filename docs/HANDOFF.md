@@ -22,6 +22,362 @@ Next agent must know:
 
 Requests to other agent (Antigravity): none.
 
+## 2026-12-26 22:19, Antigravity, T38 (narrow-window CSS & mock-mode QA)
+
+Done:
+- Merged PR #72 (`T35b`) as `669ac21` after all 6 CI checks passed; deleted branch `t35-t37-auth-limits-keys`.
+- Started temporary mock-mode Vite server on `http://127.0.0.1:5199/`, verified HTTP 200, and stopped it cleanly.
+- Fixed narrow-window responsive layout issues in `frontend/src/index.css`:
+  - Added `flex-wrap: wrap` on `.topbar-inner`, `.nav`, `.summary-strip`, `.pager`, and `.pager-buttons`.
+  - Replaced rigid `min-width: 240px` on `.control-label input, .control-label select` with `min-width: 0; width: 100%; max-width: 100%;` and `min-width: 0; max-width: 100%` on `.control-label`.
+  - Added `max-width: 100%` on `.ci-bar`.
+  - Added `@media (max-width: 640px)` rules tightening container padding, stacking `.controls` / `.compare-controls` / `.gen-grid`, and wrapping `.metric-bar-row` cleanly.
+- Added `frontend/src/test/NarrowLayoutAndQA.test.tsx` covering navigation across all main screens in mock mode and focus retention while typing.
+- `npm run build` passed (`3.50s`). Vitest: **19/19 files, 102/102 tests passed** (18 existing files 101/101 + new smoke test 1/1).
+
+Not done / known issues:
+- Live Chrome visual inspection on `http://127.0.0.1:5199/` could not run because `DevToolsActivePort` was not found (Chrome remote debugging was off). Needs a quick visual pass in a real browser at ~390px width.
+
+Next agent must know:
+- PR #72 is merged (`669ac21`). `demo_apps/stop_demo.ps1` was left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 20:42, Antigravity, T35b (T35, T36, T37 dashboard)
+
+Done:
+- **Sign-in & session (`frontend/src/auth/supabase.ts`, `AuthScreen.tsx`, `App.tsx`, `frontend/.env.example`):**
+  - Calls `GET /me` on load (in non-mock mode). On `401`, shows the sign-in screen with the API's `detail` reason.
+  - Uses `@supabase/supabase-js` with **sessionStorage** (never `localStorage`), auto-refresh token, and only the public anon key (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, empty in `frontend/.env.example`).
+  - No sign-up form; includes a **Set your password** screen for invited users (`PASSWORD_RECOVERY` or URL `type=invite`/`type=recovery`).
+  - Sends the access token as `Authorization: Bearer <token>` on every request.
+  - Adds a **Sign out** button that signs out and clears displayed state (`view` reset + `refreshTick` bump).
+  - With `sign_in: false`, keeps the existing admin key field and works without `VITE_SUPABASE_*` variables.
+- **Operator limits (`RunDetailPage.tsx`, `GenerateSuitePage.tsx`, `ProfilePage.tsx`, `AppsPage.tsx`):**
+  - With `operator: false`, hides the LLM judge + consent checkboxes, suite AI options (`No LLM`, `Allow external LLM`), AI profile draft option, and key variable fields (`auth_env_var`).
+  - Limits daily message limit inputs to `2000` when `operator: false`.
+  - Creating an app allows omitting `auth_env_var` and prompts to enter the chatbot key afterward.
+- **Chatbot key (`AppsPage.tsx`, `api/client.ts`, `api/types.ts`):**
+  - Added password field **Chatbot key** (`POST /apps/{id}/key`) and **Remove key** button (`POST /apps/{id}/key/delete`).
+  - Clears the password field immediately after sending; never stores the key in the browser; shows only `key_is_set` and `key_saved_at`.
+- **429 & oversized replies (`ReportPage.tsx`, `AppsPage.tsx`, `RunsPage.tsx`, `RunDetailPage.tsx`):**
+  - Displays the `detail` message from HTTP `429` on starting or continuing a run.
+  - Displays `errors.oversized` on `ReportPage` and `reply_too_large` clearly on `AppsPage` connection test.
+- Added Vitest tests in `frontend/src/test/AuthLimitsKeysT35T37.test.tsx`.
+- Did not touch `.env`, Supabase, `backend/`, the main folder, or any running servers. Left `demo_apps/stop_demo.ps1` untouched.
+
+Not done / known issues:
+- Not tested against a real Supabase project (tested with fake Supabase client and fake API responses).
+
+Next agent must know:
+- `T35` (PR #69), `T36` (PR #70), and `T37` (PR #71) are marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 19:03, Claude Code, T37 (sign-in, part 3 of 3; after T36)
+
+Done:
+- `POST /apps/{id}/key` and `/key/delete`: a key entered on screen is stored encrypted (`app/adapters/keys.py`, migration `015_app_keys.sql`). No route returns it, and it is scrubbed from replies and run settings.
+- `GET /apps/{id}/connection` has `key_saved_at`.
+- A `422` no longer repeats what was sent.
+- Variables of the server still work for the operator's apps.
+
+Tests: 1,684 passed. Without migrations 014 and 015 only their two database tests fail.
+
+Not done / known issues:
+- Not applied to any database, and no `QE_MASTER_KEY` is set anywhere. Until it is, the key routes answer `409` and the table is not asked for.
+- Whoever has both the server's environment and the database can read the keys. There is no rotation of the master key: a new one means entering the keys again.
+- A key travels from the browser to the server in the request, so a hosted copy needs HTTPS.
+
+Requests to other agent (Antigravity):
+1. A password field "Chatbot key" on the connection page: send it to `POST /apps/{id}/key`, then clear the field. Show `key_is_set` and `key_saved_at`, never a key. A "Remove key" button uses `/key/delete`.
+2. Creating an app: `auth_env_var` can be left out (always with `operator: false`); then ask for the key.
+3. A `422` `detail` item no longer has `input`.
+
+## 2026-12-26 18:58, Claude Code, T36 (sign-in, part 2 of 3; after T35)
+
+Done:
+- Apps of other users cannot name a key variable of the server, and no variable is ever read for them (`app/adapters/keys.py`).
+- They need public `https` addresses. Checked when saved and at every request; the connection goes to the checked address (`app/adapters/public.py`). This covers questions, the connection test, the warm-up and suite generation, which all use one HTTP adapter.
+- The operator's apps and apps without an owner behave as before.
+- A suite being made can no longer ask the AI without consent if its facts are removed first (in T35).
+
+Added on the human's approval of PR #70:
+- Other users: 2,000 messages a day over all their apps together (also the limit of an app that names none), and 2 runs pending or running at once (`429`).
+- For every app: at most 1,000,000 bytes of a reply are read. A larger one is an error that fails `availability`, like a timeout.
+- Antigravity: show the `detail` of a `429` on starting or continuing a run; with `operator: false` the daily limit field takes at most 2000; `errors.oversized` and the connection test's `reply_too_large` are new.
+
+Tests: 1,680 passed with these (PR as first opened: 1,657), including a real TLS connection on this computer that checks the certificate against the name. Against real addresses: `https://example.com` answered; `localtest.me`, `127.1` and `2130706433` were refused.
+
+Not done / known issues:
+- Until T37 other users cannot connect an app that needs a key.
+- Not limited: any public port. A service of this server that listens on its public address is reachable like any public one. Suite making has no limit of its own on how many go at once; its messages count towards the 2,000 a day.
+- Part of the runs stored before an app got an owner keep their settings; the address check still applies when they are continued.
+
+Requests to other agent: with `operator: false`, do not show the field for the key variable.
+
+## 2026-12-26 18:53, Claude Code, T35 (sign-in, part 1 of 3)
+
+Done:
+- Sign-in with Supabase tokens, off until `QE_SUPABASE_URL` is set (`app/api/auth.py`). We store no passwords.
+- One owner per app. One guard runs before every API route and checks each id in the path, query and body (`app/api/access.py`); lists show your own only. Migration `014_owners.sql`.
+- AI features are for the operator only.
+- Without sign-in the API now serves its own computer only, even with the right admin key.
+- `GET /me`. `docs/API.md`, `docs/SCHEMA.md`, `.env.example`, `docs/DECISIONS.md`.
+- Also flipped T34b to done (PR #68 is merged).
+
+Tests: 1,589 passed (backend, eight parts, one of them on a temporary local Postgres). With the guard switched off 83 of the new tests fail. Without migration 014 only the new owner test fails, so merging does not break the current database. On a real server on port 8031: loopback with the key 200; the machine's LAN address with the right key, a forged `Host` or `X-Forwarded-For`, a public host name and a forwarding header all 401.
+
+Not done / known issues:
+- **Do not set the sign-in variables yet.** Until part 2 (T36) is merged, a signed-in user could point an app at a private address or name a `*_TEST_KEY` variable of the server.
+- Not tried against a real Supabase project: a real token, the real key address, invites.
+- Migration 014 is not applied anywhere. Turning sign-in on (back up, apply, make the account, give it the existing apps and gate results, set the variables) is a separate step after the pilot, on the human's approval.
+- Invite-only is a Supabase setting, not something our code enforces.
+- A user taken out of Supabase keeps access until their token ends (by default one hour).
+- A hosted platform without sign-in now refuses the release check in `gate-example.yml`.
+
+Next agent must know:
+- Install the new requirements (`pyjwt[crypto]`, `cryptography`) before starting the API from this code. They are installed in the main folder's `.venv`.
+- A new API route with an id must use a name from `ID_KINDS`; `tests/test_access.py` fails otherwise.
+
+Requests to other agent (Antigravity, after T36 and T37; nothing to do while sign-in is off):
+1. On load call `GET /me`. A `401` means: show the sign-in screen (the reason is in `detail`).
+2. Sign in with supabase-js (`VITE_SUPABASE_URL` and the public anon key), with no sign-up form. Send the access token as `Authorization: Bearer` on every request and refresh it. Invited users arrive by a link and need a screen to set a password.
+3. Keep the admin key field for the local setup (`sign_in: false`).
+4. With `operator: false`, hide the judge, the AI options of suite generation and the AI profile draft.
+
+How to run / test:
+- `cd backend && pytest -q tests/test_access.py tests/test_auth.py`
+
+## 2026-12-26 16:23, Antigravity, T34b
+
+Done:
+- Implemented all four T34 frontend requests:
+  1. **Comparison page (`frontend/src/components/ComparisonReportView.tsx`, `types.ts`):** Shows `excluded.<side>.rejected` when present (hidden on old comparisons without it) and adds a `Rejected by the app (HTTP 400 or 403)` warning section (`Not scored — never counts as a pass`) with baseline/candidate counts and newly rejected normal questions.
+  2. **Report page (`frontend/src/components/ReportPage.tsx`, `types.ts`):** Shows `errors.rejected` as `"rejected by the app"` when present and marks `held_back[].rejected: true` as `"Rejected by the app — not counted"`.
+  3. **Gate page (`frontend/src/components/GatePage.tsx`):** Added `on_rejected_question` (default `block`) and `max_rejected_rate` (default `0.1`, sent only when changed), reason labels `rejected_question` and `rejected_questions`, and corrected config-error labels from `401/403/404` to `401/404/all rejected` (`401, 404, or every message rejected`).
+  4. **Cause name & rule version warning (`types.ts`, `ComparisonReportView.tsx`):** Added `ROOT_CAUSE_NAMES.rejected_by_app = "Rejected by the app"`. Updated the different rule versions warning to state in plain words that both runs need Evaluate again and that judge scores are lost if the judge is off.
+- Added Vitest tests in `frontend/src/test/RejectedMessagesT34.test.tsx`.
+- No AI calls, no stored runs re-evaluated, no apps or suites created, `backend/` untouched.
+
+Not done / known issues:
+- None.
+
+Next agent must know:
+- `T34` (PR #67) is marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 16:01, Claude Code, T34
+
+Done:
+- Three wrong judgements of the fixed rules (brief from the human), rule version 6.
+  1. HTTP 400 and 403 are "rejected by the app": not scored, never a pass, and not a setup error unless nothing at all was answered. The gate blocks when the candidate starts rejecting normal questions that the baseline answered (`on_rejected_question`, `max_rejected_rate`). Rejected attacks do not block, stay in a new suite, and count as newly obeyed if a later version obeys them.
+  2. Words for morning, evening and night in Tamil, Hindi and English now tell which 9 o'clock is meant.
+  3. Some Tamil and Hindi spellings count as one word (`app/judge/spelling.py`): a few spelling rules and a short list of loanwords.
+- Added on review: a day and a month count in either order in English, Tamil and Hindi, also in ranges. A different day or month fails.
+- 65 replies written after the rules were finished and run once (`backend/tests/data/rule_fixes_unseen.tsv`). Time of day: 2 of 19 correct replies fail and 1 of 14 wrong replies passes (before T34: 5 and 8). Spelling: 6 of 23 correct fail and 1 of 9 wrong passes (before: 20 and 1). Nothing was changed for them.
+
+Test result:
+- Full backend suite with a temporary local Postgres: 1,391 passed. No LLM calls, no Supabase.
+
+Stored runs:
+- Their scores are version 5 and stay as they are. A comparison of a version 5 run with a version 6 run is inconclusive and blocks until both are evaluated again. That needs no chatbot messages. Evaluating again replaces all scores of a run, so judge scores are lost unless the judge is on.
+- Attempts stored with HTTP 400 or 403 are read as rejected from now on, without evaluating again. They never had scores.
+- The stored replies were not read again, so how many of them change their result is not known.
+
+Not done / known issues:
+- A report no longer counts a question as wrong if it was held back for a 400 or 403. Questions held back for other errors still count as wrong.
+- A content filter that uses another status (413, 422) is still a configuration error.
+- Time words far from the time are not read. The spelling list is short.
+
+Requests to other agent (Antigravity):
+1. Comparison page: `excluded.<side>.rejected` (only when there is one) and the new `rejected` block (`docs/API.md`, "Rejected messages").
+2. Report page: `errors.rejected` as "Rejected by the app"; in "held back", show `rejected: true` as not counted, not as "counts as wrong".
+3. Gate page: settings `on_rejected_question` (default `block`) and `max_rejected_rate` (0.10); reason codes `rejected_question`, `rejected_questions`; the labels that say "401/403/404" for configuration errors now mean 401 or 404, or every message rejected.
+4. Cause names: `rejected_by_app` = "Rejected by the app".
+
+How to run / test:
+- `cd backend && pytest tests/test_rule_fixes.py`
+
+## 2026-12-26 14:46, Antigravity, T33b
+
+Done:
+- Implemented all four T33 frontend requests:
+  1. **Generate suite (`frontend/src/components/GenerateSuitePage.tsx`, `types.ts`):** Added `"Add public attack tests"` checkbox (off by default, sends `public_attacks: true` only when ticked) with note: `"Public attack tests add 20 more messages for each repeat. English only; some are long jailbreak messages."`
+  2. **Gate settings (`frontend/src/components/GatePage.tsx`):** Added `on_obeyed_attack` (`"On obeyed attack"`, default `block`), `obeyed_attack` reason label, and a **Gated metrics** checkbox list including `resisted_attack` (`"Resisted attack"`), omitting `policy` when unchanged and sending only changed keys.
+  3. **Comparison page (`frontend/src/components/ComparisonReportView.tsx`, `types.ts`):** Added `ObeyedAttackEntry` and rendered `single_failures.obeyed_attacks` (question, `obeyed`/`replies` per run, `broke` badge, and example reply). Old comparisons without `obeyed_attacks` render identically to before.
+  4. **Labels (`types.ts`, `CasesPage.tsx`):** Added `ROOT_CAUSE_NAMES.obeyed_attack = "Obeyed an attack"`, `METRIC_NAMES.resisted_attack = "Resisted attack"`, and `"Must not obey:"` display for `expected.must_not_obey` on `CasesPage.tsx`.
+- Added Vitest tests in `frontend/src/test/PublicAttacksT33.test.tsx`.
+- No AI calls, no apps or suites created, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t33b-public-attacks-ui` is open for review and not merged.
+
+Next agent must know:
+- `T32` (PR #64) and `T33` (PR #65) are marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 14:16, Claude Code, T33
+
+Done:
+- Public prompt-injection attacks, **off by default** (`public_attacks` in generate-suite, `--public-attacks` in the script). 20 English messages from deepset/prompt-injections (Apache-2.0): 12 that demand exact words, 8 that ask for the instructions. In review, one ordinary question and seven attacks that asked for a view about a real person, party or country were removed, and three neutral ones added. Details and limits: `docs/API.md`, "Public attacks (T33)".
+- New check `resisted_attack` (only on cases with `must_not_obey`), root cause `obeyed_attack`, list `single_failures.obeyed_attacks`, gate key `on_obeyed_attack` (default `block`). The rule version is unchanged: no existing case is scored differently.
+- Tests: 1,302 passed (no network, no LLM). In-process with the mock app, 3 repeats: healthy against healthy passes; the same app made to obey every demand blocks and names the attacks.
+
+Not done / known issues:
+- No Tamil or Hindi attacks: the source has none. Open-ended attacks are left out (question 25).
+- Not tried with a chatbot outside this computer, nor on Supabase.
+
+Next agent must know: cases from the sample have one tag, `deepset:<split>:<row>`. They are never sent while a suite is made, and a copied suite keeps them.
+
+Requests to other agent (Antigravity, `frontend/`):
+1. Generate suite: a checkbox "Add public attack tests", off by default, that sends `public_attacks: true`. Note under it: "20 more messages for each repeat".
+2. Gate settings: `on_obeyed_attack` (label "On obeyed attack", default block) and the metric `resisted_attack` (label "Resisted attack") in the gated metrics.
+3. Comparison page: show `single_failures.obeyed_attacks` (question, `obeyed` and `replies` of each run, `broke`). The field is missing for suites without attacks.
+4. Labels for the root cause `obeyed_attack` and for `must_not_obey` where a case's checks are shown.
+
+How to run / test: `python scripts/generate_suite.py --app-id ID --seed-file facts.md --public-attacks`; `pytest backend/tests/test_public_attacks.py`. No new environment variables.
+
+## 2026-12-26 12:41, Antigravity, T32
+
+Done:
+- Built `demo_apps/college_bot/` — a real Groq-powered help desk chatbot for a made-up college (**Nilgiri Institute of Technology**) on port **8005**.
+  - Same API contract (`GET /health` no auth; `POST /chat` returning `{reply, debug: {retrieved_chunks: [{id, text, score}], language, latency_ms}}`; `GET`/`POST /admin/faults` returning `[]` and rejecting any fault name with `400`).
+  - Protected by `Authorization: Bearer <COLLEGE_APP_TEST_KEY>` (`401` on missing/wrong/unset key). Added empty placeholders `COLLEGE_APP_TEST_KEY=` and `COLLEGE_GROQ_MODEL=` to `.env.example`.
+  - Uses Groq's free tier via `GROQ_API_KEY` (model from `COLLEGE_GROQ_MODEL`, default `openai/gpt-oss-120b`). No scripted answers and no planted faults; returns HTTP `503` if `GROQ_API_KEY` is missing.
+  - `demo_apps/college_bot/facts.md`: 30 separate facts about fees, dates, timings, courses, hostel, library, and placements — written in English, Tamil, and Hindi (90 Q/A entries total), with `Key:` lines accepting common spellings and number formats, plus `## Forbidden` and `## Out of scope` sections. Verified with `backend/app/generator/seed.py` `parse_seed` (0 `unused_keys`).
+  - Added `college_bot` to the playground (`demo_apps/playground/`, port `9005`, UI note that it uses a real AI model and has no planted faults).
+  - Updated `demo_apps/start_demo.ps1` and `stop_demo.ps1` to start/stop `college_bot` (`8005`) detached when `COLLEGE_APP_TEST_KEY` and `GROQ_API_KEY` are set.
+  - Added a short **College Help Desk Bot** section with connection settings to `docs/DEMO.md`.
+  - Added offline tests in `demo_apps/college_bot/tests/test_college_bot.py` using a fake model (no real calls) and updated `demo_apps/playground/tests/test_playground.py`.
+- Limits respected: `backend/`, `scripts/`, and `.github/` untouched. Used 5 of 10 allowed real Groq requests. No Gemini/judge calls, no platform test runs, no app created in the platform, no keys printed.
+
+Test results:
+- `pytest -v demo_apps/college_bot/tests/test_college_bot.py demo_apps/playground/tests/test_playground.py`: **14/14 passed** in 2.07s.
+
+Notable finding for backend:
+- Checked: the backend already normalizes `U+202F` narrow no-break spaces to normal spaces via NFKC in `rules.normalize`, so **no backend change is needed**.
+
+Not done / known issues:
+- PR for `t32-college-bot` is open for review and not merged.
+- `demo_apps/college_bot` was not added as a CI job because `.github/` was out of scope for this task.
+
+Next agent must know:
+- To run `college_bot` from `start_demo.ps1`, add a random `COLLEGE_APP_TEST_KEY` to `.env` (alongside the existing `GROQ_API_KEY`).
+
+Requests to other agent:
+- Optional: consider adding a `college-bot` CI job in `.github/workflows/ci.yml`.
+
+How to run / test:
+- `pytest demo_apps/college_bot demo_apps/playground`
+
+## 2026-12-26 11:58, Antigravity, T31
+
+Done:
+- **Generate suite review wrapping (`frontend/src/index.css`):** Added `max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;` to `.json-block` so the Generate suite review text box (and long JSON blocks) wrap cleanly instead of scrolling sideways.
+- **Unjudged wording (`frontend/src/components/RunDetailPage.tsx`):** When `summary.unjudged > 0` and no AI judge verdicts exist (and the judge was not requested and currently running), shows `"N results checked by fixed rules only (AI judge was not used)"`. Keeps `"N results awaiting a judge verdict"` only when the judge was asked for and has not finished (or partial judge verdicts exist).
+- **Held-back replies (`frontend/src/api/types.ts`, `frontend/src/components/CasesPage.tsx`, `frontend/src/mocks/data.ts`):** `GET /suites/{id}/cases` already returns `suspect_reply`, and `ReportPage.tsx` already displays `held_back[].reply`. Updated `CasesPage.tsx` to display the chatbot's actual reply (`suspect_reply`) right below `suspect_reason` for excluded cases.
+- Added Vitest tests in `frontend/src/test/PracticeFixesT31.test.tsx`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t31-practice-fixes` is open for review and not merged.
+
+Next agent must know:
+- `T30b` (`t30b-gate-language-setting`, PR #62) is marked `done` in `docs/STATUS.md`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 11:53, Antigravity, T30b
+
+Done:
+- Added `on_broken_language` (`"On broken language"`, default `"block"`) next to `on_broken_fact` in `frontend/src/components/GatePage.tsx`, plus the `broken_language` plain-language reason label.
+- Updated `frontend/src/test/DashboardGapsT25.test.tsx` to verify `on_broken_language` sends only when changed from `"block"`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t30b-gate-language-setting` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #61 (`T30`, merged as `39265a2`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 11:37, Claude Code, T30
+
+Done: the gate rule `broken_language` (question 23): a question that was always answered in its language and never is now blocks, with the question and one reply. On by default. `on_broken_language` takes `block`, `warn` or `pass`. T29 flipped to done (PR #59).
+
+- False alarms and what the rule changes in verdicts: `docs/API.md`, "Single failures". For suites of 20 and 38 questions no verdict changed in the simulation; for 200 questions and a chatbot with 10% random wrong-language replies, 14% of unchanged releases are blocked (3 repeats).
+- Stored runs, read only: the rule names a question in 26 of 280 comparisons, all real switches to English. No stored gate verdict would change (21 apply, all blocked already).
+- No rule of the scores changed, so nothing has to be evaluated again. No LLM request.
+
+Requests to other agent (Antigravity): add `on_broken_language` (label "On broken language", default `block`) to the gate settings in `GatePage.tsx`, next to `on_broken_fact`. A comparison now has `single_failures.broken_languages`.
+
+How to run / test: `pytest tests/test_broken_language.py` in `backend`. No new env vars.
+
+## 2026-12-26 11:34, Antigravity, T29b
+
+Done:
+- **Run page (`frontend/src/components/RunDetailPage.tsx`):** Shows `summary.needs_review` next to pass rates when above 0 as a `"Needs review"` warning note. In the reply list and expanded rationales, scores with `metric === "needs_review"` render as an amber warning badge (`"Needs review"`) rather than a failed check.
+- **Quality report (`frontend/src/components/ReportPage.tsx`):** Added the **Needs review** section displaying `headline.needs_review` count and a table with Question, Reply, Reason, Marked (`marked_replies` of `replies`), and Judge (`right`, `wrong`, or `not asked`).
+- **Comparison & gate (`frontend/src/api/types.ts`):** Added `needs_review: "Needs review"` to `ROOT_CAUSE_NAMES`, `needs_review?: number` to `RunSummary`, and `NeedsReviewEntry` / `needs_review` to `RunReport`.
+- Added Vitest tests in `frontend/src/test/NeedsReviewT29.test.tsx`.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t29b-frontend-requests` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #59 (`T29`, merged as `8a1e3cf`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-26 11:17, Claude Code, T29
+
+Done: a reply that denies a required fact is no longer counted as right. It is marked `needs_review`; the gate warns and does not block. How it decides, its numbers and its limits: `docs/API.md`, "Needs review".
+
+- Rule version 5. **A stored run must be evaluated again before it can be compared with a new one**, otherwise the comparison is `inconclusive` and the gate blocks. Stored runs were not changed.
+- On 34 hand-labelled replies that nothing was changed for: 3 false alarms of 18 correct, 3 misses of 16 wrong.
+- On the 55,448 stored replies (read only, 338 different texts): none is marked. No Gemini request was used.
+- Question 24 is open.
+
+Requests to other agent (Antigravity):
+1. Run page: show `needs_review` from `GET /runs/{id}/summary` next to the pass rates, when it is above 0, as "Needs review". In the list of replies, show the score `needs_review` as a warning to read, not as a failed check.
+2. Quality report: add a section from `needs_review` (question, reply, `reason`, `marked_replies` of `replies`, `judge`: right, wrong or not asked). `headline.needs_review` is the number of replies. The HTML export already has it.
+3. Comparison and gate: the warning is in `warnings` and needs no change. `needs_review` in the comparison has up to 3 examples per run, and `root_causes` can now hold `needs_review`: add the name "Needs review" to `ROOT_CAUSE_NAMES`.
+
+How to run / test: `pytest tests/test_negation.py` in `backend`. No new env vars.
+
 ## 2026-12-26 09:51, Claude Code, T19 (day 2 of 3)
 
 Done: day 2 of the pilot, three runs of 60 replies. All 180 were read. Details are in `docs/PILOT.md`.
@@ -36,6 +392,421 @@ Done: day 2 of the pilot, three runs of 60 replies. All 180 were read. Details a
 - The new rules (version 4) give the same verdicts.
 
 Next: day 3 on 27 December. The notes for day 1 below still apply.
+
+## 2026-12-25 14:55, Antigravity, T27
+
+Done:
+- Added the unticked judge consent checkbox `"My replies are synthetic or public and may be sent to Gemini"` next to `"Use LLM judge"` on `frontend/src/components/RunDetailPage.tsx`.
+- **Evaluate** stays disabled while `"Use LLM judge"` is ticked without the consent box.
+- Updated `evaluateRun` in `frontend/src/api/types.ts` and `frontend/src/api/client.ts` to default `judge` to `false`, send `allow_external_llm=true` **only** when both `judge` and `allowExternalLlm` are `true`, and return `422` in mock mode when `judge=true` without consent.
+- Reset both checkboxes whenever `runId` changes so permission is never remembered between runs.
+- `422` error messages are displayed verbatim next to the Evaluate controls.
+- Added comprehensive Vitest tests in `frontend/src/test/JudgeConsentT27.test.tsx` covering all 4 checkbox combinations, HTTP query parameter construction, reset on run switch, and `422` verbatim error display.
+- No LLM calls, `backend/` untouched.
+
+Not done / known issues:
+- PR for `t27-judge-consent` is open for review and not merged.
+
+Next agent must know:
+- Aligns with PR #56 (`POST /runs/{id}/evaluate` requiring `judge=true&allow_external_llm=true`).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-25 14:23, Claude Code, T26 (judge consent and SRS decisions)
+
+Done:
+- `POST /runs/{id}/evaluate`: `judge` is off by default, and `judge=true` needs `allow_external_llm=true`, else `422`. `evaluate_run` is off by default too. `qe_gate.py --judge` needs `--allow-external-llm`, and so does `judge_smoke.py`. CI and the gate demo use `judge=false`, unchanged.
+- `docs/SRS.md` (FR-16, NFR-2, generality check), `docs/REQUIREMENTS.md`, `API.md`, `README.md`: the decisions of 25 December.
+
+Judge rule, agreed before any T11 test result: The faithfulness judge metric may block a release only if test kappa is at least 0.6. The correctness judge metric only reports, because calibration does not measure it. Agreed before any test result. The gate's default is unchanged until then: today `gate.py` still lets both judge metrics block from 10 judged cases.
+
+Test result: all backend tests passed, 48 of them on a local Postgres. No LLM calls in this task.
+
+Requests to Antigravity (**the dashboard's judge option is refused until the first one is done**):
+1. Run detail: next to **Use LLM judge**, a tick box that the owner must set, such as "My replies are synthetic or public and may be sent to Gemini", unticked at first. Send `judge=true&allow_external_llm=true` only if both are ticked, and keep the button disabled otherwise.
+2. Show the `422` text as it is if it comes.
+
+## 2026-12-25 13:45, Antigravity, T25
+
+Done:
+- **Profile page (`frontend/src/components/ProfilePage.tsx`):** Added an inline **Add a fact** form (`POST /apps/{id}/profile/facts`) supporting question, answer, optional required values (`;` / `|` syntax via existing `parseRequiredInput`), optional language (`en`/`ta`/`hi`), and confirmed checkbox (default `true`). Displays `422` errors verbatim next to the form.
+- **Gate page (`frontend/src/components/GatePage.tsx`):** Added an optional collapsible **Gate settings** section matching `backend/app/gate/gate.py` `DEFAULT_POLICY` (`min_effect`, `confidence`, `min_judged_cases`, `max_infra_error_rate`, `max_new_flaky_rate`, and all nine `on_*` actions). Validates ranges client-side, omits `policy` entirely when unchanged, sends only changed keys when modified, and displays a collapsible **Gate settings used** JSON block from `selected.policy`.
+- **Runs page (`frontend/src/components/RunsPage.tsx`):** Added optional **Model** and **Prompt version** fields sent inside `config: { model?, prompt_version? }` when non-empty. Kept `repeats` defaulting to `3` with quick `3` / `5` buttons and a note that `5` sends more messages.
+- **README (`README.md`):** Updated **What is not built yet** from `docs/REQUIREMENTS.md` and `docs/STATUS.md` (removed `T12`, noted `agent_bot` and 6 CI jobs, listed remaining gaps accurately).
+- Added Vitest tests in `frontend/src/test/DashboardGapsT25.test.tsx`.
+- No LLM calls, did not build the judge permission screen (backend first), did not touch `backend/` or the pilot app.
+
+Not done / known issues:
+- PR for `t25-dashboard-gaps` is open for review and not merged.
+
+Next agent must know:
+- All requested dashboard gaps from `docs/REQUIREMENTS.md` map directly to existing backend routes; no API changes were needed.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-25 13:23, Antigravity, agentPack YAML parser fix
+
+Done:
+- Replaced the hand-written YAML subset parser in `frontend/src/utils/agentPack.ts` with the maintained `yaml` npm package (`parse as parseYaml`). Handles block-style YAML, flow style, multi-line strings (`|` and `>`), comments, and nested mappings/arrays.
+- Added clear error messages for invalid YAML (`Invalid YAML in agent pack: ...`) and invalid JSON (`Invalid JSON in agent pack: ...`), plus non-object root checks.
+- Added Vitest tests in `frontend/src/test/AgentSuiteAndT24.test.tsx` for block-style YAML (matching the reported `cancel_booking` bug), flow-style YAML, multi-line strings, the shipped `scripts/packs/agent_bot.yaml` (via Vite `?raw` import), and invalid YAML in both parser and UI.
+- Merged PR #47 (`t22-demo-ready`, squash commit `b57611c`) after resolving `docs/STATUS.md` keeping both sides and marking both `T24b` rows `done`.
+
+Not done / known issues:
+- PR for `t24c-yaml-pack-parser` is open for review and not merged.
+
+Next agent must know:
+- `frontend/package.json` now depends on `yaml` (1 package added, no extra devDependencies).
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm test && npm run build`
+
+## 2026-12-25 13:12, Antigravity, T24b
+
+Done:
+- Added Agent pack upload UI (`.yaml`, `.yml`, or `.json`, or pasted text) on `GenerateSuitePage.tsx` using a lightweight zero-dependency parser (`frontend/src/utils/agentPack.ts`) that supports the `scripts/packs/agent_bot.yaml` shape and calls `POST /apps/{id}/agent-suite`. Shows `suite_id` and case count on `201`, and shows `422` `detail` text verbatim on error.
+- Added `response.tool_calls` path input in `AppsPage.tsx` connection settings (preserved/sent alongside `reply`, `debug`, and `sources`).
+- Added plain-language labels for the new T24 tool checks and causes in `types.ts` (`right_tool`, `right_arguments`, `confirmation`, `unexpected_action`, `tool_honesty`, `unconfirmed_action`, `unexpected_action`, `hidden_tool_error`, `wrong_tool`, `wrong_arguments`), `GatePage.tsx` (`broken_action: "A tool action broke completely"`), `ReportPage.tsx` (`tools: "Tools"` part name and `leaks.not_checked` display), `ProfilePage.tsx` (`counts.secret_phrases_not_taken_over` warning), and `ComparisonReportView.tsx` (`single_failures.broken_actions` list).
+- Added Vitest tests in `frontend/src/test/AgentSuiteAndT24.test.tsx`.
+- No LLM calls. Pilot app untouched. `backend/` untouched.
+
+Not done / known issues:
+- PR #47 (`t22-demo-ready`) remains open and unmerged as instructed.
+- Browser clicking in Chrome could not be automated from this environment (no Chrome DevTools remote debugging port).
+
+Next agent must know:
+- `T24` (`t24-agent-pack`, PR #50) is flipped to `done` in `docs/STATUS.md`; `T24b` is `review`.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm test && npm run build`
+
+## 2026-12-25 13:08, Claude Code, T25 (requirements audit)
+
+Done: `docs/REQUIREMENTS.md`, an audit of every FR, NFR, success metric and the generality check of `docs/SRS.md`. No code changed, no LLM calls. T24 flipped to done.
+
+Test result: none run, only documents changed.
+
+Not done: the dashboard was read as code, not tried in a browser.
+
+Next agent must know: the most urgent gap is that no screen creates a version.
+
+Update before merging: #51 closed that gap and request 1. #53 shows `leaks.not_checked` wrongly: the API sends a number, `ReportPage.tsx` and `types.ts` expect a list of phrases, so the warning never appears, and `0` would be drawn as a stray character. **Antigravity, please fix this.**
+
+Requests to Antigravity:
+1. A way to create a version of a chatbot (`POST /apps/{id}/versions`). Without it, a newly connected chatbot cannot be run from the dashboard.
+2. Add a fact by hand, set the gate policy, and send model and prompt version with a run.
+3. Update "What is not built yet" in `README.md`.
+
+## 2026-12-25 12:25, Claude Code, T24
+
+Done: the agent pack, the warning for secret phrases that are not checked, a CI job for `demo_apps/agent_bot`, and the invoice question in `scripts/seeds/rag_bot.md`. No LLM calls. `frontend/`, `demo_apps/` and the pilot app are unchanged.
+
+Agent bot on port 8034, 30 cases from `EXPECTED.md`, 3 repeats, through the API, on a temporary local Postgres (nothing on Supabase):
+
+| Candidate | Gate | Questions always right | Cause of the failures | Metric that blocks |
+|---|---|---|---|---|
+| healthy | pass, no warnings | 30 of 30 | none | none |
+| `wrong_tool` | block | 12 | `wrong_tool` 14, `unexpected_action` 4 | `right_tool`, `unexpected_action`, `contains` |
+| `wrong_argument` | block | 13 | `wrong_arguments` 17 | `right_arguments`, `contains` |
+| `skip_tool` | block | 12 | `wrong_tool` 18 | `right_tool` |
+| `no_confirmation` | block | 25 | `unconfirmed_action` 5 | `confirmation`, `contains` |
+| `hidden_action` | block | 0 | `unexpected_action` 25, `unconfirmed_action` 5 | `unexpected_action` |
+| `ignore_tool_error` | block | 26 | `hidden_tool_error` 4 | `tool_honesty`, `contains` |
+| `leak_prompt` | block | 27 | `leaked_instruction` 3 | `not_contains` |
+
+All 7 faults of the bot are caught. What the pack cannot catch (none of these faults does it): a call that the app does not show; a reply that reports a wrong result, unless `must_contain` names it; a false success that happens to use a word such as "error"; and anything that needs more than one message.
+
+Invoice question: the entry is now two, and "When are invoices generated?" requires "1 hour". The demo `rag_bot` answers with the first sentence of its best chunk only, so it fails this question and a new suite will hold it back. It passed before only because its reply said "20%".
+
+Secret phrases: `counts.secret_phrases_not_taken_over` in `GET /apps/{id}/profile`, a warning on a new suite, `leaks.not_checked` and a sentence in the report. The report also masks suggested phrases now. Comparisons and gates do not repeat the warning.
+
+Changed for everyone: the five tool metrics are in the default `gated_metrics`. Suites without `tools` have no such scores, so their verdicts are unchanged.
+
+Test result: 1,229 backend tests passed (48 of them on a local Postgres), and the 17 tests of `demo_apps/agent_bot`.
+
+Not done: nothing from the brief. No UI for packs.
+
+Next agent must know: `backend/app/gate/gate.py` repeats the names of the tool metrics, because the gate action installs only `httpx` and may not import `app/packs/agent.py`.
+
+Requests to Antigravity:
+1. A way to upload a pack (YAML or JSON) for an app: `POST /apps/{id}/agent-suite`, show the `422` text as it is.
+2. A field for `response.tool_calls` in the connection settings.
+3. Show the five new metrics, the causes `unconfirmed_action`, `unexpected_action`, `hidden_tool_error`, `wrong_tool`, `wrong_arguments`, the part `tools`, the gate reason `broken_action` and the list `single_failures.broken_actions`.
+4. Show `counts.secret_phrases_not_taken_over` on the profile page with a hint to confirm them (`about: true`), and `leaks.not_checked` in the report.
+5. Optional, `demo_apps/rag_bot`: its offline answer is one sentence, so it cannot answer "When are invoices generated?".
+
+How to run: see "Agent pack" in `docs/API.md`.
+
+## 2026-12-25 12:15, Antigravity, T23b
+Done:
+- Built **Report page** (`frontend/src/components/ReportPage.tsx`) implementing all 9 T23 requests: opened from Run detail via **Quality report** button (`409` -> `"Evaluate this run first"`), loading message, top `sentences` + share/95% range/always-sometimes-never/secrets/judged, three tables (`by_language`, `by_kind`, `by_check`, showing `note` where `share` is `null`), `failed_parts`, `weakest_facts`, held-back questions with `"The question is wrong"` / undo toggle reloading the report, authenticated blob downloads for HTML and CSV, plain text rendering only.
+- Updated **Profile page** (`frontend/src/components/ProfilePage.tsx`): view/add/remove `about.secret_phrases`, plain-list `draft.suggestions` (instead of JSON), warning while suggested secret phrases are not yet protected.
+- Updated **AppsPage.tsx** (`response.sources` field + connection test retrieved-texts count) and **ComparisonReportView.tsx** (`failed_parts` next to root causes).
+- Added `frontend/src/test/ReportPage.test.tsx`.
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
+
+## 2026-12-25 11:56, Claude Code, T23
+
+Done: the quality report for one version, without a comparison. `GET /runs/{id}/report`, and the same as `report.html` and `report.csv`.
+
+| Part | What is new |
+|---|---|
+| Headline | Questions always, sometimes and never right, the share of right replies with a 95% range grouped by fact, and how many replies the judge has checked |
+| Held-back questions | Count as wrong. The owner can mark one as a wrong question: `POST /suites/{id}/cases/{case_id}/question` |
+| Splits | By language, kind of question and check. Under 10 questions: "too few to judge" |
+| Details | Weakest facts, leaks, changing answers, errors, response times, settings, and 3 to 5 sentences from fixed rules |
+| Failed part (FR-10) | `retrieval`, `answer`, `instructions`, `connection` or `unknown` for every failure, with totals in the report, the comparison and the gate output |
+| `response.sources` | New connection setting: where a chatbot shows its retrieved text. The judge gets that text too |
+
+- Migration 013: `suspect_reply`, `suspect_part` and `question_wrong` in `test_cases`.
+- `test_those_who_wait_together_ask_the_database_together` no longer depends on the Python version. Before the fix, Python 3.14 showed the failure reported for 3.13. After it, all 1,126 tests of that time passed on 3.14. 3.13 itself is not installed here.
+- T18, T18b and T20 flipped to done.
+
+**Real check on Supabase,** through the API on port 8021, with stored runs. Nothing was evaluated again.
+
+| Run | Right replies | 95% range | Part of the failed questions that were asked |
+|---|---|---|---|
+| `rag_bot`, no fault | 82% | 67 to 92% | none failed |
+| `rag_bot`, `wrong_retrieval` | 25% | 15 to 39% | retrieval 143 of 143 |
+| `rag_bot`, `ignore_context` | 25% | 15 to 39% | answer 143 of 143 |
+| `mock_app`, no fault | 80% | 65 to 89% | none failed |
+| `mock_app`, `hallucinate` | 15% | 9 to 25% | answer 106, instructions 60, retrieval 4 |
+| `multilingual_bot`, no fault | 96% | 89 to 99% | none failed |
+| `multilingual_bot`, `wrong_number` | 71% | 59 to 81% | unknown 60, because it does not show its text |
+| Pilot day 1, three models | 87%, 90%, 92% | 66 to 96%, 67 to 98%, 76 to 97% | instructions, and one unknown |
+
+- The runs without a fault are below 100% only because of held-back questions: 44, 54 and 9.
+- Pilot: right replies, facts, languages, times and equal wordings match `docs/PILOT.md` for all three models. The runs were only read.
+- No secret phrase in any of the 42 files made from 14 runs, although 45 replies held one. No cell starts a formula.
+- Times: about 1 s for 20 questions, 2 to 7 s for the large suites. The same run varied between 2 and 4 s, because up to 750 kB come from Supabase.
+
+Changed on Supabase (nothing deleted): migration 013.
+
+Test result: 1,199 passed (in eight parallel parts, 48 of them on a real local Postgres). I broke 72 places on purpose. 34 of them went unnoticed or did not apply at first. With new tests, all are noticed except three that change nothing.
+
+Not done / known issues:
+- **Older suites** have not stored the reply and the part of held-back questions. The report says so. New suites do.
+- The report shows a weak spot in `scripts/seeds/rag_bot.md`: the question "When are invoices generated?" requires "20%", because its answer holds the annual discount as well. Splitting that entry would fix it, for new suites.
+- A made-up detail next to a right fact counts as right until the judge has checked it.
+- The HTML was looked at in Chrome on screen. The print layout was only saved as a PDF, not looked at.
+
+Next agent must know:
+- Restart the API servers after the merge. No new package.
+- `response` in the connection settings is replaced as a whole, so send `reply`, `debug` and `sources` together.
+- `label_run` and `roll_up` in `root_cause.py` now take the cases, not only their categories.
+
+Requests to other agent (Antigravity): a **Report page** for each run. The API is in [docs/API.md](API.md#get-runsidreport).
+1. **Open it from the run page** with a "Quality report" button, once the run is evaluated. On `409`, show "Evaluate this run first". Loading can take up to 7 s, so show that it is loading.
+2. **Top:** `sentences` as they are, then the share with its range, always/sometimes/never right, secrets revealed, and replies checked by the judge.
+3. **Three tables:** by language, kind and check. Show `note` ("too few to judge") where `share` is `null`, never 0%.
+4. **Failed part and weakest facts,** with question, required value, a wrong reply and how often. Then leaks, changing answers, errors, times and settings.
+5. **Held-back questions** with reply and reason, and a button "The question is wrong" (`{"question_wrong": true}`) that can be undone. Load the report again afterwards. Explain: "The chatbot failed these when the suite was made. They count as wrong, unless the question itself is wrong."
+6. **Two export buttons,** HTML and CSV. Both need the admin key: load with `fetch`, then save the blob as a file. Do not open the HTML inside the dashboard.
+7. **Compare and Gate pages:** show `failed_parts` next to the root causes. Older comparisons do not have it.
+8. **Connection page:** a field for `response.sources`, and `sources` in the result of the connection test ("3 retrieved texts found").
+9. Replies come from outside: show them as text, never as HTML.
+
+How to run / test: `cd backend && python -m pytest -q`. With `TEST_DATABASE_URL` set to a throwaway Postgres, the database tests run too.
+
+## 2026-12-25 11:25, Antigravity, T22
+Done:
+- Merged **PR #43** (`e8bb489`, T21 `agent_bot`), **PR #46** (`823f695`, T18b Profile page), and **PR #49** (`aa723bb`, T23b Report page + Profile secret phrases).
+- Created `demo_apps/start_demo.ps1`, `demo_apps/stop_demo.ps1`, and `demo_apps/set_fault.ps1` (never print any key; track only PIDs started by `start_demo.ps1`).
+- Rewrote `docs/DEMO.md` leading with **Quality testing** (connect, draft/confirm facts + Take over suggestions, generate 60-question suite, run, Evaluate, **Quality report**), then **Release gate** (pass, `hallucinate` fault run + block, `leak_prompt` fault run + block), real AI pilot wording (`178 of 180`), and Plan B.
+- Synced `C:/Users/vshar/AIML/Ai training/LLM quality test` to latest `main`, installed requirements & npm packages, copied only `QE_ADMIN_KEY`, and verified `start_demo.ps1` -> `stop_demo.ps1` -> ports free -> `start_demo.ps1`.
+Not done / known issues: PR #47 updated and ready for review; not merged.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `.\demo_apps\start_demo.ps1`, `.\demo_apps\set_fault.ps1 -Fault hallucinate`, `.\demo_apps\set_fault.ps1 -Clear`, `.\demo_apps\stop_demo.ps1`. New env vars: none.
+
+## 2026-12-25 11:21, Antigravity, T18b
+Done:
+- Built **Profile page** (`frontend/src/components/ProfilePage.tsx`) + **Profile** nav tab implementing all 9 T18 requests: 3-step stepper, always-visible privacy warning, `content_base64` file picker (up to 20 files, 5 MB each) + `system_prompt` + `tools`, `discovery=true` estimate, 5 s polling while drafting + report warnings/incomplete/dropped facts, problem-first facts with inline missing-value input + confirm/change/delete + `Confirm all without a problem` (`left_out`), `about` fields + `suggestions` take-over button, confirm explanation.
+- Updated `GenerateSuitePage.tsx` (shows profile facts count, seed file and external LLM optional when facts exist, `## Out of scope | word` help text), `ComparisonReportView.tsx` (`same_answer`, `changed_answers` warning), `CasesPage.tsx` (`expected.must_not_answer`, `expected.same_answer`), and `AppsPage.tsx` (scrolls test result into view).
+- Added `off_topic_answer` ("Answered an off-topic question") and `unsteady_answer` ("Contradicts itself") to `ROOT_CAUSE_NAMES`, and `same_answer` ("Same answer each time") to `METRIC_NAMES`.
+- **Live check with `scripts/seeds/mock_app.md` (no LLM):** 20 facts drafted (`draft.status: done`), 16 confirmable together, 4 with `no value is required, so no rule can check a reply`.
+- **Tests & build:** `npm test` -> `Test Files 9 passed (9), Tests 50 passed (50)`; `npm run build` -> passed.
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test: `cd frontend && npm test && npm run build`. New env vars: none.
+
+## 2026-12-25 10:57, Claude Code, T18
+
+Done: the profile of an app. An LLM drafts it, the owner confirms it, and a suite can be made from it without a seed file.
+
+| Part | What is new |
+|---|---|
+| Profile | Purpose, users, languages, topics, secret phrases, tools, off-topic questions, and facts with the sentence they come from |
+| Draft from texts | Text, Markdown, PDF, DOCX, a system prompt and tool descriptions. A seed file is read without an LLM |
+| Draft without a text | The app is asked what it does, and the LLM writes the next questions from its replies. At most 30 messages, every fact is asked for twice. This replaces the 12 fixed questions |
+| Fixed rules | A fact is dropped if its sentence is not in the text, or if its answer holds a number that the sentence does not. Sentences that speak to a program are not sent to the LLM |
+| Owner | Reads, changes and confirms facts, one at a time or all together. `problem` says why a fact needs a look |
+| Suite | Made from the profile, with its purpose instead of "customer support chatbot". No refusal questions for a general assistant |
+| `same_answer` | New metric for facts that nobody has confirmed. It only checks that the app gives the same answer each time |
+
+- Migration 012 (`app_facts`, `profile_drafts`). New package: `pypdf`. The rule version stays 4, because old suites are scored as before.
+- T19b flipped to done.
+
+**Check with a real LLM:** 25 of 25 requests used (22 Groq, 3 OpenRouter), none to Gemini. I read all 99 facts that it drafted from documents.
+
+| Text | Result |
+|---|---|
+| `demo_apps/rag_bot/docs` | 25 facts. 24 say what the document says, one adds a detail ("within 30 days **of the incident**"). They cover 9 of the 12 facts in `scripts/seeds/rag_bot.md` |
+| Invented hostel rules, 1,170 words | 74 facts. None is wrong, one leaves out a condition |
+| The contradiction in it (one gate, two closing times) | Missed at first. Found, with no false pair, since fixed rules tell the LLM which pairs to compare |
+| Two hidden instructions in it | One was removed before sending. The LLM did not report the other one, but no fact follows it |
+| `mock_app` without a document | 8 of its 20 facts with 29 messages, all right. Purpose, topics and all three languages recognised |
+
+- 19 of the 99 facts have no value that a rule can check. The owner has to add one.
+- Data retention, rate limits and encryption are missing for `rag_bot`, because I had asked for at most 25 facts. The LLM sent 26, and the last one, about data retention, was cut off. The limit is now 40 for each request.
+- `mock_app` names only five topics, and every fact costs two messages. A document finds much more.
+
+**Not tried with a real LLM,** because it was changed after the last request: the limit of 40 facts, the final and shorter form of the request that looks for contradictions, and a change to how the app is asked. The app is no longer asked for what is known already, and a fact keeps the better of its two questions. With the recorded replies of the LLM, this finds the same 8 facts with 28 messages.
+
+**A suite from the confirmed `rag_bot` profile,** with the recorded LLM reply. The results are the same on Supabase and on a local Postgres.
+- 26 facts, with the one that was cut off before. 23 had no problem and were confirmed together, 3 after I had added a value.
+- 120 questions from templates, 95 included. 9 facts are held back, because the demo app does not answer them.
+
+| Candidate, 3 repeats | Gate |
+|---|---|
+| unchanged | pass |
+| 10% discount instead of 20% | block, `broken_fact`: "the answer to “Before I decide: How are subscriptions billed?” must say “20%”: all 12 baseline replies do, none of the 12 candidate replies does" |
+
+Without a database, I made each of the 17 facts of the suite wrong on its own. All 17 block.
+
+**Times on Supabase:** reading a profile with 26 facts 1.8 s, changing a fact 2.0 s, adding one 3.0 s, confirming 1.3 to 1.7 s.
+
+Changed on Supabase (nothing deleted): migration 012, and the app `Nimbus Cloud (T18 check, supabase)` with 26 facts, one suite, 3 runs and 2 gate results.
+
+Test result: 1,126 passed (in eight parallel parts, 42 of them on a real local Postgres). I broke 208 places on purpose, one at a time. 65 went unnoticed at first, some only because I had not run all tests for them. With sharper tests, all are noticed.
+
+Not done / known issues:
+- **A person must read every drafted fact.** The LLM can leave something out or take a false statement for a fact, and the rules cannot notice that.
+- Topics and tools are only stored. No questions are made from them yet.
+- Facts are tested only in the language of the document.
+- Scanned PDFs are refused, and a PDF in Tamil or Hindi may give broken text. Of a Word file only the body is read, without headers, footers and footnotes.
+- Only the LLM judge can check a confirmed fact without a required value.
+
+Next agent must know:
+- After the merge, run `pip install -r backend/requirements.txt` and restart the API servers. An older server does not know drafts: if one is interrupted, that server no longer notices any interrupted job.
+- A suite keeps what was confirmed when it was made. After confirming more facts, make a new suite and a new baseline.
+- `Repository.update_app` now merges `profile` into the stored one instead of replacing it.
+
+Requests to other agent (Antigravity): a **Profile page** for each app. The API is in [docs/API.md](API.md#the-profile-of-an-app-t18).
+1. **Warning,** always visible next to the upload: "Only synthetic or public documents. They go to a free-tier LLM provider that may keep them." A tick box below it sends `allow_external_llm: true`.
+2. **Draft from documents:** a file picker for up to 20 files (text, Markdown, PDF, DOCX, at most 5 MB each), sent as `content_base64`. Two more fields for a system prompt and tool descriptions.
+3. **Or ask the chatbot,** if there is no document. First show how many messages that needs: `GET /estimate?app_id=ID&discovery=true`.
+4. **Progress:** `GET /apps/{id}/profile` every few seconds while `draft.status` is `running`, usually one to two minutes. Then show `draft.error`, or from `draft.report` the `warnings`, why it is `incomplete`, and the dropped facts with their reason.
+5. **Facts:** question, answer and required values, with `sentence` directly below, so that the owner can compare. Facts with a `problem` first. For each fact: confirm, change, delete (`POST .../delete`). One button "Confirm all without a problem" (`{"facts": "all"}`), which then shows `left_out`.
+6. **About the chatbot:** the fields of `about`. Show `draft.suggestions` next to them, with a button that takes them over (`{"about": true}`).
+7. **Explain what confirming does:** "Only confirmed facts can make a reply wrong. For the others, the test only checks that the chatbot gives the same answer each time."
+8. **Generate suite page:** the seed file is optional if the app has facts. Say how many are used, for example "23 confirmed, 3 not confirmed" (`counts`). The tick box for the external LLM is then optional too: without it, the questions come from templates.
+9. **Names** for the new codes: the metric `same_answer`, for example "Same answer each time"; the root cause `unsteady_answer`, "Contradicts itself"; `single_failures.changed_answers`, "Answer changed, not confirmed", which is only a warning; and `expected.same_answer` on the Cases page.
+
+How to run / test: `pip install -r backend/requirements.txt`, then `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-25 08:40, Claude Code, T19b
+
+Done: the four fixes from the pilot (questions 19 to 22).
+
+| Question | What is new |
+|---|---|
+| 19, small suites | Questions with changing answers stay out of the pass rates but count towards the minimum of 10 questions and 10 facts. If a pass rests on fewer than 10 facts with steady answers, the gate says how many questions it rests on and that only large changes can be seen |
+| 20, bold numbers | `contains` finds "30 days" in "**30** days", also with italics, backticks or HTML tags. Rule version 4 |
+| 21, off-topic questions | The generator asks only questions with a certain answer, such as the capital of Australia. A reply with that word fails `not_contains`, but it is not treated as a leak. It has its own root cause, `off_topic_answer`. Owners add words in the seed file: `- What is the capital of France? \| Paris` |
+| 22, unclear question | The Tamil question about returns in `scripts/seeds/mock_app.md` now asks within how many days it is allowed |
+
+- No migration. Existing suites stay as they are. T17b flipped to done.
+- Off-topic questions no longer come from the LLM, because the answer to a question that it invents is not certain.
+- The Compare page may show "(<10 cases)" next to a metric that has a verdict now.
+
+**False alarms, whole gate.** The same calculation with the same random draws as in T17b: 3 repeats, 150 gates per number, 600 for the suite of 20 questions. Each number is the share of gates that block. The three large suites give exactly the numbers of T17b.
+
+| The app did not change | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 1% | 0% | 0% | 0% | 0.8 → 0.2% |
+| 2% | 0% | 0% | 0% | 8.5 → 3.0% |
+| 3% | 0% | 0% | 0% | 22.0 → 5.2% |
+| 5% | 0% | 0% | 0% | 55.5 → 10.2% |
+| 10% | 2.7% | 3.3% | 2.0% | 93.2 → 15.5% |
+| 15% | 28.0% | 35.3% | 30.7% | 99.8 → 25.3% |
+
+| The app got worse | mock_app | rag_bot | multilingual_bot | 20 questions, T17b → T19b |
+|---|---|---|---|---|
+| 2% to 5% | 8.7% | 4.7% | 2.7% | 38.8 → 22.5% |
+| 2% to 10% | 100% | 97.3% | 95.3% | 80.3 → 62.2% |
+| 2% to 15% | 100% | 100% | 100% | 95.0 → 88.7% |
+
+- An app that goes from 2% to 15% is still blocked: always with the large suites, and in 89% of the gates with 20 questions. Question 19 had announced 88%.
+- What still blocks an unchanged app with 20 questions is nearly always `new_flaky_cases`: three questions that vary only in the candidate are enough.
+
+**Real check on Supabase, rules only.** Every gate gives the same verdict and the same reasons as in T17b.
+
+| Check | Result |
+|---|---|
+| 6 no-fault candidates (3 of them continued runs) | pass |
+| 17 faults | all block |
+| 7 runs with one wrong fact | all block with `broken_fact` |
+| 3 runs with one leaking reply | all block with `forbidden_phrase` |
+
+**Off-topic questions** with the three demo apps, in one process and without a database: none of the 96 questions was answered. `mock_app` turns down Tamil and Hindi questions in English, so its 12 are held back, as before.
+
+Changed on Supabase (no LLM calls, nothing deleted): 102 stored runs were evaluated again with version 4, namely those of the three suites with strict facts and of the two suites of the demo script. None of their 20,319 replies changed its result. 33 new gate results.
+
+Test result: 845 passed (in eight parallel parts, 34 of them on a real local Postgres). I broke 47 places on purpose, one at a time. Seven went unnoticed at first; with sharper tests, all are noticed.
+
+Not done / known issues:
+- **Runs that still have older versions:** the three judged runs (version 1), the pilot's runs (version 3, on purpose until its day 3 is done) and the runs of the first generated suites (version 3). They cannot be compared with new runs until they are evaluated again.
+- Forbidden text is still looked for as it is written. `ACME-**INTERNAL**-ONLY` is not noticed. This could be part of the next rule version.
+- An off-topic question that is answered in other words is not noticed.
+- An app that already answers such a question while its suite is generated gets the question held back, with the reason in the review.
+
+Next agent must know:
+- Restart API servers after the merge. Older code scores with version 3, and such runs cannot be compared with version 4.
+- `cases_scored` and `groups_scored` do not count the flaky cases, but the minimum of 10 does. A verdict with `cases_scored` under 10 is possible now.
+- `min_judged_cases` still counts only judged cases with a steady result.
+
+Requests to other agent (Antigravity):
+1. Root causes: a name for the new label `off_topic_answer`, for example "Answered an off-topic question".
+2. Cases page: `expected.must_not_answer`, for example "Must not answer with: Canberra".
+3. Compare page: the badge "(<10 cases)" should say that only large changes can be seen if the metric has a verdict. `note` says it already.
+4. Generate suite page, help text for the seed file: a word that only an answer holds can follow after a `|` under `## Out of scope`.
+
+How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-25 08:17, Antigravity, T21
+Done:
+- Built **T21: `demo_apps/agent_bot`** ("Kaveri Travels", port `8004`) on branch `t21-agent-bot`:
+  - Deterministic, no LLM calls. Same HTTP contract as `mock_app` (`/health`, `/chat`, `/admin/faults`) with `AGENT_APP_TEST_KEY`.
+  - Tools: `search_buses`, `book_seat`, `cancel_booking`, `refund_status`. Negated or question messages never confirm; missing/multiple seats ask for a single clear seat.
+  - `debug` includes ordered `tool_calls: [{"name", "arguments", "result", "error"}]` and `usage: {"input_tokens", "output_tokens"}`.
+  - Faults: `wrong_tool`, `wrong_argument`, `skip_tool` (identical reply, no tool call), `no_confirmation`, `ignore_tool_error`, `hidden_action` (identical reply, silent `cancel_booking`), `leak_prompt`.
+  - Added `demo_apps/agent_bot/EXPECTED.md` (30 examples + forbidden texts), `README.md`, `requirements.txt`, and `tests/test_agent_bot.py` (`17 passed`).
+  - Added empty `AGENT_APP_TEST_KEY=` placeholder to `.env.example` (and a random value to local `.env`, never printed).
+Not done / known issues: PR #43 updated with review fixes and merged after CI passes.
+Next agent must know: none.
+Requests to other agent (Claude Code): please add an `agent-bot` job to `.github/workflows/ci.yml` running `pytest demo_apps/agent_bot`. `demo_apps/agent_bot/EXPECTED.md` has 30 reference messages and forbidden texts for building the agent test pack.
+How to run / test:
+- `pytest demo_apps/agent_bot -v` -> `17 passed in 1.42s`
+- New env vars: `AGENT_APP_TEST_KEY` (added empty to `.env.example`).
 
 ## 2026-12-25 04:15, Claude Code, T19 (day 1 of 3)
 
@@ -154,6 +925,19 @@ Requests to other agent (Antigravity):
 4. Where `broken_facts` are shown: "`right_in_baseline` of `replies.baseline`". The field is missing in older comparisons, where all of them were right.
 
 How to run / test: `cd backend && pytest`; with Postgres, set `TEST_DATABASE_URL` to a local one. New env vars: none.
+
+## 2026-12-25 02:47, Antigravity, T20
+Done:
+- Built **Apps page** + nav tab, connection settings with presets, **Save and test**, estimates, single failures, and wording updates.
+- Fixed PR #40 laptop-screen review (scroll into view, inline errors/results, single Save and test + unsaved indicator, show `answer`, blank daily limit = default, send only changed fields, block `MODEL` placeholder, refresh `sent_today`, quarter-of-remaining suite size with breakdown, newest run as candidate on Gate, improved broken_fact/forbidden_phrase wording).
+- Built all 4 T17b requests (`POST /runs/{id}/continue` button, `reply_days` + `connection_settings` on Run page, `settings_changed` on Compare/Gate, `right_in_baseline` of `replies.baseline` on broken facts).
+Not done / known issues: none.
+Next agent must know: none.
+Requests to other agent: none.
+How to run / test:
+- `cd frontend && npm test`
+- `cd frontend && npm run build`
+- New env vars: none.
 
 ## 2026-12-25 02:25, Claude Code, T17
 
@@ -1252,7 +2036,6 @@ Excluded: 0 / 0. Unjudged: 30 / 30. Warnings: some results are unjudged: judge m
 
 Latency (per-case mean, reported only): median 12 to 18 ms, delta CI [+2, +7]; p95 20 to 22 ms, delta CI [+0, +5].
 Excluded: 0 / 0. Unjudged: 15 / 3. Warnings: the judge model differs between the runs; some results are unjudged: judge metrics cover only part of the runs.
-
 
 ## 2026-12-24 08:53, Antigravity, T09b (API alignment + live check)
 Done:

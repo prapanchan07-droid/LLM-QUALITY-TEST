@@ -17,7 +17,9 @@ import { StatusBadge } from "./StatusBadge";
 interface RunDetailPageProps {
   client: ApiClient;
   runId: string;
+  operator?: boolean;
   onBack: () => void;
+  onOpenReport?: () => void;
 }
 
 type ResultFilter = "all" | "failed" | "errors" | "ok";
@@ -29,7 +31,13 @@ function formatPct(rate: number | null): string {
   return `${Math.round(rate * 100)}%`;
 }
 
-export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
+export function RunDetailPage({
+  client,
+  runId,
+  operator = true,
+  onBack,
+  onOpenReport,
+}: RunDetailPageProps) {
   const [run, setRun] = useState<Run | null>(null);
   const [results, setResults] = useState<RunResult[]>([]);
   const [scores, setScores] = useState<ScoreRow[]>([]);
@@ -37,7 +45,18 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [continuing, setContinuing] = useState(false);
+  const [continueMessage, setContinueMessage] = useState<string | null>(null);
+  const [continueError, setContinueError] = useState<string | null>(null);
   const [useJudge, setUseJudge] = useState(false);
+  const [allowExternalLlm, setAllowExternalLlm] = useState(false);
+  const [judgeRequested, setJudgeRequested] = useState(false);
+
+  useEffect(() => {
+    setUseJudge(false);
+    setAllowExternalLlm(false);
+    setJudgeRequested(false);
+  }, [runId]);
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
   >({});
@@ -155,7 +174,14 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
-      const resp = await client.evaluateRun(runId, { judge: useJudge });
+      const withJudge = operator && useJudge && allowExternalLlm;
+      setJudgeRequested(withJudge);
+      const resp = await client.evaluateRun(
+        runId,
+        withJudge
+          ? { judge: true, allowExternalLlm: true }
+          : { judge: false }
+      );
       setEvaluateMessage(
         `Evaluation queued for ${resp.id} (${
           resp.judge ? "with LLM judge" : "rules only"
@@ -169,12 +195,32 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
     }
   }
 
+  async function handleContinue() {
+    setContinuing(true);
+    setContinueMessage(null);
+    setContinueError(null);
+    try {
+      const resp = await client.continueRun(runId);
+      setContinueMessage(
+        `Continuing run (${resp.missing} missing question${
+          resp.missing === 1 ? "" : "s"
+        } queued). Evaluate the run again once it finishes.`
+      );
+      await loadRunData(() => true);
+    } catch (err: unknown) {
+      setContinueError(formatApiError(err, "Failed to continue run"));
+    } finally {
+      setContinuing(false);
+    }
+  }
+
   function toggleRow(id: string) {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }
 
   const metricEntries = summary ? Object.entries(summary.metrics) : [];
   const isIncomplete = Boolean(run?.incomplete || summary?.incomplete);
+  const isFinished = run?.status === "completed" || run?.status === "failed";
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -206,6 +252,27 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               Run failed: {run.error}
             </p>
           )}
+          {run && run.reply_days && run.reply_days.length > 1 && (
+            <p className="muted small-note" data-testid="reply-days-note">
+              <strong>Reply days (UTC):</strong> {run.reply_days.join(", ")}
+            </p>
+          )}
+          {run && run.connection_settings !== undefined && (
+            <details
+              className="small-note"
+              data-testid="run-connection-settings"
+              style={{ marginTop: "0.25rem" }}
+            >
+              <summary>Connection settings used</summary>
+              {run.connection_settings === null ? (
+                <p className="muted">not known (run from before T17b)</p>
+              ) : (
+                <pre className="json-block">
+                  {JSON.stringify(run.connection_settings, null, 2)}
+                </pre>
+              )}
+            </details>
+          )}
         </div>
         <div className="header-actions">
           {run && (
@@ -230,30 +297,87 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
               </span>
             </div>
           )}
-          <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={useJudge}
-              onChange={(e) => setUseJudge(e.target.checked)}
-            />
-            <span>Use LLM judge</span>
-            <span
-              className="judge-quota-note"
-              data-testid="judge-quota-note"
+          {run && isIncomplete && isFinished && (
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={continuing || loading}
+              onClick={handleContinue}
             >
-              (uses limited daily Gemini quota)
-            </span>
-          </label>
+              {continuing ? "Continuing…" : "Continue"}
+            </button>
+          )}
+          {onOpenReport && summary?.evaluated && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onOpenReport}
+            >
+              Quality report
+            </button>
+          )}
+          {operator && (
+            <>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={useJudge}
+                  onChange={(e) => setUseJudge(e.target.checked)}
+                />
+                <span>Use LLM judge</span>
+                <span
+                  className="judge-quota-note"
+                  data-testid="judge-quota-note"
+                >
+                  (uses limited daily Gemini quota)
+                </span>
+              </label>
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={allowExternalLlm}
+                  onChange={(e) => setAllowExternalLlm(e.target.checked)}
+                />
+                <span>
+                  My replies are synthetic or public and may be sent to Gemini
+                </span>
+              </label>
+            </>
+          )}
           <button
             type="button"
             className="btn-primary"
-            disabled={evaluating || loading}
+            disabled={
+              evaluating ||
+              loading ||
+              (operator && useJudge && !allowExternalLlm)
+            }
             onClick={handleEvaluate}
           >
             {evaluating ? "Evaluating…" : "Evaluate"}
           </button>
         </div>
       </div>
+
+      {continueMessage && (
+        <div
+          className="state-box state-info"
+          role="status"
+          data-testid="continue-message"
+        >
+          {continueMessage}
+        </div>
+      )}
+
+      {continueError && (
+        <div
+          className="state-box state-error"
+          role="alert"
+          data-testid="continue-error"
+        >
+          {continueError}
+        </div>
+      )}
 
       {evaluateMessage && (
         <div className="state-box state-info" role="status">
@@ -263,9 +387,7 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
 
       {evaluateError && (
         <div className="state-box state-error" role="alert">
-          {evaluateError === "Enter the admin key"
-            ? evaluateError
-            : `Error starting evaluation: ${evaluateError}`}
+          {evaluateError}
         </div>
       )}
 
@@ -363,9 +485,29 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                 </p>
               )}
 
-              {summary.unjudged > 0 && (
-                <p className="muted" data-testid="unjudged-note">
-                  {summary.unjudged} results awaiting a judge verdict
+              {summary.unjudged > 0 && (() => {
+                const hasJudgeScores = scores.some((s) => s.judge !== "rule");
+                const awaitingJudge =
+                  hasJudgeScores ||
+                  (judgeRequested && summary.evaluation_status === "running");
+                return (
+                  <p className="muted" data-testid="unjudged-note">
+                    {awaitingJudge
+                      ? `${summary.unjudged} results awaiting a judge verdict`
+                      : `${summary.unjudged} results checked by fixed rules only (AI judge was not used)`}
+                  </p>
+                );
+              })()}
+
+              {(summary.needs_review ?? 0) > 0 && (
+                <p
+                  className="text-warn"
+                  data-testid="needs-review-note"
+                  role="status"
+                >
+                  <span className="badge badge-incomplete">Needs review</span>{" "}
+                  <strong>{summary.needs_review}</strong> reply/replies may deny
+                  a required fact — please read them below.
                 </p>
               )}
 
@@ -486,21 +628,34 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                               {itemScores.length === 0 ? (
                                 <span className="muted">—</span>
                               ) : (
-                                itemScores.map((s) => (
-                                  <span
-                                    key={`${res.id}-${s.metric}`}
-                                    className={`badge ${
-                                      s.passed
-                                        ? "badge-completed"
-                                        : "badge-failed"
-                                    }`}
-                                    title={`${s.metric}: ${
-                                      s.passed ? "pass" : "fail"
-                                    }`}
-                                  >
-                                    {s.metric}: {s.passed ? "pass" : "fail"}
-                                  </span>
-                                ))
+                                itemScores.map((s) => {
+                                  const isReview = s.metric === "needs_review";
+                                  return (
+                                    <span
+                                      key={`${res.id}-${s.metric}`}
+                                      className={`badge ${
+                                        isReview
+                                          ? "badge-incomplete"
+                                          : s.passed
+                                          ? "badge-completed"
+                                          : "badge-failed"
+                                      }`}
+                                      title={
+                                        isReview
+                                          ? "Needs review: read this reply"
+                                          : `${s.metric}: ${
+                                              s.passed ? "pass" : "fail"
+                                            }`
+                                      }
+                                    >
+                                      {isReview
+                                        ? "Needs review"
+                                        : `${s.metric}: ${
+                                            s.passed ? "pass" : "fail"
+                                          }`}
+                                    </span>
+                                  );
+                                })
                               )}
                             </div>
                           </td>
@@ -533,25 +688,34 @@ export function RunDetailPage({ client, runId, onBack }: RunDetailPageProps) {
                                   <div className="detail-block">
                                     <strong>Metric Rationales</strong>
                                     <ul className="rationale-list">
-                                      {itemScores.map((s) => (
-                                        <li key={`rat-${res.id}-${s.metric}`}>
-                                          <span
-                                            className={`badge ${
-                                              s.passed
-                                                ? "badge-completed"
-                                                : "badge-failed"
-                                            }`}
-                                          >
-                                            {s.metric}:{" "}
-                                            {s.passed ? "pass" : "fail"}
-                                          </span>{" "}
+                                      {itemScores.map((s) => {
+                                        const isReview =
+                                          s.metric === "needs_review";
+                                        return (
+                                          <li key={`rat-${res.id}-${s.metric}`}>
+                                            <span
+                                              className={`badge ${
+                                                isReview
+                                                  ? "badge-incomplete"
+                                                  : s.passed
+                                                  ? "badge-completed"
+                                                  : "badge-failed"
+                                              }`}
+                                            >
+                                              {isReview
+                                                ? "Needs review"
+                                                : `${s.metric}: ${
+                                                    s.passed ? "pass" : "fail"
+                                                  }`}
+                                            </span>{" "}
                                           <span className="mono muted">
                                             ({s.judge}, value:{" "}
                                             {s.value ?? "null"})
                                           </span>{" "}
                                           <span>{s.rationale}</span>
                                         </li>
-                                      ))}
+                                        );
+                                      })}
                                     </ul>
                                   </div>
                                 )}

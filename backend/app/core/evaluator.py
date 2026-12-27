@@ -3,14 +3,17 @@
 import logging
 from dataclasses import asdict
 
+from app.adapters.http_chat import response_path, sources_in
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
+from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import Score, check, classify_error
+from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, Score, check, classify_error, nothing_answered, same_answer
+from app.packs.agent import check_tools, tool_calls
 
-UNSCORED = ("config_error", "infra_error")
+UNSCORED = ("config_error", "infra_error", "rejected")
 JUDGE_METRICS = ("correctness", "faithfulness")
 
 logger = logging.getLogger(__name__)
@@ -24,13 +27,16 @@ def _ordered_results(repo: Repository, run_id: str) -> list[dict]:
     )
 
 
-def judge_item(result: dict, case: dict) -> JudgeItem | None:
-    """The judge's input, or None if this case has nothing for it to decide."""
+def judge_item(result: dict, case: dict, sources: str | None = None) -> JudgeItem | None:
+    """The judge's input, or None if this case has nothing for it to decide.
+    `sources`: where the retrieved text is, if the owner has set it."""
     behaviour = (case.get("expected") or {}).get("behaviour")
     if not behaviour:
         return None
     response = result["response"] or {}
-    chunks = (response.get("debug") or {}).get("retrieved_chunks") or []
+    chunks, _ = sources_in(response, sources)
+    if sources:
+        chunks = source_texts(chunks)
     return JudgeItem(
         key=str(result["id"]),
         question=str(case["input"].get("message", "")),
@@ -40,16 +46,20 @@ def judge_item(result: dict, case: dict) -> JudgeItem | None:
     )
 
 
-def score_rules(result: dict, case: dict) -> list[Score]:
+def score_rules(result: dict, case: dict, calls: list[dict] | None = None,
+                shown: bool = True) -> list[Score]:
+    """`calls` and `shown`: the tool calls of the reply, for a case with expected
+    ones (app/packs/agent.py)."""
     kind = classify_error(result["error"])
     if kind in UNSCORED:
         return []
-    if kind == "timeout":
+    if kind in AGAINST_APP:
         return [Score("availability", False, result["error"])]
     reply = (result["response"] or {}).get("text", "")
     return [
         Score("availability", True, "the app answered"),
         *check(case.get("expected"), reply, result["latency_ms"]),
+        *check_tools(case.get("expected") or {}, reply or "", calls, shown),
     ]
 
 
@@ -57,10 +67,12 @@ def evaluate_run(
     repo: Repository,
     run_id: str,
     client: LLMClient | None = None,
-    use_judge: bool = True,
+    use_judge: bool = False,
     variant: str | None = None,
 ) -> int:
     """Score every result and replace the run's scores. Returns the row count.
+
+    `use_judge` sends replies to an external LLM: only with the owner's permission.
 
     Progress is recorded on the run. Only the exception type is stored or
     logged, because a message could hold a URL or a key.
@@ -93,6 +105,12 @@ def evaluate_in_background(repo: Repository, run_id: str, **kwargs) -> None:
         logger.debug("background evaluation of %s ended with %s", run_id, type(exc).__name__)
 
 
+def _response_path(repo: Repository, run: dict, part: str) -> str | None:
+    version = repo.get_version(run.get("app_version_id")) or {}
+    app = repo.get_app(version.get("app_id")) or {}
+    return response_path(part, run.get("connection_settings"), (app.get("profile") or {}).get("http"))
+
+
 def _score_run(
     repo: Repository,
     run: dict,
@@ -102,18 +120,41 @@ def _score_run(
 ) -> int:
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"])}
+    sources = _response_path(repo, run, "sources") if use_judge else None
 
     scores: dict[str, list[Score]] = {}
     pending: list[JudgeItem] = []
-    for result in _ordered_results(repo, run_id):
+    flagged: set[str] = set()  # results that need review
+    compared: dict[str, dict[str, str]] = {}  # {case: {result: reply}}, for facts that nobody confirmed
+    results = _ordered_results(repo, run_id)
+    calls = {}
+    if any("tools" in (c.get("expected") or {}) for c in cases.values()):
+        path = _response_path(repo, run, "tool_calls")
+        calls = {str(r["id"]): tool_calls(r["response"], path) for r in results}
+    # An app that shows no calls in any reply does not report them there.
+    shown = any(found is not None for found in calls.values())
+    for result in results:
         case = cases[str(result["test_case_id"])]
-        rule_scores = score_rules(result, case)
+        rule_scores = score_rules(result, case, calls.get(str(result["id"])), shown)
         scores[str(result["id"])] = rule_scores
         answered = classify_error(result["error"]) is None
-        if answered and all(s.passed for s in rule_scores):
-            item = judge_item(result, case)
+        if answered and (case.get("expected") or {}).get("same_answer"):
+            compared.setdefault(str(case["id"]), {})[str(result["id"])] = (result["response"] or {}).get("text", "")
+        if answered and all(s.passed for s in rule_scores if s.metric != NEEDS_REVIEW):
+            item = judge_item(result, case, sources)
             if item:
                 pending.append(item)
+                if any(s.metric == NEEDS_REVIEW for s in rule_scores):
+                    flagged.add(item.key)
+
+    for case_id, replies in compared.items():
+        same = same_answer(cases[case_id]["expected"]["same_answer"], list(replies.values()))
+        for result_id, score in zip(replies, same):
+            scores[result_id].append(score)
+
+    # The judge stops when the quota is used up, so what a person would have to
+    # read goes first.
+    pending.sort(key=lambda item: item.key not in flagged)
 
     if use_judge and pending:
         if client is None:
@@ -151,26 +192,36 @@ def summarize(repo: Repository, run_id: str) -> dict:
 
 def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     """The summary from data already read. A result passes overall when all of
-    its scores pass. `unjudged` results passed the rules but have no verdict."""
+    its scores pass. `unjudged` results passed the rules but have no verdict.
+    `needs_review` counts the replies that hold a required fact only in a
+    sentence that says no: they do not count as passing `contains`."""
     cases = {str(c["id"]): c for c in suite_cases}
     by_result: dict[str, list[dict]] = {}
     by_metric: dict[str, list[bool]] = {}
-    excluded = dict.fromkeys(UNSCORED, 0)
-    unjudged = unscored = 0
+    # "rejected" is listed only when there is one, so that other summaries stay as they were.
+    excluded = dict.fromkeys(UNSCORED[:2], 0)
+    all_rejected = nothing_answered([result["error"] for result in results])
+    unjudged = unscored = needs_review = 0
     for result in results:
         own = result["scores"]
         if own:
             by_result[str(result["id"])] = own
+        flagged = any(score["metric"] == NEEDS_REVIEW for score in own)
+        needs_review += flagged
         for score in own:
-            by_metric.setdefault(score["metric"], []).append(score["passed"])
+            if score["metric"] != NEEDS_REVIEW:
+                by_metric.setdefault(score["metric"], []).append(
+                    score["passed"] and not (flagged and score["metric"] == "contains"))
         kind = classify_error(result["error"])
-        if kind in excluded:
-            excluded[kind] += 1
+        if kind == "rejected" and all_rejected:
+            kind = "config_error"
+        if kind in UNSCORED:
+            excluded[kind] = excluded.get(kind, 0) + 1
             continue
         unscored += not own
         expected = cases[str(result["test_case_id"])].get("expected") or {}
         if (
-            kind is None and own and all(s["passed"] for s in own)
+            kind is None and own and all(s["passed"] for s in own if s["metric"] != NEEDS_REVIEW)
             and not any(s["metric"] in JUDGE_METRICS for s in own)
             and expected.get("behaviour")  # there was something for the judge
         ):
@@ -187,6 +238,7 @@ def summarize_loaded(run: dict, suite_cases: list[dict], results: list[dict]) ->
         "overall": _tally([all(s["passed"] for s in v) for v in by_result.values()]),
         "excluded": excluded,
         "unjudged": unjudged,
+        "needs_review": needs_review,
         "incomplete": is_incomplete(run, len(results), stored),
         "evaluation_status": run.get("evaluation_status"),
         "evaluation_error": run.get("evaluation_error"),

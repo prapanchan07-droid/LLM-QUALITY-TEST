@@ -101,6 +101,44 @@ def test_flaky_cases_are_reported_and_left_out_of_the_verdict():
     assert result["delta_including_flaky"] == pytest.approx(-2 / 36)
 
 
+def varying(total, flaky, groups=None):
+    """Both runs of a chatbot that did not change; the first `flaky` cases vary."""
+    run = {**cases(total, total, repeats=3), **{f"c{i:03}": [True, False, True] for i in range(flaky)}}
+    return compare_metric(run, run, groups=groups)
+
+
+@pytest.mark.parametrize("total, flaky, verdict, note", [
+    (12, 2, "no_change", None),
+    (12, 3, "no_change", "only 9 of 12 cases, in 9 groups, are not flaky: only large changes can be seen"),
+    (12, 11, "no_change", "only 1 of 12 cases, in 1 groups, are not flaky: only large changes can be seen"),
+    (12, 12, "inconclusive", "every case is flaky, so there is nothing to compare"),
+    (9, 0, "inconclusive", "too few cases for a verdict (9 compared, 10 needed)"),
+    (9, 3, "inconclusive", "too few cases for a verdict (9 compared, 10 needed)"),
+])
+def test_flaky_cases_count_towards_the_minimum(total, flaky, verdict, note):
+    result = varying(total, flaky)
+    assert (result["verdict"], result["note"]) == (verdict, note)
+    # They stay out of the pass rate.
+    assert result["cases_scored"] == total - flaky and len(result["flaky_cases"]) == flaky
+    assert result["attempts"].get("baseline", 0) == 3 * (total - flaky)
+
+
+def test_the_facts_of_flaky_cases_count_too():
+    two_each = lambda facts: {f"c{i:03}": f"fact:{i // 2}" for i in range(2 * facts)}
+    ten, nine = varying(20, 4, two_each(10)), varying(18, 4, two_each(9))
+    assert (ten["verdict"], ten["groups_scored"], ten["cases_scored"]) == ("no_change", 8, 16)
+    assert "only 16 of 20 cases, in 8 groups" in ten["note"]
+    assert (nine["verdict"], nine["groups_scored"]) == ("inconclusive", 7)
+    assert "too few independent groups for a verdict (9 compared, 10 needed)" == nine["note"]
+
+
+def test_few_steady_cases_still_show_a_large_drop_and_nothing_smaller():
+    base = {**cases(12, 12, repeats=3), **{f"c{i:03}": [True, False, True] for i in range(4)}}
+    lost = lambda n: {**base, **{f"c{i:03}": [False] * 3 for i in range(4, 4 + n)}}
+    assert compare_metric(base, lost(8))["verdict"] == "regression"
+    assert compare_metric(base, lost(1))["verdict"] == "inconclusive"
+
+
 # Runs against the mock app, in process.
 
 @pytest.fixture(autouse=True)

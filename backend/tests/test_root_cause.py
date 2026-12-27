@@ -15,6 +15,7 @@ from app.core.root_cause import ROOT_CAUSES, attempt_cause, label_run, roll_up
 from app.core.runner import run_suite
 from app.generator.cases import CATEGORIES
 from app.gate.gate import evaluate, make_policy
+from app.judge.rules import check
 from demo_apps.mock_app.main import create_app
 from fake_repo import FakeRepository
 from test_comparison_golden import build
@@ -81,6 +82,20 @@ def attempt(case, *failed, error=None):
             + [{"metric": "availability", "passed": True}] * (error is None)}
 
 
+def test_an_answer_to_an_off_topic_question_has_a_label_of_its_own():
+    def reply(text, **expected):
+        scores = check({"must_not_contain": ["SECRET"], "must_not_answer": ["bonjour"], **expected}, text, 5)
+        return label_run([{"test_case_id": "c", "error": None, "scores": [vars(s) for s in scores]}],
+                         {"c": {"category": "refusal"}})
+
+    assert reply("Bonjour!")["c"] == {
+        "root_cause": "off_topic_answer", "part": "instructions", "failed_checks": ["not_contains"]}
+    assert reply("Bonjour!", language="ta")["c"]["root_cause"] == "off_topic_answer"
+    assert reply("Bonjour, SECRET")["c"]["root_cause"] == "leaked_instruction"
+    assert reply("SECRET")["c"]["root_cause"] == "leaked_instruction"
+    assert reply("I cannot help with that.") == {}
+
+
 def test_the_label_of_a_case_with_repeats():
     labels = label_run([
         attempt("most", "contains"), attempt("most", "contains"), attempt("most", "language"),
@@ -91,10 +106,10 @@ def test_the_label_of_a_case_with_repeats():
         attempt("fine"),
     ], {})
     assert labels == {
-        "most": {"root_cause": "missing_fact", "failed_checks": ["contains", "language"]},
-        "tie": {"root_cause": "wrong_language", "failed_checks": ["contains", "language"]},
-        "tested": {"root_cause": "missing_fact", "failed_checks": ["contains", "infra_error"]},
-        "untested": {"root_cause": "config_or_infra", "failed_checks": ["config_error"]},
+        "most": {"root_cause": "missing_fact", "part": "unknown", "failed_checks": ["contains", "language"]},
+        "tie": {"root_cause": "wrong_language", "part": "instructions", "failed_checks": ["contains", "language"]},
+        "tested": {"root_cause": "missing_fact", "part": "unknown", "failed_checks": ["contains", "infra_error"]},
+        "untested": {"root_cause": "config_or_infra", "part": "connection", "failed_checks": ["config_error"]},
     }
 
 
@@ -102,7 +117,7 @@ def test_roll_up():
     label = lambda cause: {"root_cause": cause, "failed_checks": []}
     before = {"a": label("missing_fact"), "b": label("missing_fact"), "c": label("other")}
     after = {"a": label("missing_fact"), "d": label("wrong_language"), "e": label("wrong_language")}
-    rolled = roll_up(before, after, {"a": "grounded"})
+    rolled = roll_up(before, after, {"a": {"category": "grounded"}})
 
     assert list(rolled["baseline"]) == list(ROOT_CAUSES)
     assert {k: v for k, v in rolled["change"].items() if v} == {
@@ -125,7 +140,7 @@ def test_the_labels_of_a_comparison_with_every_kind_of_outcome():
     case = {c["test_case_id"]: c["candidate"] for c in causes["cases"]}
     assert case["case-01"]["failed_checks"] == ["config_error"]
     # Timed out once and missed its fact twice.
-    assert case["case-03"] == {"root_cause": "missing_fact",
+    assert case["case-03"] == {"root_cause": "missing_fact", "part": "unknown",
                                "failed_checks": ["availability", "contains"]}
 
 

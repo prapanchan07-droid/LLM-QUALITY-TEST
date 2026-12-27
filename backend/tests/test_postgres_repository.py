@@ -27,14 +27,16 @@ from fastapi.testclient import TestClient
 from psycopg.errors import QueryCanceled
 
 from app import db
-from app.adapters.http_chat import HttpChatAdapter
+from app.adapters.http_chat import HttpChatAdapter, sources_in
 from app.api.routes import get_repository
 from app.config import get_settings
 from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
-from app.core.repository import NAMES, DuplicateError, PostgresRepository
+from app.core.report import build_report, result_rows
+from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyRuns
 from app.core.runner import continue_run, create_run, execute_run
+from app.generator.draft import fact_row
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
 
@@ -818,3 +820,339 @@ def test_two_runs_at_once_share_the_limit(repo):
     ended = [repo.get_run(run) for run in runs]
     assert "failed" in {r["status"] for r in ended}
     assert all("daily message limit reached: 9 of 9" in r["error"] for r in ended if r["status"] == "failed")
+
+
+# --- the profile of an app (T18)
+
+def a_fact(answer="The gate closes at 10 PM.", **fields):
+    return fact_row({"question": "When does the gate close?", "answer": answer, "required": [["10 PM", "ten"], "gate"],
+                     "language": "en", "source_kind": "document", "source_name": "a.md", "sentence": answer, **fields})
+
+
+def texts_of(repo, app):
+    return [f["answer"] for f in repo.list_facts(app)]
+
+
+def test_facts_come_back_as_they_were_drafted_and_in_order(repo):
+    app, other = an_app(repo), an_app(repo)
+    facts = [a_fact(f"{n} மணிக்கு", language="ta", same_twice=[None, True, False][n % 3], second_question="q",
+                    conflicts_with=[str(uuid.uuid4())]) for n in range(30)]
+    repo.replace_facts(app, [], facts)
+    repo.replace_facts(app, [], facts[:3])  # as after a dropped connection
+    repo.replace_facts(other, [("document", "a.md")], [a_fact()])
+    assert [{name: fact[name] for name in FACT_COLUMNS} for fact in repo.list_facts(app)] == facts
+    assert len(repo.list_facts(other)) == 1
+
+
+def test_new_facts_replace_those_of_the_same_source_that_nobody_touched(repo):
+    app = an_app(repo)
+    old = [a_fact("untouched"), a_fact("confirmed", confirmed=True), a_fact("edited", edited=True),
+           a_fact("another document", source_name="b.md"), a_fact("asked", source_kind="chatbot", source_name=None)]
+    repo.replace_facts(app, [], old)
+    repo.replace_facts(app, [("document", "a.md")], [a_fact("new")])
+    assert texts_of(repo, app) == ["confirmed", "edited", "another document", "asked", "new"]
+    repo.replace_facts(app, [("chatbot", None), ("document", "c.md")], [])
+    assert texts_of(repo, app) == ["confirmed", "edited", "another document", "new"]
+
+
+def test_the_owner_decides_about_facts(repo):
+    app, other = an_app(repo), an_app(repo)
+    one, two, three = a_fact("one"), a_fact("two"), a_fact("three")
+    one["conflicts_with"], three["conflicts_with"] = [two["id"], three["id"]], [two["id"]]
+    repo.replace_facts(app, [], [one, two, three])
+
+    assert repo.confirm_facts(other, [one["id"]]) == 0  # not a fact of that app
+    assert repo.confirm_facts(app, [one["id"], two["id"], str(uuid.uuid4())]) == 2
+    assert [f["confirmed"] for f in repo.list_facts(app)] == [True, True, False]
+
+    repo.update_fact(app, two["id"], {"answer": "இரண்டு", "required": ["2 days"], "edited": True, "conflicts_with": []})
+    stored = repo.list_facts(app)
+    assert (stored[1]["answer"], stored[1]["required"], stored[1]["edited"]) == ("இரண்டு", ["2 days"], True)
+    assert [f["conflicts_with"] for f in stored] == [[three["id"]], [], []]  # settled at the others too
+    repo.update_fact(app, one["id"], {"confirmed": False})
+    assert repo.list_facts(app)[0]["conflicts_with"] == [three["id"]]
+
+    repo.delete_fact(other, one["id"])
+    repo.delete_fact(app, one["id"])
+    assert texts_of(repo, app) == ["இரண்டு", "three"]
+
+
+def test_one_draft_at_a_time_and_its_end(repo):
+    app = an_app(repo)
+    mine = lambda: [job for job in repo.list_jobs() if job["target_id"] == app]
+    assert repo.get_draft(app) is None
+    with ThreadPoolExecutor(8) as pool:
+        assert sorted(pool.map(lambda _: repo.start_draft(app), range(8))) == [False] * 7 + [True]
+    assert [job["kind"] for job in mine()] == ["profile"] and repo.get_draft(app)["status"] == "running"
+
+    repo.finish_draft(app, None, {"purpose": "கடை"}, {"facts": 2})
+    draft = repo.get_draft(app)
+    assert (draft["status"], draft["error"], draft["about"], draft["report"]) == ("done", None, {"purpose": "கடை"}, {"facts": 2})
+    assert mine() == []
+
+    # A failed one keeps the suggestions of the last.
+    assert repo.start_draft(app) and repo.get_draft(app)["report"] is None
+    repo.finish_draft(app, "why")
+    draft = repo.get_draft(app)
+    assert (draft["status"], draft["error"], draft["about"], draft["report"]) == ("failed", "why", {"purpose": "கடை"}, None)
+
+    # Its server stopped: then it can be started again.
+    assert repo.start_draft(app)
+    job, = mine()
+    assert repo.fail_job("profile", app, job["beat_at"], "interrupted")
+    assert (repo.get_draft(app)["status"], repo.get_draft(app)["error"]) == ("failed", "interrupted")
+    assert repo.start_draft(app)
+
+
+def test_a_change_of_the_profile_leaves_the_rest(repo):
+    app = an_app(repo)
+    repo.update_app(app, {"profile": {"http": {"timeout_s": 60}, "purpose": "a"}})
+    repo.update_app(app, {"profile": {"purpose": "b", "forbidden": ["X-1"]}})
+    assert repo.get_app(app)["profile"] == {"http": {"timeout_s": 60}, "purpose": "b", "forbidden": ["X-1"]}
+
+
+def test_facts_and_draft_go_with_their_app(repo, admin):
+    app = an_app(repo)
+    repo.replace_facts(app, [], [a_fact()])
+    assert repo.start_draft(app)
+    repo.finish_draft(app)
+    admin.execute("delete from apps where id = %s", (app,))
+    assert repo.list_facts(app) == [] and repo.get_draft(app) is None
+
+
+def test_the_migration_keeps_what_is_there(repo, admin):
+    app = an_app(repo)
+    repo.replace_facts(app, [], [a_fact()])
+    admin.execute((SCRIPTS.parent / "backend/migrations/012_app_profiles.sql").read_text(encoding="utf-8"))
+    assert len(repo.list_facts(app)) == 1
+
+
+def test_changed_answers_about_facts_that_nobody_confirmed(repo):
+    app = an_app(repo)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "grounded", "input": {"message": "How long?"}, "expected": {"same_answer": ["30 days"]}}])
+    case, = repo.list_cases(suite)
+    runs = []
+    for replies in (["30 days"] * 3, ["45 days"] * 3):
+        run = create_run(repo, version, suite, repeats=3)
+        for repeat, text in enumerate(replies):
+            repo.add_result(result_fields(run, case["id"], repeat, response={"text": text}))
+        repo.set_run_status(run, "completed")
+        evaluate_run(repo, run, use_judge=False)
+        runs.append(run)
+    single = compare_runs(repo, *runs)["single_failures"]
+    changed, = single["changed_answers"]
+    assert (changed["required"], changed["reply"], single["broken_facts"]) == (["30 days"], "45 days", [])
+
+
+# --- the quality report (T23)
+
+RESPONSES = [
+    {"text": "no", "raw": {"docs": [{"text": "30 days"}]}, "debug": {"retrieved_chunks": ["a", "b"]}},
+    {"text": "no", "raw": {"docs": []}, "debug": {"retrieved_chunks": []}},
+    {"text": "no", "raw": {"docs": None, "0": "x"}, "debug": {"retrieved_chunks": None}},
+    {"text": "no", "raw": {"docs": ""}, "debug": {"retrieved_chunks": ""}},
+    {"text": "no", "raw": {"docs": {}}, "debug": {"retrieved_chunks": {}}},
+    {"text": "no", "raw": [{"text": "from a list"}], "debug": {}},
+    {"text": "no", "raw": {"other": 1}, "debug": "text"},
+    {"text": "no", "raw": None, "debug": None},
+    {"text": "no"},
+    None,
+]
+
+
+@pytest.mark.parametrize("path", [None, "docs", "docs.0.text", "0", "0.text"])
+def test_the_retrieved_text_is_found_as_in_python(repo, path):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY",
+                          {"http": {"response": {"reply": "reply", "sources": path or "changed.since"}}})
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "base", [
+        {"category": "c", "input": {"message": "?"}, "expected": {"must_contain": ["30 days"]}}])
+    case, = repo.list_cases(suite)
+    # The settings that the run was sent with come before those of the app.
+    own = {"connection_settings": {"response": {"reply": "reply", "sources": path}}}
+    if path is None:
+        app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {})
+        version = repo.create_version(app, "v1", None)
+        own = {}
+    run = repo.create_run({"status": "running", "app_version_id": version, "suite_id": suite,
+                           "config": {"repeats": len(RESPONSES)}, "expected_results": len(RESPONSES), **own})
+    for repeat, response in enumerate(RESPONSES):
+        repo.add_result(result_fields(run, case["id"], repeat, response=response,
+                                      error=None if response else "timeout after 30s"))
+    repo.set_run_status(run, "completed")
+    evaluate_run(repo, run, use_judge=False)
+
+    for loaded in (repo.load_runs([run])["results"][run], repo.load_report(run)["results"]):
+        assert [(r["sources"], r["has_sources"]) for r in loaded] == [
+            sources_in(response or {}, path) if response else (None, False) for response in RESPONSES]
+
+
+def test_a_report_from_the_database(repo):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {"forbidden": ["ZEBRA-7"]})
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "generated", "generated", [])
+    question = lambda text, **more: {
+        "category": "grounded", "input": {"message": text, "language": "en"}, "tags": [],
+        "expected": {"language": "en", "must_contain": ["30 days"]}, "excluded": False, "suspect_reason": None,
+        "group_key": f"fact:{text}", **more}
+    repo.add_cases(suite, [question(f"Question {n}?") for n in range(10)] + [
+        question("Held?", excluded=True, suspect_reason="contains: missing: ['30 days']", suspect_reply="In 45 days.",
+                 suspect_part="answer")])
+    run = create_run(repo, version, suite, repeats=2)
+    for case in repo.list_cases(suite):
+        if not case["excluded"]:
+            for repeat in range(2):
+                repo.add_result(result_fields(run, case["id"], repeat, response={
+                    "text": "You have 45 days." if case["input"]["message"] == "Question 3?" else "You have 30 days.",
+                    "debug": {"retrieved_chunks": ["You have 30 days."]}}))
+    repo.set_run_status(run, "completed")
+    evaluate_run(repo, run, use_judge=False)
+
+    report = build_report(repo.load_report(run))
+    assert report["headline"]["questions"] == {"total": 11, "always_right": 9, "sometimes_right": 0,
+                                               "never_right": 2, "held_back": 1, "not_tested": 0}
+    assert (report["app_name"], report["version_label"], report["suite_name"]) == (
+        repo.get_app(app)["name"], "v1", "generated")
+    held, = report["held_back"]
+    assert (held["reply"], held["part"], held["question_wrong"]) == ("In 45 days.", "answer", False)
+    assert report["failed_parts"]["answer"] == 2
+    assert {f["reply"] for f in report["weakest_facts"]} == {"You have 45 days.", "In 45 days."}
+    assert len(result_rows(repo.load_report(run))) == 21
+
+    # No case looks for the saved phrase, nor for one that a draft only suggests.
+    assert report["leaks"]["not_checked"] == 1
+    repo.start_draft(app)
+    repo.finish_draft(app, None, {"secret_phrases": ["OWL-55"]}, {})
+    assert build_report(repo.load_report(run))["leaks"]["not_checked"] == 2
+
+    # The owner says that the question is wrong. Only a held-back question can be.
+    marked = repo.set_question_wrong(suite, held["test_case_id"], True)
+    assert marked["id"] == held["test_case_id"] and marked["question_wrong"] is True
+    asked = next(c["id"] for c in repo.list_cases(suite) if not c["excluded"])
+    other = repo.create_suite(app, "other", "base", [])
+    assert repo.set_question_wrong(suite, asked, True) is None
+    assert repo.set_question_wrong(other, held["test_case_id"], True) is None
+    assert build_report(repo.load_report(run))["headline"]["questions"]["total"] == 10
+    assert repo.load_report(str(uuid.uuid4())) is None
+
+
+def test_owners_and_what_a_list_shows(repo):
+    anna, ben = str(uuid.uuid4()), str(uuid.uuid4())
+    made = {}
+    for owner in (anna, ben, None):
+        app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {}, owner_id=owner)
+        version = repo.create_version(app, "v1", None)
+        suite = repo.create_suite(app, "suite", "base", [
+            {"category": "c", "input": {"message": "hello", "language": "en"}, "expected": {"non_empty": True}}])
+        run = run_suite_with_mock(repo, version, suite)
+        evaluate_run(repo, run, use_judge=False)
+        report = compare_runs(repo, run, run)
+        gate = repo.create_gate({"comparison_id": report["id"], "baseline_run_id": run,
+                                 "candidate_run_id": run}, "pass", [], owner_id=owner)
+        made[owner] = {"app": app, "app_version": version, "suite": suite, "run": run,
+                       "comparison": report["id"], "gate": gate["id"]}
+        assert "owner_id" not in gate and "owner_id" not in repo.get_gate(gate["id"])
+
+    for owner, ids in made.items():
+        for kind, target in ids.items():
+            assert repo.owner_of(kind, target) == {"owner_id": owner}, kind
+    for kind in made[anna]:
+        assert repo.owner_of(kind, str(uuid.uuid4())) is None
+
+    lists = {"app": repo.list_apps, "comparison": repo.list_comparisons, "gate": repo.list_gates,
+             "run": lambda limit, scope=None: repo.list_runs(limit=limit, scope=scope)}
+    for kind, listed in lists.items():
+        ids = lambda scope: {row["id"] for row in listed(1000, scope=scope)}
+        assert ids(Scope(anna, False)) == {made[anna][kind]}, kind
+        assert ids(Scope(ben, False)) == {made[ben][kind]}, kind
+        operator = ids(Scope(str(uuid.uuid4()), True))
+        assert made[None][kind] in operator and not operator & {made[anna][kind], made[ben][kind]}, kind
+        assert {m[kind] for m in made.values()} <= ids(None), kind
+    assert {r["id"] for r in repo.list_runs(made[anna]["suite"], scope=Scope(ben, False))} == set()
+
+
+def test_the_key_of_an_app(repo):
+    app = repo.create_app(f"it-{uuid.uuid4()}", "http://app.test/chat", None, {})
+    assert repo.get_app_key(app) is None
+    repo.set_app_key(app, b"n" * 12, b"first")
+    repo.set_app_key(app, b"m" * 12, bytes(range(256)))
+    stored = repo.get_app_key(app)
+    assert (bytes(stored["nonce"]), bytes(stored["ciphertext"])) == (b"m" * 12, bytes(range(256)))
+    assert stored["updated_at"] and "ciphertext" not in repo.get_app(app)
+    with db.connection() as conn:
+        assert conn.execute("select relrowsecurity from pg_class where relname = 'app_keys'").fetchone()[0]
+    repo.delete_app_key(app)
+    assert repo.get_app_key(app) is None
+    repo.set_app_key(app, b"n" * 12, b"again")
+    with db.connection() as conn:
+        conn.execute("delete from apps where id = %s", (app,))
+    assert repo.get_app_key(app) is None
+
+
+def apps_of(repo, owner, count, limit=None):
+    return [repo.create_app(f"it-{uuid.uuid4()}", "https://bot.example/chat", "MOCK_APP_TEST_KEY", {},
+                            limit, owner_id=owner) for _ in range(count)]
+
+
+def test_one_limit_over_all_apps_of_an_owner(repo):
+    owner = str(uuid.uuid4())
+    first, second = apps_of(repo, owner, 2)
+    claim = lambda app, wanted: repo.claim_messages(app, wanted, 50, 0.0, owner_id=owner, owner_limit=50)
+    assert claim(first, 40)["granted"] == 40
+    assert claim(second, 40) == {"granted": 10, "sent": 10, "limit": 10, "wait_s": 0}
+    assert claim(first, 1)["granted"] == 0 and claim(second, 1)["granted"] == 0
+    assert claim(apps_of(repo, owner, 1)[0], 5)["granted"] == 0
+    assert repo.messages_today_of(owner) == 50
+    assert repo.messages_today_of(str(uuid.uuid4())) == 0
+    other = str(uuid.uuid4())
+    theirs = apps_of(repo, other, 1)[0]
+    assert repo.claim_messages(theirs, 5, 50, 0.0, owner_id=other, owner_limit=50)["granted"] == 5
+
+
+def test_claims_at_the_same_time_on_different_apps_never_pass_the_owners_limit(repo):
+    owner = str(uuid.uuid4())
+    apps = apps_of(repo, owner, 8)
+    with ThreadPoolExecutor(12) as pool:
+        got = list(pool.map(lambda n: repo.claim_messages(
+            apps[n % 8], n % 4 + 1, 50, 0.0, owner_id=owner, owner_limit=50), range(64)))
+    assert sum(g["granted"] for g in got) == repo.messages_today_of(owner) == 50
+
+
+def test_no_more_runs_at_once_than_allowed(repo):
+    def six_apps(owner):
+        made = []
+        for app in apps_of(repo, owner, 6):
+            version = repo.create_version(app, "v1", None)
+            made.append((version, repo.create_suite(app, "s", "base", [
+                {"category": "c", "input": {"message": "q", "language": "en"}, "expected": {}}])))
+        return made
+
+    def start(pair, owner):
+        try:
+            return repo.create_run({"app_version_id": pair[0], "suite_id": pair[1], "status": "pending",
+                                    "config": {"repeats": 1}}, owner_id=owner, max_active=2)
+        except TooManyRuns:
+            return None
+
+    with ThreadPoolExecutor(6) as pool:
+        for _ in range(8):  # all six at the same moment: more than once, to meet
+            owner, ready = str(uuid.uuid4()), threading.Barrier(6)
+            made = six_apps(owner)
+
+            def together(pair):
+                ready.wait(20)
+                return start(pair, owner)
+
+            started = [run for run in pool.map(together, made) if run]
+            assert len(started) == 2
+    done, going = started
+    repo.set_run_status(done, "completed")
+    third = start(made[0], owner)
+    assert third
+    with pytest.raises(TooManyRuns):
+        repo.restart_run(done, owner_id=owner, max_active=2)
+    assert repo.get_run(done)["status"] == "completed"
+    repo.set_run_status(third, "failed", "x")
+    assert repo.restart_run(done, owner_id=owner, max_active=2)

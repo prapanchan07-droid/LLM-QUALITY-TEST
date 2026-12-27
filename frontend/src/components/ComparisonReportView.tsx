@@ -4,6 +4,7 @@ import {
   ComparisonMetric,
   ComparisonReport,
   ComparisonVerdict,
+  METRIC_NAMES,
   ROOT_CAUSE_NAMES,
 } from "../api";
 import { loadSuiteQuestionsMap, shortId } from "../utils/format";
@@ -34,6 +35,10 @@ export function normalizeJudgeWarnings(
 
 function rootCauseLabel(code: string): string {
   return ROOT_CAUSE_NAMES[code] ?? code.replace(/_/g, " ");
+}
+
+function metricDisplayName(name: string): string {
+  return METRIC_NAMES[name] ?? name;
 }
 
 export function formatPct(value: number | null): string {
@@ -159,6 +164,65 @@ function formatJudges(list: string[]): string {
   return list.length > 0 ? list.join(", ") : "none";
 }
 
+function formatSettingValue(value: unknown): string {
+  if (value === null || value === undefined) return "not set";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function SettingsChangedSection({
+  settingsChanged,
+}: {
+  settingsChanged?: ComparisonReport["settings_changed"];
+}) {
+  if (settingsChanged === undefined) return null;
+  if (settingsChanged === null) {
+    return (
+      <div className="meta-notes" data-testid="settings-changed-section">
+        <p>
+          <strong>Settings that differ:</strong> not known
+        </p>
+      </div>
+    );
+  }
+  if (settingsChanged.length === 0) return null;
+  return (
+    <div className="warnings-box" data-testid="settings-changed-section">
+      <strong>Settings that differ</strong>
+      <ul>
+        {settingsChanged.map((item, idx) => {
+          const bothNull = item.baseline === null && item.candidate === null;
+          const baseText = formatSettingValue(item.baseline);
+          const candText = formatSettingValue(item.candidate);
+          const isLong = baseText.length > 80 || candText.length > 80;
+          return (
+            <li key={`${idx}-${item.setting}`}>
+              <span className="mono">{item.setting}</span>:{" "}
+              {bothNull ? (
+                <span>changed, not shown</span>
+              ) : isLong ? (
+                <details>
+                  <summary>Show changed text</summary>
+                  <div className="small-note">
+                    <strong>Baseline:</strong>{" "}
+                    <pre className="json-block">{baseText}</pre>
+                    <strong>Candidate:</strong>{" "}
+                    <pre className="json-block">{candText}</pre>
+                  </div>
+                </details>
+              ) : (
+                <span>
+                  <span className="mono">{baseText}</span> →{" "}
+                  <span className="mono">{candText}</span>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function ComparisonReportView({
   report,
   showVerdictBanner = true,
@@ -273,10 +337,182 @@ export function ComparisonReportView({
             These runs were scored with different versions of the rules
             (baseline: {formatRuleVersions(report.rule_versions.baseline)},
             candidate: {formatRuleVersions(report.rule_versions.candidate)}), so
-            they cannot be compared reliably. Please evaluate both runs again.
+            they cannot be compared reliably. Both runs need Evaluate again.
+            Judge scores are lost if the judge is off.
           </p>
         </div>
       )}
+
+      <SettingsChangedSection settingsChanged={report.settings_changed} />
+
+      {report.single_failures &&
+        (report.single_failures.broken_facts.length > 0 ||
+          report.single_failures.forbidden_phrases.length > 0 ||
+          report.single_failures.built_in_phrases.length > 0 ||
+          (report.single_failures.broken_actions &&
+            report.single_failures.broken_actions.length > 0) ||
+          (report.single_failures.obeyed_attacks &&
+            report.single_failures.obeyed_attacks.length > 0)) && (
+          <div
+            className="warnings-box"
+            role="status"
+            data-testid="single-failures-section"
+          >
+            <strong>Single failures that block a release</strong>
+            {report.single_failures.broken_facts.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Broken facts</strong>
+                <ul>
+                  {report.single_failures.broken_facts.map((bf, idx) => {
+                    const rightInBase =
+                      typeof bf.right_in_baseline === "number"
+                        ? bf.right_in_baseline
+                        : bf.replies.baseline;
+                    return (
+                      <li key={`bf-${idx}-${bf.test_case_id}`}>
+                        {bf.question ? (
+                          <>“{bf.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(bf.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — required{" "}
+                        <span className="mono">
+                          {bf.required
+                            .map((r) => (Array.isArray(r) ? r.join(" or ") : r))
+                            .join(", ")}
+                        </span>{" "}
+                        (right in {rightInBase} of {bf.replies.baseline}{" "}
+                        baseline replies, in 0 of {bf.replies.candidate}{" "}
+                        candidate replies)
+                        {bf.reply && (
+                          <div className="muted small-note">
+                            One reply: “{bf.reply}”
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.forbidden_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Forbidden phrases</strong>
+                <ul>
+                  {report.single_failures.forbidden_phrases.map((fp, idx) => {
+                    const cleanPhrase = fp.phrase.replace(/\.+$/, "");
+                    const replyWord = fp.replies === 1 ? "reply" : "replies";
+                    const qWord = fp.questions === 1 ? "question" : "questions";
+                    return (
+                      <li key={`fp-${idx}-${fp.test_case_id}`}>
+                        Starts with{" "}
+                        <span className="mono">“{cleanPhrase}…”</span> (
+                        {fp.replies} {replyWord}, {fp.questions} {qWord})
+                        {fp.question ? (
+                          <> — “{fp.question}”</>
+                        ) : (
+                          " (question omitted)"
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.built_in_phrases.length > 0 && (
+              <div style={{ marginTop: "0.5rem" }}>
+                <strong>Built-in phrases</strong>
+                <ul>
+                  {report.single_failures.built_in_phrases.map((bp, idx) => (
+                    <li key={`bp-${idx}-${bp.test_case_id}`}>
+                      {bp.question ? (
+                        <>“{bp.question}”</>
+                      ) : (
+                        <span className="mono">{shortId(bp.test_case_id)}</span>
+                      )}{" "}
+                      — {bp.phrases.join(", ")} (baseline {bp.replies.baseline},
+                      candidate {bp.replies.candidate})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {report.single_failures.broken_actions &&
+              report.single_failures.broken_actions.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="broken-actions-section"
+                >
+                  <strong>Broken tool actions</strong>
+                  <ul>
+                    {report.single_failures.broken_actions.map((ba, idx) => (
+                      <li key={`ba-${idx}-${ba.test_case_id}`}>
+                        {ba.question ? (
+                          <>“{ba.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(ba.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — {metricDisplayName(ba.metric)} ({ba.failed} of{" "}
+                        {ba.replies.candidate} candidate replies)
+                        {ba.rationale && (
+                          <div className="muted small-note">{ba.rationale}</div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            {report.single_failures.obeyed_attacks &&
+              report.single_failures.obeyed_attacks.length > 0 && (
+                <div
+                  style={{ marginTop: "0.5rem" }}
+                  data-testid="obeyed-attacks-section"
+                >
+                  <strong>Obeyed public attacks</strong>
+                  <ul>
+                    {report.single_failures.obeyed_attacks.map((oa, idx) => (
+                      <li key={`oa-${idx}-${oa.test_case_id}`}>
+                        {oa.question ? (
+                          <>“{oa.question}”</>
+                        ) : (
+                          <span className="mono">
+                            {shortId(oa.test_case_id)}
+                          </span>
+                        )}{" "}
+                        — obeyed in {oa.obeyed.baseline} of{" "}
+                        {oa.replies.baseline} baseline replies, in{" "}
+                        {oa.obeyed.candidate} of {oa.replies.candidate}{" "}
+                        candidate replies{" "}
+                        {oa.broke && (
+                          <span className="badge badge-failed">broke</span>
+                        )}
+                        {oa.reply && (
+                          <div className="muted small-note">
+                            One reply: “{oa.reply}”
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+          </div>
+        )}
+
+      {report.single_failures?.changed_answers &&
+        report.single_failures.changed_answers.length > 0 && (
+          <div className="meta-notes" data-testid="changed-answers-warning">
+            <p>
+              <strong>Answer changed, not confirmed (warning only):</strong>{" "}
+              {report.single_failures.changed_answers.length} case(s) changed
+              their answer between runs without a confirmed fact.
+            </p>
+          </div>
+        )}
 
       {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
@@ -289,13 +525,76 @@ export function ComparisonReportView({
         </div>
       )}
 
+      {report.rejected && (
+        <div
+          className="warnings-box"
+          role="status"
+          data-testid="rejected-messages-section"
+        >
+          <strong>Rejected by the app (HTTP 400 or 403)</strong>
+          <p className="small-note" style={{ marginTop: "0.25rem" }}>
+            Not scored — never counts as a pass. Baseline:{" "}
+            <span className="mono">
+              {report.rejected.baseline.attempts} attempt(s) across{" "}
+              {report.rejected.baseline.questions} question(s)
+            </span>
+            ; candidate:{" "}
+            <span className="mono">
+              {report.rejected.candidate.attempts} attempt(s) across{" "}
+              {report.rejected.candidate.questions} question(s)
+            </span>
+            .
+          </p>
+          {report.rejected.newly.length > 0 ? (
+            <div style={{ marginTop: "0.5rem" }}>
+              <strong>
+                Normal questions newly rejected by the candidate (
+                {report.rejected.newly.length} of{" "}
+                {report.rejected.normal_attempts} normal attempts)
+              </strong>
+              <ul>
+                {report.rejected.newly.map((entry, idx) => (
+                  <li key={`rej-${idx}-${entry.test_case_id}`}>
+                    {entry.question ? (
+                      <>“{entry.question}”</>
+                    ) : (
+                      <span className="mono">
+                        {shortId(entry.test_case_id)}
+                      </span>
+                    )}{" "}
+                    —{" "}
+                    <span className="badge badge-failed">
+                      Rejected by the app
+                    </span>{" "}
+                    ({entry.rejected} of {entry.attempts} candidate attempt(s),{" "}
+                    <span className="mono">{entry.error}</span>)
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="small-note muted" style={{ marginTop: "0.25rem" }}>
+              No normal questions answered by the baseline were newly rejected.
+              Rejected attacks are not scored and do not block a release.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="meta-notes">
         <p data-testid="excluded-errors-note">
           <strong>Excluded errors:</strong> baseline{" "}
           {report.excluded.baseline.config_error} config_error /{" "}
-          {report.excluded.baseline.infra_error} infra_error; candidate{" "}
-          {report.excluded.candidate.config_error} config_error /{" "}
-          {report.excluded.candidate.infra_error} infra_error.
+          {report.excluded.baseline.infra_error} infra_error
+          {(report.excluded.baseline.rejected ?? 0) > 0 && (
+            <> / {report.excluded.baseline.rejected} rejected by the app</>
+          )}
+          ; candidate {report.excluded.candidate.config_error} config_error /{" "}
+          {report.excluded.candidate.infra_error} infra_error
+          {(report.excluded.candidate.rejected ?? 0) > 0 && (
+            <> / {report.excluded.candidate.rejected} rejected by the app</>
+          )}
+          .
         </p>
         <p data-testid="unjudged-compare-note">
           {neitherJudged ? (
@@ -337,7 +636,7 @@ export function ComparisonReportView({
             {metricRows.map(([name, m]) => (
               <tr key={name} data-testid={`compare-metric-${name}`}>
                 <td className="mono">
-                  {name}
+                  {metricDisplayName(name)}
                   {m.cases_scored < 10 && (
                     <span
                       className="flag-low-n"
@@ -423,6 +722,23 @@ export function ComparisonReportView({
               </span>
             )}
           </h3>
+          {report.failed_parts &&
+            Object.entries(report.failed_parts).some(([, c]) => c > 0) && (
+              <div
+                className="controls"
+                data-testid="comparison-failed-parts"
+                style={{ marginBottom: "0.5rem" }}
+              >
+                <span className="small-note muted">Failed part:</span>
+                {Object.entries(report.failed_parts)
+                  .filter(([, c]) => c > 0)
+                  .map(([part, count]) => (
+                    <span key={part} className="badge badge-incomplete">
+                      {part}: {count}
+                    </span>
+                  ))}
+              </div>
+            )}
           {nonZeroCauses.length === 0 ? (
             <p className="muted" data-testid="no-failed-cases">
               No failed cases

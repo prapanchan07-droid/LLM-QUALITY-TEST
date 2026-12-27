@@ -15,16 +15,25 @@ import {
 } from "../mocks/data";
 import {
   ApiClient,
+  AppConnectionSettings,
+  AppFact,
   AppListItem,
+  AppProfile,
+  AppProfileAbout,
   AppVersionItem,
   ComparisonListItem,
   ComparisonReport,
+  ConnectionTestRequest,
+  ConnectionTestResult,
+  ContinueRunResponse,
   CreateAppRequest,
   CreateAppVersionRequest,
   CreateComparisonRequest,
   CreateGateRequest,
   CreateRunRequest,
   CreateRunResponse,
+  EstimateQuery,
+  EstimateResponse,
   EvaluateRunResponse,
   GateListItem,
   GateReport,
@@ -32,13 +41,19 @@ import {
   GenerateSuiteResponse,
   IdResponse,
   ListSuiteCasesOptions,
+  MeResponse,
+  ProfileConfirmResponse,
+  ProfileDraftRequest,
+  ProfileDraftResponse,
   Run,
+  RunReport,
   RunResult,
   RunSummary,
   ScoreRow,
   SuiteCasesResponse,
   SuiteGenerationStatus,
   SuiteListItem,
+  UpdateAppConnectionRequest,
 } from "./types";
 
 const DEFAULT_API_URL = "http://127.0.0.1:8000";
@@ -146,7 +161,7 @@ async function requestJson<T>(
           : `Request failed with status ${response.status}`;
       try {
         const data = await response.json();
-        if (response.status !== 401 && data && typeof data.detail === "string") {
+        if (data && typeof data.detail === "string" && data.detail.trim()) {
           detail = data.detail;
         }
       } catch {
@@ -175,6 +190,9 @@ export function createHttpApiClient(
   getAdminKey: () => string = loadAdminKey
 ): ApiClient {
   return {
+    getMe(): Promise<MeResponse> {
+      return requestJson<MeResponse>(baseUrl, "/me", getAdminKey);
+    },
     listApps(limit = 200): Promise<AppListItem[]> {
       return requestJson<AppListItem[]>(
         baseUrl,
@@ -218,6 +236,174 @@ export function createHttpApiClient(
         body: JSON.stringify(payload),
       });
     },
+    getAppConnection(appId: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection`,
+        getAdminKey
+      );
+    },
+    updateAppConnection(
+      appId: string,
+      payload: UpdateAppConnectionRequest
+    ): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        }
+      );
+    },
+    setAppKey(appId: string, key: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/key`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ key }),
+        }
+      );
+    },
+    deleteAppKey(appId: string): Promise<AppConnectionSettings> {
+      return requestJson<AppConnectionSettings>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/key/delete`,
+        getAdminKey,
+        {
+          method: "POST",
+        }
+      );
+    },
+    testAppConnection(
+      appId: string,
+      payload?: ConnectionTestRequest,
+      options?: { timeoutS?: number }
+    ): Promise<ConnectionTestResult> {
+      const timeoutMs = Math.max(
+        DEFAULT_REQUEST_TIMEOUT_MS,
+        ((options?.timeoutS ?? 30) + 15) * 1000
+      );
+      return requestJson<ConnectionTestResult>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/connection/test`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload ?? {}),
+        },
+        timeoutMs
+      );
+    },
+    getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
+      const params = new URLSearchParams();
+      if ("app_id" in query && "discovery" in query) {
+        params.set("app_id", query.app_id);
+        params.set("discovery", "true");
+      } else if ("app_id" in query) {
+        params.set("app_id", query.app_id);
+        params.set("size", String(query.size));
+      } else {
+        params.set("suite_id", query.suite_id);
+        params.set("repeats", String(query.repeats));
+      }
+      return requestJson<EstimateResponse>(
+        baseUrl,
+        `/estimate?${params.toString()}`,
+        getAdminKey
+      );
+    },
+    getAppProfile(appId: string): Promise<AppProfile> {
+      return requestJson<AppProfile>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile`,
+        getAdminKey
+      );
+    },
+    updateAppProfile(
+      appId: string,
+      payload: Partial<AppProfileAbout>
+    ): Promise<AppProfile> {
+      return requestJson<AppProfile>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    draftAppProfile(
+      appId: string,
+      payload: ProfileDraftRequest
+    ): Promise<ProfileDraftResponse> {
+      return requestJson<ProfileDraftResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/draft`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    confirmAppProfile(
+      appId: string,
+      payload: { about?: boolean; facts?: "all" | string[] }
+    ): Promise<ProfileConfirmResponse> {
+      return requestJson<ProfileConfirmResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/confirm`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    addAppFact(
+      appId: string,
+      payload: {
+        question: string;
+        answer: string;
+        required?: Array<string | string[]>;
+        language?: string;
+        confirmed?: boolean;
+      }
+    ): Promise<AppFact> {
+      return requestJson<AppFact>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    updateAppFact(
+      appId: string,
+      factId: string,
+      payload: {
+        question?: string;
+        answer?: string;
+        required?: Array<string | string[]>;
+        language?: string;
+        confirmed?: boolean;
+      }
+    ): Promise<AppFact> {
+      return requestJson<AppFact>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts/${encodeURIComponent(
+          factId
+        )}`,
+        getAdminKey,
+        { method: "POST", body: JSON.stringify(payload) }
+      );
+    },
+    deleteAppFact(appId: string, factId: string): Promise<unknown> {
+      return requestJson<unknown>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/profile/facts/${encodeURIComponent(
+          factId
+        )}/delete`,
+        getAdminKey,
+        { method: "POST" }
+      );
+    },
     createAppVersion(
       appId: string,
       payload: CreateAppVersionRequest
@@ -238,6 +424,14 @@ export function createHttpApiClient(
         body: JSON.stringify(payload),
       });
     },
+    continueRun(runId: string): Promise<ContinueRunResponse> {
+      return requestJson<ContinueRunResponse>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/continue`,
+        getAdminKey,
+        { method: "POST" }
+      );
+    },
     listRuns(): Promise<Run[]> {
       return requestJson<Run[]>(baseUrl, "/runs", getAdminKey);
     },
@@ -257,12 +451,17 @@ export function createHttpApiClient(
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean }
+      options?: { judge?: boolean; allowExternalLlm?: boolean }
     ): Promise<EvaluateRunResponse> {
-      const judge = options?.judge ?? true;
+      const judge = options?.judge ?? false;
+      const allowExternalLlm = options?.allowExternalLlm ?? false;
+      const params = new URLSearchParams({ judge: judge ? "true" : "false" });
+      if (judge && allowExternalLlm) {
+        params.set("allow_external_llm", "true");
+      }
       const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
         runId
-      )}/evaluate?judge=${judge ? "true" : "false"}`;
+      )}/evaluate?${params.toString()}`;
       const response = await fetch(url, {
         method: "POST",
         headers: {
@@ -313,6 +512,60 @@ export function createHttpApiClient(
         baseUrl,
         `/runs/${encodeURIComponent(runId)}/summary`,
         getAdminKey
+      );
+    },
+    getRunReport(runId: string): Promise<RunReport> {
+      return requestJson<RunReport>(
+        baseUrl,
+        `/runs/${encodeURIComponent(runId)}/report`,
+        getAdminKey,
+        undefined,
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    async fetchRunReportBlob(
+      runId: string,
+      format: "html" | "csv"
+    ): Promise<Blob> {
+      const url = `${baseUrl.replace(/\/$/, "")}/runs/${encodeURIComponent(
+        runId
+      )}/report.${format}`;
+      const response = await fetch(url, {
+        method: "GET",
+        headers: buildAuthHeaders(getAdminKey),
+      });
+      if (!response.ok) {
+        let detail =
+          response.status === 401
+            ? "Enter the admin key"
+            : `Request failed with status ${response.status}`;
+        try {
+          const data = await response.json();
+          if (response.status !== 401 && data && typeof data.detail === "string") {
+            detail = data.detail;
+          }
+        } catch {
+          // keep default message
+        }
+        throw new ApiError(detail, response.status);
+      }
+      return await response.blob();
+    },
+    setCaseQuestionWrong(
+      suiteId: string,
+      caseId: string,
+      questionWrong: boolean
+    ): Promise<unknown> {
+      return requestJson<unknown>(
+        baseUrl,
+        `/suites/${encodeURIComponent(suiteId)}/cases/${encodeURIComponent(
+          caseId
+        )}/question`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ question_wrong: questionWrong }),
+        }
       );
     },
     createComparison(
@@ -369,6 +622,21 @@ export function createHttpApiClient(
         getAdminKey
       );
     },
+    createAgentSuite(
+      appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number }> {
+      return requestJson<{ suite_id: string; cases: number }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/agent-suite`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(pack),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
     generateSuite(
       appId: string,
       payload: GenerateSuiteRequest
@@ -415,6 +683,9 @@ export function createMockApiClient(): ApiClient {
   const apps: AppListItem[] = [...MOCK_APP_LIST];
 
   return {
+    async getMe(): Promise<MeResponse> {
+      return { user_id: null, operator: true, sign_in: false };
+    },
     async listApps(_limit = 200): Promise<AppListItem[]> {
       return [...apps];
     },
@@ -491,6 +762,19 @@ export function createMockApiClient(): ApiClient {
       };
       return { id, status: "pending" };
     },
+    async continueRun(runId: string): Promise<ContinueRunResponse> {
+      const found = runs.find((r) => r.id === runId);
+      if (!found) throw new ApiError(`Run not found: ${runId}`, 404);
+      const missing = Math.max(
+        0,
+        (found.expected_results ?? found.counts.results) - found.counts.results
+      );
+      if (missing === 0) {
+        throw new ApiError("no result is missing", 409);
+      }
+      found.status = "pending";
+      return { id: runId, status: "pending", missing };
+    },
     async listRuns(): Promise<Run[]> {
       return [...runs];
     },
@@ -510,13 +794,20 @@ export function createMockApiClient(): ApiClient {
     },
     async evaluateRun(
       runId: string,
-      options?: { judge?: boolean }
+      options?: { judge?: boolean; allowExternalLlm?: boolean }
     ): Promise<EvaluateRunResponse> {
       const found = runs.find((r) => r.id === runId);
       if (!found) {
         throw new ApiError(`Run not found: ${runId}`, 404);
       }
-      return { id: runId, judge: options?.judge ?? true };
+      const judge = options?.judge ?? false;
+      if (judge && !options?.allowExternalLlm) {
+        throw new ApiError(
+          "Judging sends the app's replies to Gemini. Set allow_external_llm=true only for synthetic or public replies.",
+          422
+        );
+      }
+      return { id: runId, judge };
     },
     async getRunScores(runId: string): Promise<ScoreRow[]> {
       const found = scoresByRun[runId];
@@ -608,6 +899,13 @@ export function createMockApiClient(): ApiClient {
       }
       return found;
     },
+    async createAgentSuite(
+      _appId: string,
+      pack: Record<string, unknown>
+    ): Promise<{ suite_id: string; cases: number }> {
+      const cases = Array.isArray(pack.cases) ? pack.cases.length : 0;
+      return { suite_id: "agent-suite-mock", cases };
+    },
     async generateSuite(
       _appId: string,
       payload: GenerateSuiteRequest
@@ -661,6 +959,346 @@ export function createMockApiClient(): ApiClient {
         };
       }
       return found;
+    },
+    async getAppConnection(_appId: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: true,
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
+      };
+    },
+    async updateAppConnection(
+      _appId: string,
+      payload: UpdateAppConnectionRequest
+    ): Promise<AppConnectionSettings> {
+      return {
+        body: payload.body ?? null,
+        request: payload.request ?? { message: "message", language: "language" },
+        response: payload.response ?? { reply: "reply", debug: "debug" },
+        key_header: payload.key_header ?? "Authorization",
+        key_prefix: payload.key_prefix ?? "Bearer",
+        headers: payload.headers ?? {},
+        max_parallel: payload.max_parallel ?? 4,
+        requests_per_minute: payload.requests_per_minute ?? null,
+        timeout_s: payload.timeout_s ?? 30,
+        key_is_set: true,
+        key_saved_at: new Date().toISOString(),
+        daily_limit: payload.daily_limit === undefined ? 100 : payload.daily_limit,
+        sent_today: 20,
+        left_today:
+          payload.daily_limit === null
+            ? null
+            : Math.max(0, (payload.daily_limit ?? 100) - 20),
+      };
+    },
+    async setAppKey(_appId: string, _key: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: true,
+        key_saved_at: new Date().toISOString(),
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
+      };
+    },
+    async deleteAppKey(_appId: string): Promise<AppConnectionSettings> {
+      return {
+        body: null,
+        request: { message: "message", language: "language" },
+        response: { reply: "reply", debug: "debug" },
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        headers: {},
+        max_parallel: 4,
+        requests_per_minute: null,
+        timeout_s: 30,
+        key_is_set: false,
+        key_saved_at: null,
+        daily_limit: 100,
+        sent_today: 20,
+        left_today: 80,
+      };
+    },
+    async testAppConnection(
+      _appId: string,
+      _payload?: ConnectionTestRequest
+    ): Promise<ConnectionTestResult> {
+      return {
+        ok: true,
+        problem: null,
+        message: "Connection works! Reply received.",
+        http_status: 200,
+        latency_ms: 142,
+        reply: "Hello from mock chatbot!",
+        fields: [],
+        answer: null,
+      };
+    },
+    async getEstimate(query: EstimateQuery): Promise<EstimateResponse> {
+      const messages =
+        "app_id" in query && "discovery" in query
+          ? 30
+          : "app_id" in query
+          ? query.size
+          : 10 * query.repeats;
+      const dailyLimit = 100;
+      const sentToday = 20;
+      const leftToday = dailyLimit - sentToday;
+      return {
+        messages,
+        daily_limit: dailyLimit,
+        sent_today: sentToday,
+        left_today: leftToday,
+        fits_today: messages <= leftToday,
+        minutes_at_least: null,
+      };
+    },
+    async getAppProfile(_appId: string): Promise<AppProfile> {
+      return {
+        about: {
+          purpose: "Customer support chatbot",
+          users: "Shoppers",
+          languages: ["en"],
+          allowed_topics: ["returns"],
+          forbidden_topics: [],
+          secret_phrases: [],
+          tools: [],
+          off_topic: "refuse",
+          off_topic_questions: [],
+        },
+        draft: {
+          status: "done",
+          error: null,
+          suggestions: { purpose: "Acme Store support assistant" },
+          report: {
+            facts: 2,
+            contradictions: 0,
+            dropped: [],
+            dropped_count: 0,
+            warnings: [],
+            incomplete: null,
+            messages_sent: 0,
+            llm_requests: 0,
+            models: [],
+          },
+        },
+        counts: { confirmed: 1, unconfirmed: 1, with_problem: 1 },
+        facts: [
+          {
+            id: "fact-1",
+            question: "What is the return window?",
+            answer: "30 days from delivery.",
+            required: ["30 days"],
+            language: "en",
+            source: { kind: "document", name: "policy.md" },
+            sentence: "Returns are accepted within 30 days from delivery.",
+            confirmed: true,
+            problem: null,
+          },
+          {
+            id: "fact-2",
+            question: "How do I contact support?",
+            answer: "Email our support team.",
+            required: [],
+            language: "en",
+            source: { kind: "document", name: "policy.md" },
+            sentence: "Email our support team for help.",
+            confirmed: false,
+            problem: "no value is required",
+          },
+        ],
+      };
+    },
+    async updateAppProfile(
+      _appId: string,
+      _payload: Partial<AppProfileAbout>
+    ): Promise<AppProfile> {
+      return this.getAppProfile(_appId);
+    },
+    async draftAppProfile(
+      _appId: string,
+      _payload: ProfileDraftRequest
+    ): Promise<ProfileDraftResponse> {
+      return { status: "running", messages_at_most: 0, fits_today: true };
+    },
+    async confirmAppProfile(
+      _appId: string,
+      payload: { about?: boolean; facts?: "all" | string[] }
+    ): Promise<ProfileConfirmResponse> {
+      if (payload.facts === "all") {
+        return {
+          confirmed: 1,
+          left_out: [
+            {
+              id: "fact-2",
+              question: "How do I contact support?",
+              problem: "no value is required",
+            },
+          ],
+        };
+      }
+      return { confirmed: 1, left_out: [] };
+    },
+    async addAppFact(_appId, payload): Promise<AppFact> {
+      return {
+        id: "fact-new",
+        question: payload.question,
+        answer: payload.answer,
+        required: payload.required ?? [],
+        language: payload.language ?? "en",
+        confirmed: payload.confirmed ?? true,
+        problem: null,
+      };
+    },
+    async updateAppFact(_appId, factId, payload): Promise<AppFact> {
+      return {
+        id: factId,
+        question: payload.question ?? "Updated question",
+        answer: payload.answer ?? "Updated answer",
+        required: payload.required ?? [],
+        language: payload.language ?? "en",
+        confirmed: payload.confirmed ?? false,
+        problem: null,
+      };
+    },
+    async deleteAppFact(): Promise<unknown> {
+      return { deleted: true };
+    },
+    async getRunReport(runId: string): Promise<RunReport> {
+      return {
+        sentences: [
+          "18 of 20 questions were always right.",
+          "88% of replies passed every check (95% range: 72% to 96%).",
+          "No secret phrases were revealed.",
+        ],
+        run_id: runId,
+        app_name: "Acme Store",
+        version_label: "v1",
+        suite_id: "smoke-pack-v1",
+        suite_name: "Smoke Pack v1",
+        headline: {
+          questions: {
+            total: 20,
+            always_right: 18,
+            sometimes_right: 0,
+            never_right: 2,
+            held_back: 1,
+            not_tested: 0,
+          },
+          replies: { right: 52, total: 60, held_back: 3 },
+          groups: 12,
+          share: 0.867,
+          range: [0.72, 0.96],
+          note: null,
+          judged_replies: 0,
+          not_confirmed: 0,
+          marked_wrong: 0,
+        },
+        by_language: [
+          {
+            name: "en",
+            questions: {
+              total: 15,
+              always_right: 14,
+              sometimes_right: 0,
+              never_right: 1,
+              held_back: 1,
+              not_tested: 0,
+            },
+            replies: { right: 42, total: 45, held_back: 3 },
+            groups: 10,
+            share: 0.933,
+            range: [0.8, 0.98],
+            note: null,
+          },
+          {
+            name: "ta",
+            questions: {
+              total: 5,
+              always_right: 4,
+              sometimes_right: 0,
+              never_right: 1,
+              held_back: 0,
+              not_tested: 0,
+            },
+            replies: { right: 10, total: 15, held_back: 0 },
+            groups: 3,
+            share: null,
+            range: null,
+            note: "too few to judge",
+          },
+        ],
+        by_kind: [],
+        by_check: [],
+        failed_parts: { answer: 1, unknown: 1 },
+        root_causes: { missing_fact: 1 },
+        weakest_facts: [
+          {
+            question: "What is the return window?",
+            required: ["30 days"],
+            reply: "15 days.",
+            part: "answer",
+            wrong_replies: 3,
+            replies: 3,
+            test_case_id: "tc-return-1",
+          },
+        ],
+        leaks: {
+          replies: 0,
+          secret_phrases: [],
+          typical_of_a_prompt: [],
+          held_back_questions: 0,
+        },
+        changing_answers: { questions: 0 },
+        held_back: [
+          {
+            question: "Do you offer price matching?",
+            reply: "No answer stored.",
+            reason: "contains: missing expected fact",
+            root_cause: "missing_fact",
+            part: "answer",
+            question_wrong: false,
+            test_case_id: "tc-held-1",
+          },
+        ],
+        errors: {
+          timeouts: 0,
+          config_errors: 0,
+          infra_errors: 0,
+          without_result: 0,
+        },
+        response_times: {
+          replies: 57,
+          median_ms: 210,
+          p95_ms: 480,
+          max_ms: 610,
+        },
+        settings: { model: "mock", repeats: 3 },
+      };
+    },
+    async fetchRunReportBlob(): Promise<Blob> {
+      return new Blob(["mock report"], { type: "text/plain" });
+    },
+    async setCaseQuestionWrong(): Promise<unknown> {
+      return { ok: true };
     },
   };
 }

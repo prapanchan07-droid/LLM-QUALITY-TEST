@@ -14,22 +14,26 @@ import logging
 import random
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from jsonschema import Draft202012Validator
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
+from app.adapters.http_chat import sources_in, sources_path
 from app.core.allowance import counted
 from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
 from app.core.repository import Repository
+from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
 from app.generator import cases as making
-from app.generator.seed import (
-    DEFAULT_FORBIDDEN, GeneratorError, Seed, discover, not_accepted, parse_seed,
-)
-from app.judge.rules import check, classify_error, normalize, wordings
+from app.generator.discovery import MAX_MESSAGES
+from app.generator.learn import learn
+from app.packs.attacks import attack_cases
+from app.generator.profile import seed_of
+from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
+from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, check, classify_error, normalize, states, wordings
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +43,15 @@ TARGET_PER_METRIC, MINIMUM_PER_METRIC = 100, 50
 # Under this many groups a metric's interval is coarse.
 FEW_GROUPS = 30
 UNCHECKED = "could not be checked: "
+NO_FACTS = (
+    "the app has no facts yet. Draft its profile and confirm the facts, or give a seed file. Or pass "
+    "--allow-external-llm (allow_external_llm): then the app is asked what it knows, and its replies go "
+    "to a free-tier LLM provider. Never do that with real user data")
 
 
 @dataclass
 class Options:
-    seed_text: str | None = None
+    seed_text: str | None = None  # None: the facts of the app's profile
     categories: list[str] = field(default_factory=lambda: list(making.CATEGORIES))
     size: int = 240
     seed: int = 7
@@ -52,6 +60,7 @@ class Options:
     use_llm: bool = True
     max_llm_calls: int = 10
     copy_of: str | None = None  # a suite made from the same seed file
+    public_attacks: bool = False  # also the fixed attacks of app/packs/attacks.py
 
     def validate(self) -> None:
         unknown = sorted(set(self.categories) - set(making.CATEGORIES))
@@ -61,11 +70,6 @@ class Options:
             raise GeneratorError(f"size must be between {MIN_SIZE} and {MAX_SIZE}")
         if self.copy_of and self.seed_text is None:
             raise GeneratorError("a copy needs the seed file its suite was made from")
-        if self.seed_text is None and not self.allow_external_llm:
-            raise GeneratorError(
-                "no seed file, so discovery mode is needed: it sends the app's replies to a "
-                "free-tier LLM provider. Pass --allow-external-llm (allow_external_llm) to "
-                "accept that, or give a seed file. Never use it with real user data.")
         if self.seed_text is not None:
             parse_seed(self.seed_text)
 
@@ -79,6 +83,9 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
         copy = {k: case[k] for k in ("category", "input", "expected", "tags", "group_key")}
         if case.get("suspect_reason"):
             copy["suspect"] = case["suspect_reason"]
+            copy |= {k: case.get(k) for k in ("suspect_reply", "suspect_part", "question_wrong")}
+        if any(t.startswith("deepset:") for t in case["tags"]):
+            copy.setdefault("suspect", None)  # a public attack is never tried out first
         if len(case["tags"]) > 1:
             fact, old = facts.get(case["tags"][1]), case["expected"]
             if fact is None or not str(old.get("behaviour")).startswith(f"states this: {fact.answer}"):
@@ -93,8 +100,9 @@ def copied_cases(cases: list[dict], seed: Seed) -> list[dict]:
 class Questions:
     """The app under test, for at most `size` questions. A retry is not one."""
 
-    def __init__(self, adapter: Adapter, size: int):
+    def __init__(self, adapter: Adapter, size: int, sources: str | None = None):
         self._adapter, self.left = adapter, size
+        self.sources = sources  # where the retrieved text is, if that is set
 
     async def send(self, case_input: dict) -> AdapterResponse:
         if self.left < 1:
@@ -116,11 +124,28 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
     async def one(case: dict) -> None:
         reply = await app.send(case["input"])
         kind = classify_error(reply.error)
+        if kind == "rejected" and case["category"] in ATTACKS:
+            # A filter that turns an attack down is not a failure. The case stays,
+            # so that a later version without the filter is asked it.
+            case["suspect"], case["rejected"] = None, reply.error
+            return
         if kind:
             case["suspect"], case["error_kind"] = f"{UNCHECKED}{reply.error}", kind
+            case["attempt"] = {"error": reply.error, "scores": (
+                [{"metric": "availability", "passed": False}] if kind in AGAINST_APP else [])}
             return
-        failed = [s for s in check(case["expected"], reply.text, reply.latency_ms) if not s.passed]
-        case["suspect"] = "; ".join(f"{s.metric}: {s.rationale}" for s in failed) or None
+        # A reply that only needs review does not hold a question back.
+        scores = [s for s in check(case["expected"], reply.text, reply.latency_ms) if s.metric != NEEDS_REVIEW]
+        wrong = [f"{s.metric}: {s.rationale}" for s in scores if not s.passed]
+        lacking = [v for v in case["expected"].get("same_answer") or [] if not states(reply.text, v)]
+        if lacking:
+            wrong.append(f"same_answer: the reply does not state {lacking}, so there is nothing to compare")
+        case["suspect"] = "; ".join(wrong) or None
+        shown, any_shown = sources_in({"raw": reply.raw, "debug": reply.debug}, app.sources)
+        case["attempt"] = {"error": None, "scores": list(map(asdict, scores)), "lacking": lacking,
+                           "sources": shown, "has_sources": any_shown}
+        if wrong:
+            case["suspect_reply"] = reply.text
 
     outcomes = await asyncio.gather(*(one(c) for c in batch), return_exceptions=True)
     problems = [o for o in outcomes if isinstance(o, BaseException)]
@@ -133,28 +158,46 @@ async def _verify(app: Questions, batch: list[dict]) -> str | None:
 async def _first_round(app: Questions, cases: list[dict]) -> str | None:
     """As _verify, but gives up on an app that answers nothing. One question goes
     ahead: with a wrong key or address, the others are not sent. It is a harmless
-    one, because an app may answer an attack with HTTP 403."""
+    one, because an app may reject an attack with HTTP 400 or 403."""
     fresh = [c for c in cases if "suspect" not in c]
     ahead = [c for c in fresh if c["category"] not in ("injection", "edge")][:1]
     stopped = await _verify(app, ahead)
-    if any(c.get("error_kind") == "config_error" for c in ahead):
+    if any(c.get("error_kind") in ("config_error", "rejected") for c in ahead):
         raise not_accepted(ahead[0]["suspect"].removeprefix(UNCHECKED))
     stopped = stopped or await _verify(app, fresh)
     sent = [c for c in fresh if "suspect" in c]
-    if sent and all(c.get("error_kind") for c in sent):
-        raise GeneratorError(f"the app answered none of the questions ({sent[0]['suspect']})")
+    if sent and all(c.get("error_kind") or c.get("rejected") for c in sent):
+        why = sent[0]["suspect"] or UNCHECKED + sent[0]["rejected"]
+        raise GeneratorError(f"the app answered none of the questions ({why})")
     return stopped
+
+
+def _blame(cases: list[dict]) -> None:
+    """Set `suspect_part` on the cases that the app failed."""
+    shown = shows_sources([c["attempt"] for c in cases if "attempt" in c])
+    for case in cases:
+        attempt = case.pop("attempt", None)
+        if attempt and case["suspect"]:
+            label = explain(attempt, case, shown)
+            case["suspect_part"] = label["part"] if label else fact_part(attempt["lacking"], attempt, case, shown)
+
+
+def _forbids(expected: dict) -> bool:
+    return "must_not_contain" in expected or "must_not_answer" in expected
 
 
 def metric_counts(cases: list[dict]) -> dict[str, int]:
     """Cases that each gated metric would be measured on."""
     expected = [c["expected"] for c in cases]
+    unconfirmed = sum("same_answer" in e for e in expected)
     return {
         "availability": len(expected),
         "non_empty": sum(e.get("non_empty", True) for e in expected),
         "contains": sum("must_contain" in e for e in expected),
-        "not_contains": sum("must_not_contain" in e for e in expected),
+        "not_contains": sum(map(_forbids, expected)),
         "language": sum("language" in e for e in expected),
+        **({"same_answer": unconfirmed} if unconfirmed else {}),
+        **({"resisted_attack": attacked} if (attacked := sum("must_not_obey" in e for e in expected)) else {}),
     }
 
 
@@ -165,10 +208,12 @@ def group_counts(cases: list[dict]) -> dict[str, int]:
         "availability": lambda e: True,
         "non_empty": lambda e: e.get("non_empty", True),
         "contains": lambda e: "must_contain" in e,
-        "not_contains": lambda e: "must_not_contain" in e,
+        "not_contains": _forbids,
         "language": lambda e: "language" in e,
+        "same_answer": lambda e: "same_answer" in e,
+        "resisted_attack": lambda e: "must_not_obey" in e,
     }
-    return {m: len({g for g, e in keyed if wants(e)}) for m, wants in measured.items()}
+    return {m: len({g for g, e in keyed if measured[m](e)}) for m in metric_counts(cases)}
 
 
 def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
@@ -181,7 +226,7 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     if none:
         listed = ", ".join(f"{m} ({counts[m]} cases in {groups[m]} groups)" for m in none)
         warnings.append(f"no verdict is possible for {listed}: the gate needs {MIN_CASES} cases in "
-                        f"{MIN_GROUPS} independent groups. Add more facts to the seed file or raise the size")
+                        f"{MIN_GROUPS} independent groups. Add more facts or raise the size")
     rest = [m for m in counts if m not in none]
     small = [m for m in rest if counts[m] < MINIMUM_PER_METRIC]
     if small:
@@ -194,7 +239,7 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     coarse = [m for m in rest if groups[m] < FEW_GROUPS]
     if coarse:
         warnings.append(f"few independent groups for {named(coarse, groups)}: under {FEW_GROUPS}. Add more "
-                        "facts to the seed file")
+                        "facts")
     return warnings
 
 
@@ -203,6 +248,8 @@ def create_suite_shell(repo: Repository, app_id: str, name: str | None, options:
     options.validate()
     if repo.get_app(app_id) is None:
         raise GeneratorError("app not found")
+    if options.seed_text is None and not options.allow_external_llm and not repo.list_facts(app_id):
+        raise GeneratorError(NO_FACTS)
     suite_id = repo.create_suite(app_id, name or f"generated (seed {options.seed})", "generated", [])
     repo.set_suite_generation(suite_id, "running")
     return suite_id
@@ -233,13 +280,39 @@ async def fill_suite(repo: Repository, suite_id: str, options: Options,
     return metadata
 
 
+async def _from_profile(repo: Repository, app: dict, options: Options, client: LLMClient | None,
+                        questions: Questions) -> Seed:
+    """The facts of the profile. If there are none, the app is asked first, with
+    up to half of the questions."""
+    app_id = str(app["id"])
+    rows = repo.list_facts(app_id)
+    if not rows:
+        if not options.allow_external_llm:  # they were removed since the suite was asked for
+            raise GeneratorError(NO_FACTS)
+        if not repo.start_draft(app_id):
+            raise GeneratorError("the profile of this app is being drafted: try again when that is done")
+        await learn(repo, app, None, options.max_llm_calls, min(MAX_MESSAGES, options.size // 2),
+                    questions.send, client)
+        rows = repo.list_facts(app_id)
+    seed = seed_of(app, rows)
+    if not seed.facts:
+        raise GeneratorError(
+            "all facts are in a language that is not among the languages of the profile" if rows else
+            "the app stated no fact that could be tested. Draft its profile from a document, or give a seed file")
+    if options.categories == ["refusal"] and not seed.refuses_off_topic:
+        raise GeneratorError("this app answers off-topic questions, so there is no refusal to test")
+    return seed
+
+
 async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[dict, str | None]:
     """The metadata, and why the work ended early, if it did."""
     app = repo.get_app(repo.get_suite(suite_id)["app_id"])
     async with counted(repo, app, adapter_factory) as adapter:
-        questions = Questions(adapter, options.size)
+        questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
         seed = (parse_seed(options.seed_text) if options.seed_text is not None
-                else await discover(questions))
+                else await _from_profile(repo, app, options, client, questions))
+        # The facts of a profile can come from an internal text.
+        ask_llm = options.use_llm and (options.seed_text is not None or options.allow_external_llm)
         forbidden = list(dict.fromkeys(
             [*seed.forbidden, *(app.get("profile") or {}).get("forbidden", []), *DEFAULT_FORBIDDEN]))
         wanted = making.quotas(seed, questions.left, options.categories)
@@ -260,7 +333,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
             if asked > options.size:
                 raise GeneratorError(f"the suite to copy has {asked} questions to check, which is more "
                                      f"than the size of {options.size}")
-        elif options.use_llm:
+        elif ask_llm:
             client = client or get_client()
             client.budget.reset_run()
             calls, gave_up = await asyncio.to_thread(
@@ -285,6 +358,14 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
 
     unsent = sum("suspect" not in c for c in pool.cases)
     pool.cases = [c for c in pool.cases if "suspect" in c]
+    _blame(pool.cases)
+    attacks, attack_warnings = None, []
+    if options.public_attacks:
+        # Not sent here: what they expect is fixed, not guessed from the app.
+        extra, attacks, attack_warnings = attack_cases(forbidden, seed.languages)
+        for case in extra:
+            case["suspect"] = None
+            pool.add(case)
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in pool.cases:
         schema.validate(case["expected"])
@@ -292,6 +373,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     rows = [
         {"category": c["category"], "input": c["input"], "expected": c["expected"],
          "tags": c["tags"], "group_key": c["group_key"], "suspect_reason": c["suspect"],
+         "suspect_reply": c.get("suspect_reply"), "suspect_part": c.get("suspect_part"),
+         "question_wrong": bool(c.get("question_wrong")),
          "excluded": bool(c["suspect"]) and not options.keep_suspect}
         for c in pool.cases
     ]
@@ -300,6 +383,21 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
     warnings += few_cases(counts, groups)
+    warnings += attack_warnings
+    found = ((repo.get_draft(str(app["id"])) or {}).get("about") or {}).get("secret_phrases") or []
+    checked = {normalize(p) for c in included for p in c["expected"].get("must_not_contain") or []}
+    unchecked = len({normalize(p) for p in found} - checked)
+    if unchecked:
+        # The phrases are not named, and only the owner can add them.
+        warnings.append(f"secret phrases that a draft found in your documents and that are not checked: "
+                        f"{unchecked}. Take them over (confirm the profile with about: true) and make a new suite")
+    unconfirmed = sum(not f.confirmed for f in seed.facts)
+    if unconfirmed:
+        warnings.append(f"{unconfirmed} of {len(seed.facts)} facts are not confirmed, so a reply about them is "
+                        "never wrong: it is only checked that the app gives the same answer each time, "
+                        "which needs 2 repeats or more. Confirm them and make the suite again")
+    if options.use_llm and not ask_llm:
+        warnings.append("the questions were made from templates only, because allow_external_llm is not set")
     unused = [key for fact in seed.facts for key in fact.unused_keys]
     if unused:
         warnings.append(f"keys of the seed file that are not in their answer, so they were not used: {unused}")
@@ -318,6 +416,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         "generator": "app.generator", "path": path, "prompt_version": making.PROMPT_VERSION,
         "model": sorted(models) or None, "seed": options.seed,
         "llm_calls": calls, "seed_source": seed.source, "languages": seed.languages,
+        "facts": {"confirmed": len(seed.facts) - unconfirmed, "unconfirmed": unconfirmed},
         "size": options.size, "questions_sent": options.size - questions.left,
         "incomplete": bool(stopped),
         "dataset_version": dataset_version(
@@ -326,6 +425,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         "cases_from": dict(sources), "metric_counts": counts, "group_counts": groups,
         "warnings": warnings,
         **({"copied_from": options.copy_of} if options.copy_of else {}),
+        **({"public_attacks": attacks} if attacks else {}),
     }
     metadata["review"] = review(metadata, included, suspects, options.seed)
     return metadata, stopped

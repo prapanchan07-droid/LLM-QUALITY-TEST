@@ -111,3 +111,12 @@ def test_010_adds_the_daily_limit_and_changes_no_app():
     assert "create table if not exists app_usage" in sql
     assert "alter table app_usage enable row level security" in sql
     assert not re.search(r"\b(drop|delete from|update|insert)\b", sql)
+
+
+def test_012_adds_facts_and_drafts_and_changes_no_app():
+    sql = (ROOT / "backend" / "migrations" / "012_app_profiles.sql").read_text(encoding="utf-8").lower()
+    for table in ("app_facts", "profile_drafts"):
+        assert f"create table if not exists {table}" in sql and f"alter table {table} enable row level security" in sql
+    # The older kinds of jobs stay allowed.
+    assert "check (kind in ('run', 'evaluation', 'generation', 'profile'))" in sql
+    assert not re.search(r"\b(drop table|delete from|update|insert)\b", sql)

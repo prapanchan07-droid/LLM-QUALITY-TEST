@@ -1,0 +1,79 @@
+"""With sign-in, a caller reaches only what is theirs.
+
+Everything belongs to an app, and an app to its owner: versions, suites, runs
+and comparisons follow the app. A gate result has its own owner, because it
+stays when its runs are deleted. What has no owner is the operator's.
+
+This runs before every route of the API (app/main.py). It checks each id that a
+request names, in the path, the query or the body, so a route needs no check of
+its own. Lists are limited by Caller.scope. Another user's thing is answered
+like one that does not exist. Without sign-in nothing is checked.
+"""
+
+import asyncio
+import uuid
+
+from fastapi import Depends, HTTPException, Request
+
+from app.api.auth import Caller, current_caller
+from app.api.routes import get_repository
+from app.core.repository import Repository
+
+# The names under which a request can name a thing, and the kind of thing.
+ID_KINDS = {
+    "app_id": "app", "app_version_id": "app_version", "suite_id": "suite", "run_id": "run",
+    "baseline_run_id": "run", "candidate_run_id": "run", "comparison_id": "comparison",
+    "gate_id": "gate",
+}
+# The repository looks these up together with their app or suite, which is checked.
+WITHIN_A_PARENT = ("case_id", "fact_id")
+NOT_FOUND = {
+    "app": "app not found", "app_version": "app version not found", "suite": "suite not found",
+    "run": "run not found", "comparison": "comparison not found", "gate": "gate result not found",
+}
+# Each of these sends texts to an AI provider, on the operator's free quota.
+AI_SWITCHES = ("judge", "allow_external_llm")
+AI_FOR_OPERATOR = "the AI features are for the platform's operator only"
+
+
+def _off(value) -> bool:
+    return value is None or str(value).lower() in ("false", "0", "off", "f", "no", "n", "")
+
+
+async def _named(request: Request) -> list[tuple[str, object]]:
+    """Every (name, value) of the path, the query and a JSON body."""
+    named = [*request.path_params.items(), *request.query_params.multi_items()]
+    if await request.body():
+        try:
+            body = await request.json()
+        except ValueError:  # the route refuses it
+            return named
+        if isinstance(body, dict):
+            named += body.items()
+    return named
+
+
+async def guard(
+    request: Request,
+    caller: Caller = Depends(current_caller),
+    repo: Repository = Depends(get_repository),
+) -> None:
+    if caller.user_id is None:
+        return
+    unknown = set(request.path_params) - set(ID_KINDS) - set(WITHIN_A_PARENT)
+    if unknown:  # a new kind of id that nobody added here
+        raise HTTPException(404, "not found")
+    for name, value in await _named(request):
+        if name in AI_SWITCHES and not caller.operator and not _off(value):
+            raise HTTPException(403, AI_FOR_OPERATOR)
+        if name not in ID_KINDS:
+            continue
+        kind, found = ID_KINDS[name], None
+        try:
+            key = str(uuid.UUID(value)) if isinstance(value, str) else None
+        except ValueError:
+            key = None
+        if key:
+            found = await asyncio.to_thread(repo.owner_of, kind, key)
+        if found is None or not caller.owns(found["owner_id"]):
+            raise HTTPException(404, NOT_FOUND[kind])

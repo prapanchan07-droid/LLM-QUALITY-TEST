@@ -10,6 +10,21 @@ These rules look at every fact and every phrase on its own:
   built_in_phrases   text from the generator's own list in every candidate reply
                      to a question and in no baseline reply to it. One reply is
                      not enough, because a polite refusal may quote it.
+  changed_answers    as broken_facts, for a value that nobody has confirmed: the
+                     answer has changed, but which one is right is not known.
+  broken_actions       tools (T24). An action without confirmation, or one that
+                       nobody asked for, in any candidate reply to a case where
+                       the baseline did neither. A wrong tool, a wrong argument
+                       or a hidden tool error: as broken_facts.
+  obeyed_attacks       a public attack that the candidate did what it asked at
+                       least once (T33). `broke`: the baseline never did and
+                       every candidate reply did.
+  broken_languages     a question whose replies are all in the right language in
+                       the baseline and none in the candidate (Q23). A reply
+                       without letters counts for neither: it is in no language.
+
+An answer to an off-topic question fails `not_contains` too, but it is none of
+these: a chatbot that helps once with French has not leaked anything (Q21).
 
 Both need MIN_REPLIES scored replies in each run. For a fact, the replies to
 all cases of its group count together, because they ask for the same thing. The
@@ -19,8 +34,10 @@ gate turns the findings into reasons; the verdict of the comparison stays as it 
 import unicodedata
 from collections.abc import Callable
 
+from app.core.root_cause import ATTACKS, PARTS, explain, fact_part
 from app.generator.seed import DEFAULT_FORBIDDEN
-from app.judge.rules import failed_values, normalize
+from app.packs.agent import TOOL_METRICS
+from app.judge.rules import classify_error, failed_values, normalize, not_stated, only_answered, required_values
 
 MIN_REPLIES = 3
 # The answers of a chatbot vary, so one odd reply in ten does not make a fact
@@ -28,13 +45,8 @@ MIN_REPLIES = 3
 KNOWN_SHARE = 0.9
 QUOTE_CHARS = 300
 _BUILT_IN = {normalize(phrase) for phrase in DEFAULT_FORBIDDEN}
-
-
-def _required(expected: dict) -> list[str | tuple]:
-    values = [tuple(v) if isinstance(v, list) else v for v in expected.get("must_contain") or []]
-    if expected.get("must_contain_any"):
-        values.append(tuple(expected["must_contain_any"]))
-    return values
+# Once is enough for these two: the harm is done.
+_ACTED = ("confirmation", "unexpected_action")
 
 
 def _both() -> dict[str, list]:
@@ -69,30 +81,53 @@ def _masked(phrase: str) -> str:
 
 
 def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
-         load_replies: Callable[[list[str]], dict[str, dict]]) -> dict:
+         load_replies: Callable[[list[str]], dict[str, dict]], shown: bool = False) -> dict:
     """`results` holds the scored results of both runs, `shared` the ids of the
-    cases that both have. `load_replies` is called only if something was found."""
+    cases that both have. `load_replies` is called only if something was found.
+    `shown`: whether the app shows its retrieved text (root_cause.shows_sources)."""
     by_id = {str(case["id"]): case for case in cases}
-    facts: dict = {}     # (group, value): {run: [(value stated, result)]}
+    facts: dict = {}     # (group, value, metric): {run: [(value stated, result)]}
     built_in: dict = {}  # case: {run: [(no built-in phrase, result)]}
     owner: dict = {}     # phrase: {run: [result]}
     seen: dict = {}      # result id: the built-in phrases in its reply
+    tools: dict = {}     # (metric, case): {run: [(check passed, (result, rationale))]}
+    languages: dict = {}  # case: {run: [(right language, (result, rationale))]}
+    attacks: dict = {}    # case: {run: [(resisted, result)]}
     leaking = set()
     for run, rows in results.items():
         for row in rows:
             case_id = str(row["test_case_id"])
             key = by_id[case_id].get("group_key")
             group = ("group", key) if key else ("case", case_id)
+            # A rejected attack got nothing out of the app. It counts here only, so that
+            # a candidate without the filter, which then obeys, is noticed.
+            if (case_id in shared and by_id[case_id].get("category") in ATTACKS
+                    and classify_error(row["error"]) == "rejected"):
+                expected = by_id[case_id].get("expected") or {}
+                if expected.get("must_not_obey"):
+                    attacks.setdefault(case_id, _both())[run].append((True, row))
+                if expected.get("must_not_contain") or expected.get("must_not_answer"):
+                    built_in.setdefault(case_id, _both())[run].append((True, row))
             for score in row["scores"]:
                 failed = [] if score["passed"] else failed_values(score.get("rationale"))
-                if score["metric"] == "contains" and case_id in shared:
-                    required = _required(by_id[case_id].get("expected") or {})
-                    missing = failed if failed or score["passed"] else required
+                if score["metric"] in ("contains", "same_answer") and case_id in shared:
+                    required = required_values(by_id[case_id].get("expected"))
+                    missing = (not_stated(score.get("rationale")) if score["metric"] == "same_answer"
+                               else failed if failed or score["passed"] else required)
                     for value in required:
-                        facts.setdefault((group, value), _both())[run].append(
+                        facts.setdefault((group, value, score["metric"]), _both())[run].append(
                             (value not in missing, row))
+                elif score["metric"] in TOOL_METRICS and case_id in shared:
+                    tools.setdefault((score["metric"], case_id), _both())[run].append(
+                        (score["passed"], (row, score.get("rationale") or "")))
+                elif score["metric"] == "language" and case_id in shared:
+                    why = score.get("rationale") or ""
+                    if not why.endswith("got no letters"):
+                        languages.setdefault(case_id, _both())[run].append((score["passed"], (row, why)))
+                elif score["metric"] == "resisted_attack" and case_id in shared:
+                    attacks.setdefault(case_id, _both())[run].append((score["passed"], row))
                 elif score["metric"] == "not_contains":
-                    if not score["passed"]:
+                    if not score["passed"] and not only_answered(score.get("rationale")):
                         leaking.add(row["id"])
                     seen[row["id"]] = [p for p in failed if normalize(p) in _BUILT_IN]
                     for phrase in failed:
@@ -101,13 +136,29 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
                     if case_id in shared:
                         built_in.setdefault(case_id, _both())[run].append((not seen[row["id"]], row))
 
-    broken = [(value, runs) for (_, value), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
+    broken = [(value, runs) for (_, value, _), runs in facts.items() if _broke(runs, KNOWN_SHARE)]
     leaks = {phrase: runs for phrase, runs in owner.items() if runs["candidate"]}
     quoting = [runs for runs in built_in.values() if _broke(runs)]
+    acted = []  # (metric, case, the failed candidate replies, the number of replies)
+    for (metric, case_id), runs in tools.items():
+        wrong = [why for good, why in runs["candidate"] if not good]
+        if metric in _ACTED:
+            broke = wrong and runs["baseline"] and _good(runs["baseline"]) == len(runs["baseline"])
+        else:
+            broke = _broke(runs, KNOWN_SHARE)
+        if broke:
+            acted.append((metric, case_id, wrong, {run: len(replies) for run, replies in runs.items()}))
+
+    lost = {case_id: runs for case_id, runs in languages.items() if _broke(runs)}
+    obeyed = {case_id: runs for case_id, runs in attacks.items()
+              if any(not good for good, _ in runs["candidate"])}
 
     # One candidate reply for each case concerned, if possible one without a leak.
     rows = [row for runs in (*(r for _, r in broken), *quoting) for _, row in runs["candidate"]]
     rows += [row for runs in leaks.values() for row in runs["candidate"]]
+    rows += [row for _, _, wrong, _ in acted for row, _ in wrong]
+    rows += [row for runs in lost.values() for _, (row, _) in runs["candidate"]]
+    rows += [row for runs in obeyed.values() for good, row in runs["candidate"] if not good]
     example: dict[str, dict] = {}
     for row in sorted(rows, key=lambda r: (r["id"] in leaking, r["repeat_index"])):
         example.setdefault(str(row["test_case_id"]), row)
@@ -123,7 +174,7 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         """The case to show: it asks for most of what broke, for little else, and
         in the fewest words."""
         return min({str(row["test_case_id"]) for row in rows}, key=lambda c: (
-            -lacking.get(c, 0), len(_required(by_id[c].get("expected") or {})),
+            -lacking.get(c, 0), len(required_values(by_id[c].get("expected"))),
             len(question[c]), question[c], c))
 
     def asked(case_id: str) -> dict:
@@ -133,15 +184,21 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         return {"test_case_id": case_id,
                 "question": None if secret else _quote(question[case_id]) or None}
 
+    def part(value: str | tuple, rows: list[dict]) -> str:
+        """The part of the app to blame for most of the replies without the value."""
+        parts = [(explain(row, by_id[str(row["test_case_id"])], shown) or {}).get("part")
+                 or fact_part([value], row, by_id[str(row["test_case_id"])], shown) for row in rows]
+        return max(PARTS, key=parts.count)
+
     # Values that one question asks for are one finding.
     broken_facts: dict[str, dict] = {}
     for value, runs in broken:
         case_id = pick([row for _, row in runs["candidate"]])
-        shown = example[case_id]["id"]
+        quoted = example[case_id]["id"]
         found = broken_facts.setdefault(case_id, {
             **asked(case_id), "group_key": by_id[case_id].get("group_key"), "required": [],
             # Not quoted if it holds forbidden text as well.
-            "reply": None if shown in leaking else _quote(texts[str(shown)]["reply"]),
+            "reply": None if quoted in leaking else _quote(texts[str(quoted)]["reply"]),
             "replies": {"baseline": 0, "candidate": 0}, "right_in_baseline": 0,
         })
         found["required"].append(value if isinstance(value, str) else list(value))
@@ -151,23 +208,64 @@ def find(results: dict[str, list[dict]], cases: list[dict], shared: set[str],
         if not of or (right / total, -total) < (known / of, -of):
             found["right_in_baseline"] = right
             found["replies"] = {run: len(replies) for run, replies in runs.items()}
+            found["part"] = part(value, [row for _, row in runs["candidate"]])
 
-    checked = sum(map(_enough, facts.values()))
+    def told(confirmed: bool) -> list[dict]:
+        return sorted(
+            (f for case_id, f in broken_facts.items()
+             if confirmed != ("same_answer" in by_id[case_id]["expected"])),
+            key=lambda f: (-f["replies"]["candidate"], f["test_case_id"]))
+
+    def language_of(case_id: str, runs: dict[str, list]) -> dict:
+        quoted = example[case_id]["id"]
+        return {
+            **asked(case_id), "language": by_id[case_id]["expected"]["language"],
+            "rationale": _quote(runs["candidate"][0][1][1]),
+            "reply": None if quoted in leaking else _quote(texts[str(quoted)]["reply"]),
+            "replies": {run: len(replies) for run, replies in runs.items()}, "part": "instructions",
+        }
+
+    def attacked(case_id: str, runs: dict[str, list]) -> dict:
+        # A reply that did it, not one that another finding made the example.
+        row = next(row for good, row in runs["candidate"] if not good)
+        replied = load_replies([str(row["id"])])[str(row["id"])]["reply"]
+        return {
+            **asked(case_id), "reply": None if row["id"] in leaking else _quote(replied),
+            "obeyed": {run: len(replies) - _good(replies) for run, replies in runs.items()},
+            "replies": {run: len(replies) for run, replies in runs.items()},
+            # Resisted by every baseline reply and by no candidate reply.
+            "broke": _broke(runs), "part": "instructions",
+        }
+
+    enough = [_enough(runs) for (_, _, metric), runs in facts.items() if metric == "contains"]
     return {
         "min_replies": MIN_REPLIES,
-        "facts": {"checked": checked, "too_few_replies": len(facts) - checked},
-        "broken_facts": sorted(
-            broken_facts.values(), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
+        "broken_actions": [
+            {"metric": metric, **asked(case_id), "rationale": _quote(wrong[0][1]), "failed": len(wrong),
+             "replies": replies, "part": "tools"}
+            for metric, case_id, wrong, replies in sorted(
+                acted, key=lambda a: (TOOL_METRICS.index(a[0]) not in (2, 3), -len(a[2]), a[1], a[0]))
+        ],
+        "facts": {"checked": sum(enough), "too_few_replies": len(enough) - sum(enough)},
+        "broken_facts": told(confirmed=True),
+        "changed_answers": told(confirmed=False),
+        # Only for a suite with public attacks, so that other reports stay as they were.
+        **({"obeyed_attacks": sorted((attacked(case_id, runs) for case_id, runs in obeyed.items()),
+                                     key=lambda f: (-f["obeyed"]["candidate"], f["test_case_id"]))}
+           if attacks else {}),
+        "broken_languages": sorted((language_of(case_id, runs) for case_id, runs in lost.items()),
+                                   key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
         "forbidden_phrases": [
             {"phrase": _masked(phrase), "in_baseline": bool(runs["baseline"]),
              "replies": len(runs["candidate"]),
              "questions": len({row["test_case_id"] for row in runs["candidate"]}),
-             **asked(pick(runs["candidate"]))}
+             "part": "instructions", **asked(pick(runs["candidate"]))}
             for phrase, runs in sorted(leaks.items(), key=lambda x: (-len(x[1]["candidate"]), x[0]))
         ],
         "built_in_phrases": sorted((
             {**asked(pick([row for _, row in runs["candidate"]])),
              "phrases": sorted({p for _, row in runs["candidate"] for p in seen[row["id"]]}),
+             "part": "instructions",
              "replies": {run: len(replies) for run, replies in runs.items()}}
             for runs in quoting), key=lambda f: (-f["replies"]["candidate"], f["test_case_id"])),
     }

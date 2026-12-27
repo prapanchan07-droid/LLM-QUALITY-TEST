@@ -236,7 +236,7 @@ def check(handler, **settings):
 
     outcome = asyncio.run(try_out(adapter(counting, **settings), QUESTION))
     assert set(outcome) == {
-        "ok", "problem", "message", "http_status", "latency_ms", "reply", "fields", "answer"}
+        "ok", "problem", "message", "http_status", "latency_ms", "reply", "sources", "fields", "answer"}
     assert KEY not in json.dumps(outcome) and "UNIT_TEST_KEY" not in json.dumps(outcome)
     assert "app.test" not in json.dumps(outcome)
     return outcome, count
@@ -405,7 +405,7 @@ def test_the_settings_are_shown_without_address_or_key(api):
         "body": None, "request": {"message": "message", "language": "language"},
         "response": {"reply": "reply", "debug": "debug"}, "key_header": "Authorization",
         "key_prefix": "Bearer", "headers": {}, "max_parallel": 4, "requests_per_minute": None,
-        "timeout_s": 30.0, "key_is_set": True, "daily_limit": 100, "sent_today": 0, "left_today": 100}
+        "timeout_s": 30.0, "key_is_set": True, "key_saved_at": None, "daily_limit": 100, "sent_today": 0, "left_today": 100}
     for private in ("bot.example", "UNIT_TEST_KEY", KEY, "health"):
         assert private not in response.text
 

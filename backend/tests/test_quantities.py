@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.judge.quantities import _SMALL, _fold, parse, read, with_unit
+from app.judge.quantities import _SMALL, _fold, parse, read, unstated, with_unit
 from app.judge.rules import contains, normalize
 
 # required value: (ways to state it, other facts)
@@ -175,6 +175,19 @@ def test_odd_replies_do_not_break_the_reader():
     for cut_off in ("", " ", "-", "5 to", "to 5", "Rs", "$ to $", "9:", ":30", ".", "5.", "(5", "5 (five",
                     "5 per", "half a", "and a half", "twenty-", "a", "1/", "lakh", "½", "5 p.m", "காலை", "बजे"):
         assert not contains(cut_off, "30 days"), cut_off
+
+
+@pytest.mark.parametrize("claim, text, missing", [
+    ("Keys cost Rs. 500.", "Keys: Rs. 500", []), ("Keys cost Rs. 500.", "Keys: Rs. 450", ["Rs. 500"]),
+    ("It takes two hours.", "Takes 2 hours.", []), ("It takes 2 days.", "Takes 2 hours.", ["2 days"]),
+    ("The gym costs Rs. 500.", "Gym | 500", []),  # in a table, the unit is in another row
+    ("One of the gates is open.", "The gate is open.", []), ("Two gates are open.", "The gates are open.", ["Two"]),
+    # No quantities, but still numbers.
+    ("Call 1800-123-456.", "Call 1800-123-457.", ["1800-123-456"]), ("Call 1800-123-456.", "Call 1800-123-456", []),
+    ("Version 2.4.1 is needed.", "Version 2.4.0 is needed.", ["2.4.1"]),
+])
+def test_numbers_that_a_text_does_not_state(claim, text, missing):
+    assert unstated(claim, text) == missing
 
 
 def test_only_a_text_that_is_one_quantity_is_compared_by_value():

@@ -23,6 +23,10 @@ providers:
   - name: groq
     requests_per_minute: 10
     requests_per_day: 100
+    # From its reply headers on 2026-12-25. The prompt and the longest allowed
+    # answer are booked together, so a larger request is refused.
+    tokens_per_minute: 8000
+    max_output_tokens: 6000
     models:
       judge: openai/gpt-oss-120b
       generate: openai/gpt-oss-120b

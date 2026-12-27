@@ -1,6 +1,6 @@
 """Live check of the judge on the stored demo run: real Gemini free-tier calls.
 
-    python scripts/judge_smoke.py [run_id]
+    python scripts/judge_smoke.py --allow-external-llm [run_id]
 
 At most 10 results, 5 per call, within a budget of 15 requests. Prints verdicts
 only and stores nothing. Not for tests or CI.
@@ -33,13 +33,18 @@ def pick_run(repo, run_id: str | None) -> dict | None:
     return next((r for r in runs if r["status"] == "completed"), None)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if "--allow-external-llm" not in args:
+        print("This sends stored replies to Gemini's free tier: add --allow-external-llm.", file=sys.stderr)
+        return 2
+    args.remove("--allow-external-llm")
     if open_pool() is None:
         print("DATABASE_URL is not set. Add it to .env.", file=sys.stderr)
         return 1
     try:
         repo = PostgresRepository()
-        run = pick_run(repo, sys.argv[1] if len(sys.argv) > 1 else None)
+        run = pick_run(repo, args[0] if args else None)
         if run is None:
             print("No completed demo run. Seed and run the suite first.", file=sys.stderr)
             return 1

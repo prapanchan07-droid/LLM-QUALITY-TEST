@@ -39,11 +39,41 @@ Status values: todo, in progress, review, done.
 | T12b | done | Claude Code | t12b-script-check (merged, PR #30) | 2026-12-24 |
 | T12c | done | Antigravity | t12c-root-causes (merged, PR #29) | 2026-12-24 |
 | T12d | done | Antigravity | t12d-polish (merged, PR #31) | 2026-12-24 |
-| T12e | review | Antigravity | t12e-browser-fixes | 2026-12-24 |
+| T12e | done | Antigravity | t12e-browser-fixes (merged, PR #35) | 2026-12-24 |
 | T13 | done | Claude Code | t13-gate-demo (merged, PR #33) | 2026-12-24 |
 | T14 | done | Claude Code | t14-names (merged, PR #36) | 2026-12-24 |
 | T15 | done | Claude Code | t15-fact-checks (merged, PR #37) | 2026-12-25 |
 | T16 | done | Claude Code | t16-broken-fact (merged, PR #38) | 2026-12-25 |
 | T17 | done | Claude Code | t17-real-apps (merged, PR #39) | 2026-12-25 |
 | T17b | done | Claude Code | t17b-varying-answers (merged, PR #41) | 2026-12-25 |
+| T18 | done | Claude Code | t18-app-profile (merged, PR #45) | 2026-12-25 |
+| T18b | done | Antigravity | t18b-profile-page (merged, PR #46) | 2026-12-25 |
 | T19 | review | Claude Code | t19-pilot | 2026-12-27 |
+| T19b | done | Claude Code | t19b-pilot-fixes (merged, PR #44) | 2026-12-25 |
+| T20 | done | Antigravity | t20-connect-app (merged, PR #40) | 2026-12-25 |
+| T21 | done | Antigravity | t21-agent-bot (merged, PR #43) | 2026-12-25 |
+| T22 | done | Antigravity | t22-demo-ready (merged, PR #47) | 2026-12-25 |
+| T23 | done | Claude Code | t23-quality-report (merged, PR #48) | 2026-12-25 |
+| T23b | done | Antigravity | t23b-report-page (merged, PR #49) | 2026-12-25 |
+| T24 | done | Claude Code | t24-agent-pack (merged, PR #50) | 2026-12-25 |
+| T24b | done | Antigravity | t24-new-version (merged, PR #51) | 2026-12-25 |
+| T24b | done | Antigravity | t24b-agent-ui (merged, PR #53) | 2026-12-25 |
+| T25 | done | Antigravity | t25-dashboard-gaps (merged, PR #55) | 2026-12-25 |
+| T25 | done | Claude Code | audit-requirements (merged, PR #52) | 2026-12-25 |
+| T26 | done | Claude Code | t26-judge-consent (merged, PR #56) | 2026-12-25 |
+| T27 | done | Antigravity | t27-judge-consent (merged, PR #57) | 2026-12-25 |
+| T29 | done | Claude Code | t29-negation (merged, PR #59) | 2026-12-26 |
+| T29b | review | Antigravity | t29b-frontend-requests | 2026-12-26 |
+| T30 | done | Claude Code | t30-broken-language (merged, PR #61) | 2026-12-26 |
+| T30b | done | Antigravity | t30b-gate-language-setting (merged, PR #62) | 2026-12-26 |
+| T31 | done | Antigravity | t31-practice-fixes (merged, PR #63) | 2026-12-26 |
+| T32 | done | Antigravity | t32-college-bot (merged, PR #64) | 2026-12-26 |
+| T33 | done | Claude Code | t33-attack-sets (merged, PR #65) | 2026-12-26 |
+| T33b | done | Antigravity | t33b-public-attacks-ui (merged, PR #66) | 2026-12-26 |
+| T34 | done | Claude Code | t34-rule-fixes (merged, PR #67) | 2026-12-26 |
+| T34b | done | Antigravity | t34b-dashboard-rejected (merged, PR #68) | 2026-12-26 |
+| T35 | done | Claude Code | t35-sign-in (merged, PR #69) | 2026-12-26 |
+| T36 | done | Claude Code | t36-outbound-limits (merged, PR #70) | 2026-12-26 |
+| T37 | done | Claude Code | t37-stored-keys (merged, PR #71) | 2026-12-26 |
+| T35b | done | Antigravity | t35-t37-auth-limits-keys (merged, PR #72) | 2026-12-26 |
+| T38 | review | Antigravity | t38-dashboard-qa-fixes | 2026-12-26 |

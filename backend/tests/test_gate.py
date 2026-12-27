@@ -14,9 +14,11 @@ from fastapi.testclient import TestClient
 
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_adapter_factory, get_repository
+from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
-from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy
+from app.gate import gate as gate_module
+from app.gate.gate import DEFAULT_POLICY, FEW_STEADY, GateError, evaluate, make_policy
 from app.judge.rules import RULE_VERSION
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
@@ -69,6 +71,33 @@ def report(metrics=None, attempts=100, infra=0, config=0, incomplete=False, case
         "runs": {"baseline": base[0], "candidate": cand[0]},
         "excluded": {"baseline": base[1], "candidate": cand[1]},
     }
+
+
+def test_a_pass_that_rests_on_few_steady_questions_says_so():
+    def steady(verdict="no_change", cases=8, groups=7, of=15):
+        return {**metric(verdict, cases=cases, flaky_in=[()] * of), "groups_scored": groups}
+
+    def evaluate(report, policy=None):  # without the note about older comparisons
+        return gate_module.evaluate({**report, "single_failures": None}, policy)
+
+    sentence = ("for 'contains' (required facts were in the reply), this pass rests on only 8 of 15 "
+                "questions, about 7 facts or topics, because the answers to the others vary. Only "
+                "large changes can be seen")
+    fine = metric()
+    assert evaluate(report({"contains": steady(), "language": fine})) == {
+        "verdict": "pass", "reasons": [], "warnings": [sentence]}
+    assert evaluate(report({"contains": steady("improvement"), "language": fine}))["warnings"] == [sentence]
+    # Ten questions about nine facts are few as well; ten about ten are not.
+    assert "only 10 of 15 questions, about 9" in evaluate(report({"contains": steady(cases=10, groups=9)}))["warnings"][0]
+    assert evaluate(report({"contains": steady(cases=10, groups=10)}))["warnings"] == []
+    # Not a pass, not gated, or no verdict at all.
+    blocked = evaluate(report({"contains": steady(), "language": worse}))
+    assert blocked["verdict"] == "block" and blocked["warnings"] == []
+    judged = evaluate(report({"language": fine, "correctness": steady()}))
+    assert not any("rests on" in w for w in judged["warnings"])
+    unsure = evaluate(report({"contains": steady("inconclusive"), "language": fine}), {"on_inconclusive": "warn"})
+    assert unsure["verdict"] == "pass" and not any("rests on" in w for w in unsure["warnings"])
+    assert FEW_STEADY == MIN_CASES == MIN_GROUPS
 
 
 worse = metric("regression", -0.4)
@@ -180,6 +209,12 @@ def setup():
     platform_app.dependency_overrides.clear()
 
 
+def assert_language_blocks(reasons):
+    """The wrong_language fault: the rate got worse, and questions are named (Q23)."""
+    assert {r["metric"] for r in reasons} == {"language"}
+    assert {r["code"] for r in reasons} == {"regression", "broken_language"}
+
+
 def make_run(setup, fault=None, suite="comparison_suite_id"):
     repo, ids, mock, factory = setup
     mock.state.active_faults.clear()
@@ -241,7 +276,7 @@ def test_cli_compares_two_runs(setup, capsys, monkeypatch, tmp_path):
     assert text.startswith("PASS") and "unjudged: 114 in the baseline, 114 in the" in text
     assert cli.main(args(bad) + ["--format", "json"], transport=through(client, seen)) == 1
     saved = capsys.readouterr().out
-    assert [r["metric"] for r in json.loads(saved)["reasons"]] == ["language"]
+    assert_language_blocks(json.loads(saved)["reasons"])
     assert all(r.headers["authorization"] == f"Bearer {KEY}" for r in seen)
 
     # The saved JSON gates again with no API at all.
@@ -370,7 +405,7 @@ def test_runs_scored_with_different_rules_are_inconclusive(setup, old):
 
     evaluate_run(repo, runs[old], use_judge=False)
     again = post()
-    assert [r["metric"] for r in again["reasons"]] == ["language"]
+    assert_language_blocks(again["reasons"])
     assert again["comparison"]["rule_versions"] == {
         "baseline": [RULE_VERSION], "candidate": [RULE_VERSION]}
 
@@ -385,3 +420,11 @@ def test_two_old_runs_and_old_reports_are_still_comparable(setup):
     assert body["comparison"]["rule_versions"] == {"baseline": [1], "candidate": [1]}
     assert "rule_versions" not in report()  # saved before T12b
     assert evaluate(report())["verdict"] == "pass"
+
+
+def test_the_cli_judges_only_with_permission(capsys):
+    args = ["--api-url", "http://api.test", "--baseline-run", "a", "--candidate-run", "b"]
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([*args, "--judge"])
+    assert stopped.value.code == 2 and "--allow-external-llm" in capsys.readouterr().err
+    assert cli.parse([*args, "--judge", "--allow-external-llm"]).allow_external_llm

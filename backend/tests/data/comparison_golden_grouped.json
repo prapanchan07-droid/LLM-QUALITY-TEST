@@ -623,7 +623,7 @@
      -0.03671142573905914
     ],
     "delta_including_flaky": -0.2,
-    "note": "too few independent groups for a verdict (4 scored, 10 needed)",
+    "note": "too few independent groups for a verdict (4 compared, 10 needed)",
     "cases": [
      {
       "test_case_id": "case-01",

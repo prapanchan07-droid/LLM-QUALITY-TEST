@@ -149,6 +149,35 @@ class RateLimiter:
                 self._sleep(60 - (now - self._sent[0]))
 
 
+class TokenLimiter:
+    """Keeps a provider's requests under its tokens per minute. A request needs as
+    many free tokens as its prompt and the longest allowed answer have."""
+
+    def __init__(
+        self, per_minute: int, clock: Callable[[], float], sleep: Callable[[float], None]
+    ):
+        self.per_minute, self._clock, self._sleep = per_minute, clock, sleep
+        self._used, self._at = 0.0, clock()
+        self._lock = threading.Lock()
+
+    def _level(self) -> float:
+        """Tokens that still count. They run out evenly over a minute."""
+        now = self._clock()
+        self._used = max(0.0, self._used - (now - self._at) * self.per_minute / 60)
+        self._at = now
+        return self._used
+
+    def acquire(self, needed: int) -> None:
+        with self._lock:
+            over = self._level() + min(needed, self.per_minute) - self.per_minute
+            if over > 0:
+                self._sleep(over * 60 / self.per_minute)
+
+    def spent(self, tokens: int) -> None:
+        with self._lock:
+            self._used = self._level() + tokens
+
+
 def _parse_json(text: str, schema: dict) -> Any:
     body = text.strip()
     if body.startswith("```"):
@@ -185,6 +214,10 @@ class LLMClient:
         self._limiters = {
             p.name: RateLimiter(p.requests_per_minute, clock, sleep) for p in providers
         }
+        self._tokens = {
+            p.name: TokenLimiter(p.tokens_per_minute, clock, sleep)
+            for p in providers if p.tokens_per_minute
+        }
 
     def _providers_for(self, purpose: str) -> list[Provider]:
         if purpose not in self.order:
@@ -201,9 +234,13 @@ class LLMClient:
         seed: int | None = None,
         variant: str | None = None,
         cached_only: bool = False,
+        temperature: float | None = None,
+        effort: str | None = None,
     ) -> LLMResult:
         """`variant` only separates cache entries, e.g. for a second judge.
-        `cached_only` raises NotCached instead of sending a request."""
+        `cached_only` raises NotCached instead of sending a request.
+        `temperature` replaces that of the purpose, and `effort` says how much a
+        reasoning model may think. Both are not part of the cache key."""
         if purpose not in ("judge", "generate"):
             raise ValueError(f"unknown purpose: {purpose}")
         if json_schema is not None:
@@ -231,7 +268,8 @@ class LLMClient:
                 system=system,
                 json_schema=json_schema,
                 seed=seed,
-                temperature=self.temperature[purpose],
+                temperature=self.temperature[purpose] if temperature is None else temperature,
+                effort=effort,
             )
             try:
                 result = self._ask(provider, request)
@@ -270,13 +308,24 @@ class LLMClient:
 
     def _call(self, provider: Provider, request: Request) -> Reply:
         """Request with backoff. Every attempt counts against the budget."""
+        tokens = self._tokens.get(provider.name)
+        booked = request.prompt_tokens + provider.output_tokens(request)
         for attempt in range(self.max_retries + 1):
             if not self.budget.spend(provider.name, provider.requests_per_day):
                 raise ProviderError(f"{provider.name}: daily cap reached")
             self._limiters[provider.name].acquire()
+            if tokens:
+                tokens.acquire(booked)
             try:
-                return provider.generate(request)
+                reply = provider.generate(request)
+                if tokens:
+                    tokens.spent((reply.input_tokens or 0) + (reply.output_tokens or 0) or booked)
+                return reply
             except ProviderError as exc:
+                if exc.broken:  # maybe cut off, because the model thought for too long
+                    request = replace(request, effort="low")
+                    if tokens:
+                        tokens.spent(booked)
                 delay = exc.retry_after
                 if delay is None:
                     delay = min(self.base_delay_s * 2**attempt, self.max_delay_s)

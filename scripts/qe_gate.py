@@ -2,7 +2,7 @@
 
     qe_gate.py --api-url URL --baseline-run ID --candidate-run ID
     qe_gate.py --api-url URL --suite ID --candidate-version ID --baseline-run ID
-               [--repeats 3] [--judge]
+               [--repeats 3] [--judge --allow-external-llm]
     qe_gate.py --report FILE
 
 The admin key is read from the QE_ADMIN_KEY environment variable only.
@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import httpx  # noqa: E402
 
 from app.adapters.secret_names import SECRET_NAME  # noqa: E402
-from app.core.root_cause import ROOT_CAUSES  # noqa: E402
+from app.core.root_cause import PARTS, ROOT_CAUSES  # noqa: E402
 from app.gate.gate import DEFAULT_POLICY, GateError, evaluate, make_policy  # noqa: E402
 
 EXIT = {"pass": 0, "block": 1}
@@ -95,7 +95,8 @@ def run_candidate(api: Api, args, sleep=time.sleep, clock=time.monotonic) -> str
     run = wait(f"/runs/{run_id}", lambda r: r["status"] in ("completed", "failed"), "run")
     progress(f"run {run['status']}: {run['counts']['results']} of {run['expected_results']} results"
              + (f" ({run['error']})" if run.get("error") else ""))
-    api.call("POST", f"/runs/{run_id}/evaluate", params={"judge": str(args.judge).lower()})
+    api.call("POST", f"/runs/{run_id}/evaluate", params={
+        "judge": str(args.judge).lower(), "allow_external_llm": str(args.allow_external_llm).lower()})
     progress("evaluating")
     summary = wait(f"/runs/{run_id}/summary",
                    lambda s: s["evaluation_status"] in ("done", "failed"), "evaluation")
@@ -142,18 +143,19 @@ def _rows(result: dict) -> list[dict]:
     return rows
 
 
-def _causes(result: dict) -> tuple[list[dict], str | None]:
+def _causes(result: dict, key: str = "root_causes", known: dict = ROOT_CAUSES) -> tuple[list[dict], str | None]:
     """The causes that occur in either run, and the one that grew most. Empty
-    for comparisons stored before the labels existed."""
-    causes = result["comparison"].get("root_causes")
+    for comparisons stored before the labels existed. With "failed_parts" and
+    PARTS the same for the parts of the app."""
+    causes = result["comparison"].get(key)
     if causes is None:
         return [], None
     # The database does not keep the order of the keys.
-    order = {name: i for i, name in enumerate(ROOT_CAUSES)}
+    order = {name: i for i, name in enumerate(known)}
     before, after, change = causes["baseline"], causes["candidate"], causes["change"]
     names = sorted((n for n in before if before[n] or after[n]),
                    key=lambda n: (-change[n], order.get(n, len(order)), n))
-    rows = [{"name": n, "meaning": ROOT_CAUSES.get(n, n), "baseline": before[n],
+    rows = [{"name": n, "meaning": known.get(n, n), "baseline": before[n],
              "candidate": after[n], "change": change[n]} for n in names]
     return rows, causes["grew_most"]
 
@@ -214,6 +216,12 @@ def as_text(result: dict) -> str:
     for r in causes:
         note = " (grew most)" if r["name"] == top else ""
         lines.append(f"  {r['name']:18} {r['baseline']:>4} -> {r['candidate']:<4} {r['meaning']}{note}")
+    parts, top = _causes(result, "failed_parts", PARTS)
+    if parts:
+        lines += ["", "Which part of the app failed (number of cases), baseline -> candidate:"]
+    for r in parts:
+        note = " (grew most)" if r["name"] == top else ""
+        lines.append(f"  {r['name']:18} {r['baseline']:>4} -> {r['candidate']:<4} {r['meaning']}{note}")
     changed, last = _settings(result)
     if changed or last:
         lines += ["", "Connection settings that differ, baseline -> candidate:"]
@@ -260,6 +268,13 @@ def as_markdown(result: dict) -> str:
             lines += ["", f"Grew most: **{top}**." if top else "No cause grew."]
         else:
             lines.append("No case failed.")
+    parts, top = _causes(result, "failed_parts", PARTS)
+    if parts:
+        lines += ["", "### Failed part of the app", "",
+                  "| Part | Meaning | Baseline (cases) | Candidate (cases) | Change |", "|---|---|---|---|---|"]
+        lines += [f"| {r['name']} | {r['meaning']} | {r['baseline']} | {r['candidate']} | {r['change']:+d} |"
+                  for r in parts]
+        lines += ["", f"Grew most: **{top}**." if top else "No part grew."]
     changed, last = _settings(result, lambda text: _code(text).replace("|", "\\|"))
     if changed or last:
         lines += ["", "### Connection settings that differ", ""]
@@ -283,12 +298,16 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--candidate-version")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--judge", action="store_true", help="also use the LLM judge")
+    parser.add_argument("--allow-external-llm", action="store_true",
+                        help="the judge may send the replies to a free-tier LLM provider")
     parser.add_argument("--timeout", type=float, default=900, help="seconds for run and evaluation")
     parser.add_argument("--report", help="gate a saved comparison JSON")
     parser.add_argument("--policy", help="JSON file with policy overrides")
     parser.add_argument("--on-inconclusive", choices=("block", "warn", "pass"))
     parser.add_argument("--format", choices=("text", "json", "markdown"), default="text")
     args = parser.parse_args(argv)
+    if args.judge and not args.allow_external_llm:
+        parser.error("--judge sends the app's replies to an external LLM: add --allow-external-llm")
     if not args.report:
         if not (args.api_url and args.baseline_run):
             parser.error("--api-url and --baseline-run are required without --report")

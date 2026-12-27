@@ -1,19 +1,22 @@
 """API for apps, versions, runs, scores, comparisons and the release gate.
 
-Authentication is in app/api/auth.py and covers every route."""
+Authentication is in app/api/auth.py and covers every route. With sign-in, app/api/access.py
+checks every id that a request names; the lists here are limited to the caller's own."""
 
 import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator
 
 from app.adapters.base import NotSent
 from app.adapters.connection_check import result, try_out
 from app.adapters.http_chat import check_auth_env_var, scrub
+from app.adapters.keys import NO_MASTER_KEY, app_key, master_key, restricted, seal, variable_key
+from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import changed, connection
-from app.config import get_secret
-from app.core.allowance import counted, estimate, limits
+from app.api.auth import Caller, current_caller
+from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
     DEFAULT_MIN_EFFECT,
@@ -21,7 +24,9 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
-from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository
+from app.core.report import ReportError, build_report, result_rows
+from app.core.report_export import CONTENT_POLICY, csv_table, html_page
+from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyRuns
 from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
@@ -34,8 +39,11 @@ from app.core.runner import (
 )
 from app.db import open_pool
 from app.generator.build import MAX_SIZE, MIN_SIZE, Options, create_suite_shell, fill_in_background
+from app.generator.discovery import MAX_MESSAGES
+from app.generator.profile import new_profile
 from app.generator.seed import GeneratorError
 from app.gate.gate import GateError, evaluate, make_policy
+from app.packs.agent import pack_cases
 
 router = APIRouter()
 
@@ -56,14 +64,14 @@ MAX_DAILY_LIMIT = 1_000_000
 class AppIn(BaseModel):
     name: str = Field(min_length=1)
     endpoint_url: HttpUrl
-    auth_env_var: str
+    auth_env_var: str | None = None  # the operator's apps only; others store a key (POST /apps/{id}/key)
     profile: dict = Field(default_factory=dict)
     daily_limit: int | None = Field(None, ge=0, le=MAX_DAILY_LIMIT)
 
     @field_validator("auth_env_var")
     @classmethod
-    def _allowed(cls, value: str) -> str:
-        return check_auth_env_var(value)
+    def _allowed(cls, value: str | None) -> str | None:
+        return value if value is None else check_auth_env_var(value)
 
 
 class VersionIn(BaseModel):
@@ -80,7 +88,26 @@ class RunIn(BaseModel):
     config: dict = Field(default_factory=dict)
 
 
-def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> dict:
+NO_VARIABLES = "only the platform's operator can name a key variable of the server"
+
+
+def _within(daily_limit: int | None) -> None:
+    """422 if a user who is not the operator asks for more than all their apps get."""
+    if daily_limit is not None and daily_limit > USER_DAILY_LIMIT:
+        raise HTTPException(422, f"daily_limit can be at most {USER_DAILY_LIMIT}")
+
+
+def _public(*urls: object) -> None:
+    """422 unless each given address is a public https one (app/adapters/public.py)."""
+    for url in urls:
+        if url:
+            try:
+                check_public_url(str(url))
+            except NotPublic as exc:
+                raise HTTPException(422, str(exc)) from None
+
+
+def _checked_settings(stored: dict | None, changes: dict, key: str | None) -> dict:
     """The connection settings after a change, or 422 with the reason."""
     if not isinstance(changes, dict):
         raise HTTPException(422, "profile.http must be an object")
@@ -88,7 +115,7 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
         settings = changed(stored, changes)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
-    key = get_secret(auth_env_var) or ""
+    key = key or ""
     if len(key) >= 8 and scrub(settings, key) != settings:
         raise HTTPException(422, "the settings hold the app's key. Take it out: the platform reads the "
                                  "key from the environment and sends it in key_header")
@@ -96,25 +123,39 @@ def _checked_settings(stored: dict | None, changes: dict, auth_env_var: str) -> 
 
 
 @router.post("/apps", status_code=201)
-def post_app(body: AppIn, repo: Repository = Depends(get_repository)) -> dict:
-    profile = body.profile
+def post_app(body: AppIn, repo: Repository = Depends(get_repository),
+             caller: Caller = Depends(current_caller)) -> dict:
+    if not caller.operator and body.auth_env_var:
+        raise HTTPException(403, NO_VARIABLES)
+    if caller.operator and not body.auth_env_var and not master_key():
+        raise HTTPException(422, "auth_env_var is required: " + NO_MASTER_KEY)
+    try:
+        profile = new_profile(body.profile)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
     if profile.get("http"):
-        profile = {**profile, "http": _checked_settings({}, profile["http"], body.auth_env_var)}
+        key = variable_key({"auth_env_var": body.auth_env_var})
+        profile["http"] = _checked_settings({}, profile["http"], key)
+    if not caller.operator:
+        _public(body.endpoint_url, (profile.get("http") or {}).get("health_url"))
+        _within(body.daily_limit)
     app_id = repo.create_app(
-        body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit
+        body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
+        owner_id=caller.user_id,
     )
     return {"id": app_id}
 
 
 @router.get("/apps")
 def get_apps(
-    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
     """Names only: neither the address nor anything about the app's key."""
-    return repo.list_apps(limit)
+    return repo.list_apps(limit, caller.scope)
 
 
-def _require_app(repo: Repository, app_id: UUID) -> dict:
+def require_app(repo: Repository, app_id: UUID) -> dict:
     app = repo.get_app(str(app_id))
     if app is None:
         raise HTTPException(404, "app not found")
@@ -123,14 +164,16 @@ def _require_app(repo: Repository, app_id: UUID) -> dict:
 
 def _connection(repo: Repository, app: dict) -> dict:
     """The settings in full. Never the address, the key or its variable's name."""
-    key = get_secret(app["auth_env_var"])
+    key = app_key(repo, app)
+    saved = repo.get_app_key(str(app["id"])) if master_key() else None
     settings = connection(app).model_dump(mode="json", exclude={"health_url"})
-    return {**scrub(settings, key or ""), "key_is_set": bool(key), **limits(repo, app)}
+    return {**scrub(settings, key or ""), "key_is_set": bool(key),
+            "key_saved_at": saved and saved["updated_at"], **limits(repo, app)}
 
 
 @router.get("/apps/{app_id}/connection")
 def get_connection(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
-    return _connection(repo, _require_app(repo, app_id))
+    return _connection(repo, require_app(repo, app_id))
 
 
 class ConnectionIn(BaseModel):
@@ -153,20 +196,63 @@ class ConnectionIn(BaseModel):
 
 @router.post("/apps/{app_id}/connection")
 def post_connection(
-    app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository)
+    app_id: UUID, body: ConnectionIn, repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> dict:
-    app = _require_app(repo, app_id)
+    app = require_app(repo, app_id)
+    if not caller.operator and "auth_env_var" in body.model_fields_set:
+        raise HTTPException(403, NO_VARIABLES)
     fields = {name: str(value) if name == "endpoint_url" else value
               for name, value in body.model_dump(include=body.model_fields_set).items()
               if name in ConnectionIn.model_fields}
     if body.model_extra:
-        profile = app.get("profile") or {}
-        variable = fields.get("auth_env_var", app["auth_env_var"])
-        fields["profile"] = {
-            **profile, "http": _checked_settings(profile.get("http"), body.model_extra, variable)}
+        stored = (app.get("profile") or {}).get("http")
+        key = app_key(repo, {**app, "auth_env_var": fields.get("auth_env_var", app["auth_env_var"])})
+        fields["profile"] = {"http": _checked_settings(stored, body.model_extra, key)}
+    if restricted(app):  # only what changes: a saved address is checked at every request anyway
+        new = (body.model_extra or {}).get("health_url")
+        _public(fields.get("endpoint_url"), new)
+        _within(fields.get("daily_limit"))
     if fields:
         repo.update_app(str(app_id), fields)
     return _connection(repo, {**app, **fields})
+
+
+class KeyIn(BaseModel):
+    """SecretStr: it cannot end up in a log or an error message by accident."""
+
+    key: SecretStr
+
+    @field_validator("key")
+    @classmethod
+    def _sendable(cls, value: SecretStr) -> SecretStr:
+        text = value.get_secret_value().strip()
+        if not (8 <= len(text) <= 500 and text.isascii() and text.isprintable()):
+            raise ValueError("a key has 8 to 500 plain characters")  # never say what was given
+        return SecretStr(text)
+
+
+@router.post("/apps/{app_id}/key")
+def post_key(app_id: UUID, body: KeyIn, repo: Repository = Depends(get_repository)) -> dict:
+    """Store the key of an app, encrypted, in place of the one before. No route returns it."""
+    app = require_app(repo, app_id)
+    if not master_key():
+        raise HTTPException(409, NO_MASTER_KEY)
+    key = body.key.get_secret_value()
+    stored = (app.get("profile") or {}).get("http") or {}
+    if scrub(stored, key) != stored:
+        raise HTTPException(422, "the connection settings hold this key. Take it out of them first")
+    repo.set_app_key(str(app_id), *seal(str(app_id), key))
+    return _connection(repo, app)
+
+
+@router.post("/apps/{app_id}/key/delete")
+def post_key_delete(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    app = require_app(repo, app_id)
+    if not master_key():
+        raise HTTPException(409, NO_MASTER_KEY)
+    repo.delete_app_key(str(app_id))
+    return _connection(repo, app)
 
 
 class MessageIn(BaseModel):
@@ -182,7 +268,7 @@ async def post_connection_test(
     factory: AdapterFactory = Depends(get_adapter_factory),
 ) -> dict:
     """Send one message. It can take as long as the app's time limit."""
-    app = await asyncio.to_thread(_require_app, repo, app_id)
+    app = await asyncio.to_thread(require_app, repo, app_id)
     try:
         async with counted(repo, app, factory) as adapter:
             return await try_out(adapter, (body or MessageIn()).model_dump())
@@ -194,16 +280,19 @@ async def post_connection_test(
 def get_estimate(
     app_id: UUID | None = None,
     size: int = Query(240, ge=MIN_SIZE, le=MAX_SIZE),
+    discovery: bool = False,
     suite_id: UUID | None = None,
     repeats: int = Query(1, ge=1, le=20),
     repo: Repository = Depends(get_repository),
 ) -> dict:
-    """Messages that making a suite (`app_id`, `size`) or a run (`suite_id`,
-    `repeats`) would send, without retries. Sends nothing."""
-    if (app_id is None) == (suite_id is None):
-        raise HTTPException(422, "give app_id and size for a new suite, or suite_id and repeats for a run")
+    """Messages that making a suite (`app_id`, `size`), asking the app what it knows
+    (`app_id`, `discovery`) or a run (`suite_id`, `repeats`) would send at most,
+    without retries. Sends nothing."""
+    if (app_id is None) == (suite_id is None) or (discovery and suite_id):
+        raise HTTPException(422, "give app_id and size for a new suite, app_id and discovery=true for a draft "
+                                 "of the profile without a document, or suite_id and repeats for a run")
     if app_id:
-        return estimate(repo, _require_app(repo, app_id), size)
+        return estimate(repo, require_app(repo, app_id), MAX_MESSAGES if discovery else size)
     suite = repo.get_suite(str(suite_id))
     if suite is None:
         raise HTTPException(404, "suite not found")
@@ -213,13 +302,13 @@ def get_estimate(
 
 @router.get("/apps/{app_id}/versions")
 def get_versions(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
-    _require_app(repo, app_id)
+    require_app(repo, app_id)
     return repo.list_versions(str(app_id))
 
 
 @router.get("/apps/{app_id}/suites")
 def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
-    _require_app(repo, app_id)
+    require_app(repo, app_id)
     return [
         {
             "id": s["id"], "name": s["name"], "created_at": s["created_at"],
@@ -228,6 +317,10 @@ def get_suites(app_id: UUID, repo: Repository = Depends(get_repository)) -> list
         }
         for s in repo.list_suites(str(app_id))
     ]
+
+
+# About a question that the app failed when its suite was made.
+SUSPECT_FIELDS = ("excluded", "suspect_reason", "suspect_reply", "suspect_part", "question_wrong")
 
 
 @router.get("/suites/{suite_id}/cases")
@@ -247,11 +340,27 @@ def get_cases(
             {
                 "id": c["id"], "category": c["category"], "group": c["group_key"],
                 "input": c["input"], "expected": c["expected"],
-                "excluded": c["excluded"], "suspect_reason": c["suspect_reason"],
+                **{name: c[name] for name in SUSPECT_FIELDS},
             }
             for c in rows
         ],
     }
+
+
+class QuestionIn(BaseModel):
+    question_wrong: bool
+
+
+@router.post("/suites/{suite_id}/cases/{case_id}/question")
+def post_question(
+    suite_id: UUID, case_id: UUID, body: QuestionIn, repo: Repository = Depends(get_repository)
+) -> dict:
+    """The owner says whether a held-back question is itself wrong. Then it does
+    not count in the quality report."""
+    case = repo.set_question_wrong(str(suite_id), str(case_id), body.question_wrong)
+    if case is None:
+        raise HTTPException(404, "this suite has no held-back question with that id")
+    return {"id": case["id"], **{name: case[name] for name in SUSPECT_FIELDS}}
 
 
 @router.post("/apps/{app_id}/versions", status_code=201)
@@ -278,6 +387,8 @@ def post_run(
             repo, str(body.app_version_id), str(body.suite_id),
             body.repeats, body.seed, body.temperature, body.config,
         )
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(execute_run, repo, run_id, factory)
@@ -302,9 +413,10 @@ def _counted(counts: dict) -> dict:
 
 @router.get("/runs")
 def get_runs(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    runs = repo.list_runs(limit=limit)
+    runs = repo.list_runs(limit=limit, scope=caller.scope)
     counts = repo.count_results([r["id"] for r in runs])
     return [{**{f: r[f] for f in LIST_FIELDS}, **_counted(counts[r["id"]])} for r in runs]
 
@@ -333,6 +445,8 @@ def post_continue(
     """Send only the questions that have no result yet."""
     try:
         missing = continue_run(repo, _require_run(repo, run_id))
+    except TooManyRuns as exc:
+        raise HTTPException(429, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     background.add_task(execute_run, repo, str(run_id), factory)
@@ -345,13 +459,21 @@ def get_results(run_id: UUID, repo: Repository = Depends(get_repository)) -> lis
     return repo.list_results(str(run_id))
 
 
+JUDGE_CONSENT = (
+    "the judge sends the app's replies to a free-tier LLM provider that may keep them. Set allow_external_llm to "
+    "accept that, and only for synthetic or public texts: never for personal or internal ones")
+
+
 @router.post("/runs/{run_id}/evaluate", status_code=202)
 def post_evaluate(
     run_id: UUID,
     background: BackgroundTasks,
-    judge: bool = True,
+    judge: bool = False,
+    allow_external_llm: bool = False,
     repo: Repository = Depends(get_repository),
 ) -> dict:
+    if judge and not allow_external_llm:
+        raise HTTPException(422, JUDGE_CONSENT)
     if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
     # Stored before replying, so the next summary does not show the last outcome.
@@ -370,6 +492,40 @@ def get_scores(run_id: UUID, repo: Repository = Depends(get_repository)) -> list
 def get_summary(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     _require_run(repo, run_id)
     return summarize(repo, str(run_id))
+
+
+def _reported(repo: Repository, run_id: UUID, make):
+    loaded = repo.load_report(str(run_id))
+    if loaded is None:
+        raise HTTPException(404, "run not found")
+    try:
+        return make(loaded)
+    except ReportError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+def _file(content: str, kind: str, name: str) -> Response:
+    # The content comes from outside: a browser must save it, and run nothing in it.
+    return Response(content, media_type=f"{kind}; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": f"{CONTENT_POLICY}; sandbox", "Cache-Control": "no-store"})
+
+
+@router.get("/runs/{run_id}/report")
+def get_report(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    return _reported(repo, run_id, build_report)
+
+
+@router.get("/runs/{run_id}/report.html")
+def get_report_page(run_id: UUID, repo: Repository = Depends(get_repository)) -> Response:
+    page = html_page(_reported(repo, run_id, build_report))
+    return _file(page, "text/html", f"quality-report-{run_id}.html")
+
+
+@router.get("/runs/{run_id}/report.csv")
+def get_report_table(run_id: UUID, repo: Repository = Depends(get_repository)) -> Response:
+    table = csv_table(_reported(repo, run_id, result_rows))
+    return _file(table, "text/csv", f"quality-results-{run_id}.csv")
 
 
 class ComparisonIn(BaseModel):
@@ -399,9 +555,11 @@ def post_comparison(
 
 @router.get("/comparisons")
 def get_comparisons(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    return [{f: c[f] for f in COMPARISON_FIELDS} for c in repo.list_comparisons(limit)]
+    rows = repo.list_comparisons(limit, caller.scope)
+    return [{f: c[f] for f in COMPARISON_FIELDS} for c in rows]
 
 
 @router.get("/comparisons/{comparison_id}")
@@ -432,7 +590,8 @@ def _with_comparison(gate: dict, comparison: dict | None) -> dict:
 
 
 @router.post("/gate", status_code=201)
-def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
+def post_gate(body: GateIn, repo: Repository = Depends(get_repository),
+              caller: Caller = Depends(current_caller)) -> dict:
     try:
         policy = make_policy(body.policy)
         report = compare_runs(
@@ -450,15 +609,16 @@ def post_gate(body: GateIn, repo: Repository = Depends(get_repository)) -> dict:
         "candidate_run_id": report["candidate_run_id"],
         "policy": policy,
         "warnings": result["warnings"],
-    }, result["verdict"], result["reasons"])
+    }, result["verdict"], result["reasons"], owner_id=caller.user_id)
     return _with_comparison(gate, report)
 
 
 @router.get("/gate")
 def get_gates(
-    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository)
+    limit: int = Query(50, ge=1, le=200), repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    return [{f: g[f] for f in GATE_FIELDS} for g in repo.list_gates(limit)]
+    return [{f: g[f] for f in GATE_FIELDS} for g in repo.list_gates(limit, caller.scope)]
 
 
 @router.get("/gate/{gate_id}")
@@ -479,6 +639,18 @@ class GenerateIn(BaseModel):
     use_llm: bool = True
     max_llm_calls: int = Field(10, ge=0, le=50)
     name: str | None = Field(None, min_length=1)
+    public_attacks: bool = False
+
+
+@router.post("/apps/{app_id}/agent-suite", status_code=201)
+def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
+    """A suite from a pack for a chatbot that acts through tools (app/packs/agent.py)."""
+    require_app(repo, app_id)
+    try:
+        name, cases = pack_cases(pack)
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases), "cases": len(cases)}
 
 
 @router.post("/apps/{app_id}/generate-suite", status_code=202)
@@ -488,8 +660,11 @@ def post_generate(
     background: BackgroundTasks,
     repo: Repository = Depends(get_repository),
     factory: AdapterFactory = Depends(get_adapter_factory),
+    caller: Caller = Depends(current_caller),
 ) -> dict:
     fields = body.model_dump(exclude={"name"}, exclude_none=True)
+    if not caller.operator:  # templates only: no AI for other users
+        fields.update(use_llm=False, allow_external_llm=False)
     options = Options(**fields)
     if repo.get_app(str(app_id)) is None:
         raise HTTPException(404, "app not found")

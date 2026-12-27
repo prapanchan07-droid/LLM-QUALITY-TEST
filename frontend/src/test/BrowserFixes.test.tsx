@@ -60,9 +60,10 @@ describe("T12e browser-check fixes", () => {
     const baseSelect = await screen.findByLabelText("Baseline run");
     const candSelect = screen.getByLabelText("Candidate run");
 
-    // Preselected pair must be from the same suite (runs 1 and 3, NOT run 2).
-    expect(baseSelect).toHaveValue(runs[0].id);
-    expect(candSelect).toHaveValue(runs[2].id);
+    // API returns runs newest first: pool[0] (runs[0]) is candidate,
+    // and the run before it on the same suite (runs[2]) is baseline.
+    expect(baseSelect).toHaveValue(runs[2].id);
+    expect(candSelect).toHaveValue(runs[0].id);
 
     const candOptions = within(candSelect).getAllByRole("option");
     expect(candOptions).toHaveLength(2);

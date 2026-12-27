@@ -4,6 +4,7 @@ for the count itself test_postgres_repository.py."""
 import asyncio
 import json
 import logging
+import threading
 
 import httpx
 import pytest
@@ -209,12 +210,21 @@ def test_a_deleted_app_gets_nothing(repo):
 
 def test_those_who_wait_together_ask_the_database_together(repo, monkeypatch):
     app = repo.get_app(an_app(repo, limit=7))
-    wanted, claim = [], repo.claim_messages
-    monkeypatch.setattr(repo, "claim_messages", lambda *a: (wanted.append(a[1]), claim(*a))[1])
+    wanted, claim, all_ask = [], repo.claim_messages, threading.Event()
+
+    def slow(*args):
+        wanted.append(args[1])
+        assert all_ask.wait(10)  # otherwise the first can be done before the second asks
+        return claim(*args)
+
+    monkeypatch.setattr(repo, "claim_messages", slow)
 
     async def ten():
         own = Allowance(repo, app)
-        return await asyncio.gather(*(own.take() for _ in range(10)), return_exceptions=True)
+        asking = [asyncio.create_task(own.take()) for _ in range(10)]
+        await asyncio.sleep(0)  # now each of them has asked
+        all_ask.set()
+        return await asyncio.gather(*asking, return_exceptions=True)
 
     outcomes = asyncio.run(ten())
     assert wanted == [1, 9] and repo.messages_today(app["id"]) == 7  # the first did not wait
