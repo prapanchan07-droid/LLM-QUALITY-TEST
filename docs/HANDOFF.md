@@ -2489,3 +2489,11 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - Reply shapes are unchanged: the comparison still says `inconclusive` for such a metric while the gate passes. No dashboard change is needed.
 - The gate was run again on the stored comparison of today's two college_bot runs: it passes (it blocked before), with the same warnings. Nothing was sent to the bot or to an AI.
 - The simulated block rates in the README and API.md were measured before this change and were not measured again. The change can only lower them.
+
+## 2026-12-28, Claude Code, T52 (Claude Haiku 5.5 as judge)
+- The default Claude model is `claude-haiku-5-5`, and its faithfulness verdicts may block (`CALIBRATED`). Gemini stays the default judge; permissions, the $5 cap and report-only correctness are unchanged.
+
+**For Antigravity, once this is merged** (one dashboard text is then wrong):
+- `frontend/src/components/RunDetailPage.tsx`, the Claude consent box (`claude-consent-label`): remove "Claude verdicts are reported only and do not block releases." Suggested text: "My replies are synthetic or public and may be sent to Claude (paid, Anthropic). With the default model, Claude Haiku 5.5, a drop in faithfulness can block a release; correctness is reported only."
+- `frontend/src/test/DashboardT44ToT49.test.tsx` expects `/reported only/i` in that box (line 110): change it with the text.
+- Nothing else needs a change: the dashboard names no Claude model and no price, and the "reported only" badge on a metric follows the API's `calibrated` field.

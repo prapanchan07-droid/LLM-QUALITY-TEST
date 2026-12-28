@@ -19,7 +19,7 @@ from app.core.llm_client import (
     build_client,
 )
 from app.core.providers import ClaudeProvider, FakeProvider
-from app.judge.llm_judge import CALIBRATED, JudgeItem, judge
+from app.judge.llm_judge import CALIBRATED, JudgeItem, _prompt, judge
 from app.main import app as platform_app
 from test_evaluator import ids, key, repo, run  # noqa: F401  (fixtures and the mock-app run)
 
@@ -237,8 +237,30 @@ def test_claude_is_off_without_its_own_key(tmp_path, monkeypatch, name, value, o
     assert client._providers_for("judge", "claude")[0].spend_cap_usd == 5.0
 
 
-def test_only_gemini_is_calibrated():
-    assert CALIBRATED == ("gemini:gemini-3.6-flash",)
+def test_the_calibrated_judges():
+    assert CALIBRATED == ("gemini:gemini-3.6-flash", "claude:claude-haiku-5-5")
+
+
+def test_the_default_claude_model_gives_verdicts_of_a_calibrated_judge(tmp_path, monkeypatch):
+    """The shipped models.yaml: what is sent, what it costs and what a verdict is called."""
+    monkeypatch.setenv("QE_ANTHROPIC_KEY", "sk-test")
+    get_settings.cache_clear()
+    try:
+        client = build_client(CONFIG_PATH, tmp_path / "cache")
+    finally:
+        get_settings.cache_clear()
+    api = Anthropic()
+    api.answers = [message(verdicts({"messages": [{"content": _prompt(ITEMS[:1])}]}), model="claude-haiku-5-5")]
+    provider = client._providers_for("judge", "claude")[0]
+    provider._http_client = anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(api))
+
+    scores = judge(client, ITEMS[:1], provider="claude")
+
+    assert api.sent[0]["model"] == "claude-haiku-5-5"
+    assert api.sent[0]["output_config"]["effort"] == "medium" and api.sent[0]["max_tokens"] == 16000
+    assert {s.judge for s in scores["r0"]} == {"claude:claude-haiku-5-5"} <= set(CALIBRATED)
+    assert provider.spend_cap_usd == 5.0
+    assert client.budget.spent_usd("claude") == pytest.approx((1000 * 0.10 + 200 * 0.50) / 1e6)
 
 
 @pytest.mark.parametrize("query, status, said", [

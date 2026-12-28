@@ -332,9 +332,11 @@ def test_claude_keeps_off_the_test_set_after_a_poor_dev_score(command, capsys):
 
 def test_each_claude_model_has_its_own_progress(tmp_path, command):
     script.main([*CLAUDE, "--set", "dev"])
-    script.main(["--judge", "claude", "--set", "dev"])  # the model of models.yaml
+    script.main(["--judge", "claude", "--model", "claude-opus-5-6", "--set", "dev"])
     assert [b["model"] for b in command["api"].sent] == [HAIKU] * 12 + ["claude-opus-5-6"] * 12
     assert (tmp_path / "progress-claude-opus-5-6.jsonl").exists()
+    script.main(["--judge", "claude", "--set", "dev"])  # models.yaml names Haiku: judged already
+    assert len(command["api"].sent) == 24
 
 
 def test_claude_stops_at_the_spending_cap_without_sending(command, capsys, caplog):

@@ -267,7 +267,7 @@ def judged(repo, run_id, passes, judge, metric="faithfulness"):
 
 
 GEMINI, GROQ = "gemini:gemini-3.6-flash", "groq:openai/gpt-oss-120b"
-CLAUDE = "claude:claude-opus-5-6"
+CLAUDE, HAIKU = "claude:claude-opus-5-6", "claude:claude-haiku-5-5"
 MIXED = lambda i: GROQ if i % 2 else GEMINI
 
 
@@ -275,6 +275,8 @@ MIXED = lambda i: GROQ if i % 2 else GEMINI
     (lambda i: GEMINI, lambda i: GEMINI, "regression"),
     (lambda i: GROQ, lambda i: GROQ, "unchecked"),
     (lambda i: CLAUDE, lambda i: CLAUDE, "unchecked"),
+    (lambda i: HAIKU, lambda i: HAIKU, "regression"),
+    (lambda i: GEMINI, lambda i: HAIKU, "inconclusive"),  # both calibrated, still two judges
     (lambda i: GEMINI, lambda i: GROQ, "inconclusive"),
     (lambda i: GEMINI, MIXED, "inconclusive"),  # a fallback in mid-run
     (MIXED, MIXED, "inconclusive"),
@@ -302,7 +304,7 @@ def test_judge_metrics_need_one_and_the_same_judge(repo, ids, base_judge, cand_j
     else:
         assert metric["note"] == "judged by different models"
         assert gate["verdict"] == "pass"
-        assert any("one and the same model" in w and GEMINI in w and GROQ in w
+        assert any("one and the same model" in w and all(f(i) in w for f in (base_judge, cand_judge) for i in (0, 1))
                    for w in gate["warnings"])
 
 
