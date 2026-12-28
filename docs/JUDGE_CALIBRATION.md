@@ -100,7 +100,7 @@ Dev set (2026-12-27), all 60 answers judged:
 
 - False alarms (a supported answer failed): 10 of 45 on test, 7 of 30 on dev. Misses: 7 of 45 and 4 of 30.
 - **0.75, the bar for Claude to replace Gemini as the default judge: not reached.**
-- **0.6 with a lower interval end of at least 0.4 (the proposed gate rule, Q12): met, narrowly.** Claude's verdicts still do not block: `CALIBRATED` is unchanged, and that is a person's decision.
+- **0.6 with a lower interval end of at least 0.4 (the proposed gate rule, Q12): met, narrowly.** The user approved on 2026-12-28 that Haiku's faithfulness verdicts may block: it is in `CALIBRATED` (`llm_judge.py`). Gemini stays the default judge.
 
 ### Claude Sonnet 5.6 (`claude-sonnet-5-6`)
 Dev set (2026-12-27), all 60 answers judged. **Kappa 0.47 (0.27 to 0.66).**
@@ -159,6 +159,6 @@ With 60 test answers the lower end would sit exactly on the 0.4 limit proposed b
 - The human labels are not perfect either, which limits the kappa any judge can reach.
 
 ## Gate rule
-Agreed before any test result (`docs/DECISIONS.md`, 2026-12-25): faithfulness may block only if test kappa is at least 0.6; correctness only reports, because this calibration does not measure it. The gate does this (`app/gate/gate.py`, T45): a faithfulness regression blocks only if the judge is in `CALIBRATED` (today `gemini-3.6-flash` only), with at least 10 judged cases about at least 30 facts or topics. Gemini's test kappa of 0.62 meets the rule, so the default needs no change. A new judge model or prompt loses its calibration.
+Agreed before any test result (`docs/DECISIONS.md`, 2026-12-25): faithfulness may block only if test kappa is at least 0.6; correctness only reports, because this calibration does not measure it. The gate does this (`app/gate/gate.py`, T45): a faithfulness regression blocks only if the judge is in `CALIBRATED` (today `gemini-3.6-flash` and, from 2026-12-28, `claude-haiku-5-5`), with at least 10 judged cases about at least 30 facts or topics. Gemini's test kappa of 0.62 meets the rule, so the default needs no change. A new judge model or prompt loses its calibration.
 
 Why 30 groups: judge mistakes shrink the difference that can be seen. If the judge finds 80% of hallucinations and wrongly flags 20% of clean answers, a real drop of 10 points looks like 6 (10 x (0.8 - 0.2)), so more evidence is needed than for a rule check.

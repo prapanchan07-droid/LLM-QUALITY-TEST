@@ -55,7 +55,7 @@ flowchart LR
 | `correctness` | LLM judge | The reply does what the case describes | No: a worse value is a warning at the top |
 | `faithfulness` | LLM judge | The reply is supported by the retrieved text | With judged replies about 30 or more facts or topics |
 
-The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped, off without a key, and reported only), and sees only replies that passed the rules. **Its accuracy is not established** (see below).
+The judge is optional, uses Gemini unless you choose [Claude](docs/API.md#claude-as-a-second-judge-t44) (paid, capped and off without a key), and sees only replies that passed the rules. **Its accuracy is limited** (see below).
 
 ### A release
 
@@ -90,7 +90,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - A new kind of app needs code: only test cases load from configuration.
 
 **Not proven**
-- **The judge is not calibrated on `main`.** The calibration work is a draft pull request (#24).
+- **The judge's accuracy is moderate, and measured for faithfulness only.** On public human labels Gemini and Claude Haiku 5.5 both reach kappa 0.62 on the test set ([numbers](docs/JUDGE_CALIBRATION.md)). Correctness verdicts were not checked in this way, so they never block.
 - **Sign-in and stored keys** were built and tested with test tokens and a temporary database, not yet against a real Supabase project.
 - **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins.
 - **The GitHub Action** has only run against an API inside the same runner.

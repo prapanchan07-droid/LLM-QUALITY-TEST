@@ -303,7 +303,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--allow-external-llm", action="store_true",
                         help="the judge may send the replies to a free-tier LLM provider")
     parser.add_argument("--judge-by", choices=("gemini", "claude"), default="gemini",
-                        help="which judge; claude is paid and is reported only, it never blocks")
+                        help="which judge; claude is paid. Only a model checked against human labels can block")
     parser.add_argument("--allow-claude", action="store_true",
                         help="the judge may send the replies to Claude, made by Anthropic, a paid service")
     parser.add_argument("--timeout", type=float, default=900, help="seconds for run and evaluation")
