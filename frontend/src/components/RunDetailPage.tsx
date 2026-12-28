@@ -485,8 +485,9 @@ export function RunDetailPage({
                   />
                   <span>
                     My replies are synthetic or public and may be sent to Claude
-                    (paid, Anthropic). Claude verdicts are reported only and do
-                    not block releases.
+                    (paid, Anthropic). With the default model, Claude Haiku 5.5,
+                    a drop in faithfulness can block a release; correctness is
+                    reported only.
                   </span>
                 </label>
               )}
