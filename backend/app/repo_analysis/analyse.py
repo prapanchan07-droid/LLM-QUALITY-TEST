@@ -15,13 +15,13 @@ from app.core.single_failures import _masked
 from app.repo_analysis import private
 from app.repo_analysis.archive import Snapshot
 from app.repo_analysis.code import MAX_CONFIG, MIN_PROMPT, Found, config_file, manifest, python_file, script_file, shared_names
-from app.repo_analysis.github import TOO_SLOW
-from app.repo_analysis.link import RepoError
+from app.repo_analysis.link import RepoError, TooSlow
 from app.repo_analysis.masking import COMMITTED_ENV, MASK, MAX_VALUES, find_secrets, is_committed_env, mask, mask_spans
 
 MAX_DOCUMENTS = 20
 MAX_DOCUMENT = 5_000_000
 MAX_LISTED = 200  # of each kind of finding
+MAX_STRING = 500  # of one name, path or value
 MAX_PHRASES = 500  # past this, no document may be sent
 TOO_MUCH_PRIVATE = "too much in the repository is marked private to check"
 
@@ -196,7 +196,7 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
 
     def in_time() -> None:
         if time.monotonic() > ends:
-            raise RepoError(TOO_SLOW)
+            raise TooSlow()
 
     raw = {path: content.decode("utf-8-sig", "replace").replace("\r\n", "\n").replace("\r", "\n")
            for path, content in snapshot.files.items() if not path.lower().endswith((".pdf", ".docx"))}
@@ -301,7 +301,9 @@ def _safe(report: dict, values: set[str], phrases: set[str]) -> dict:
         if not isinstance(value, str):
             return value
         value = mask(value, values)
-        return hidden.sub(lambda m: _masked(m.group()), value) if hidden else value
+        value = hidden.sub(lambda m: _masked(m.group()), value) if hidden else value
+        # Cut after masking. A half of a surrogate pair could not be sent.
+        return value[:MAX_STRING].encode("utf-8", "replace").decode("utf-8")
 
     out = clean(report)
     written = json.dumps(out, ensure_ascii=False)

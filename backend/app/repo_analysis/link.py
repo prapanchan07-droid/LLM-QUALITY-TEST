@@ -18,6 +18,25 @@ class RepoError(Exception):
     """A problem with the link or the repository, in words that are safe to show."""
 
 
+class Unreachable(RepoError):
+    """GitHub did not answer as it should. Not the fault of the link."""
+
+
+class TooSlow(RepoError):
+    """The analysis ran out of its time."""
+
+    def __init__(self):
+        super().__init__("reading the repository took too long")
+
+
+class RateLimited(RepoError):
+    """GitHub's limit of requests without a token is used up."""
+
+    def __init__(self, message: str, retry_at: float | None):
+        super().__init__(message)
+        self.retry_at = retry_at  # seconds since 1970, if GitHub said when
+
+
 @dataclass(frozen=True)
 class Link:
     owner: str

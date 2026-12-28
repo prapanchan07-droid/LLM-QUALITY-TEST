@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
-from app.repo_analysis.link import Link, RepoError
+from app.repo_analysis.link import Link, RateLimited, RepoError, TooSlow, Unreachable
 
 API = "https://api.github.com"
 ARCHIVE_HOST = "codeload.github.com"
@@ -23,7 +23,6 @@ MAX_REDIRECTS = 3
 MAX_PAGES = 10  # of the branches that start the same way
 REQUEST_S = 15.0
 _SHA = re.compile(r"[0-9a-f]{40}")
-TOO_SLOW = "reading the repository took too long"
 
 
 @dataclass(frozen=True)
@@ -58,7 +57,7 @@ class GitHub:
     def _left(self) -> float:
         left = self._ends - time.monotonic()
         if left <= 0:
-            raise RepoError(TOO_SLOW)
+            raise TooSlow()
         return left
 
     def _get(self, url: str, most: int) -> tuple[httpx.Response, bytes]:
@@ -73,21 +72,24 @@ class GitHub:
                             raise RepoError(f"the repository is too large: more than {most:,} bytes to download")
                         self._left()
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise RepoError(f"could not reach GitHub ({type(exc).__name__})") from None
+            raise Unreachable(f"could not reach GitHub ({type(exc).__name__})") from None
         return response, bytes(body)
 
     def _check(self, response: httpx.Response) -> None:
         headers = response.headers
         if response.status_code in (403, 429) and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers):
-            try:
-                again = datetime.fromtimestamp(int(headers["x-ratelimit-reset"]), timezone.utc).strftime("%H:%M UTC")
+            try:  # retry-after is what GitHub says for a short limit of its own
+                retry_at = time.time() + int(headers["retry-after"]) if "retry-after" in headers \
+                    else int(headers["x-ratelimit-reset"])
+                again = f"after {datetime.fromtimestamp(retry_at, timezone.utc):%H:%M} UTC"
             except (KeyError, ValueError, OverflowError, OSError):
-                again = "some minutes"
-            raise RepoError(f"GitHub's limit of requests without a token is used up. Try again after {again}")
+                retry_at, again = None, "in some minutes"
+            raise RateLimited(f"GitHub's limit of requests without a token is used up. Try again {again}", retry_at)
         if response.status_code == 409:  # what GitHub says of an empty repository
             raise RepoError("the repository has no commit yet")
         if response.status_code != 200:
-            raise RepoError(f"GitHub answered HTTP {response.status_code}")
+            kind = Unreachable if response.status_code >= 500 else RepoError
+            raise kind(f"GitHub answered HTTP {response.status_code}")
 
     def _api(self, url: str, missing: str | None):
         """The JSON of an API address, or None for a 404 when `missing` is None."""
