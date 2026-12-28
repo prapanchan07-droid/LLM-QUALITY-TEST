@@ -2,6 +2,9 @@
 
 Newest first.
 
+## 2026-12-28, Claude Code, T62 (README and demo script)
+README and DEMO.md now describe what is on main: repository analysis (with an optional demo step), and the screens for the final check, judge corrections, recorded answers and conversation suites that README still called missing. Screens were read in the code, not clicked through. When T59 or N2 is merged, the "Not built" line about them needs a change.
+
 ## 2026-12-28, Claude Code, T61 (what the checks got wrong on a real repository)
 Fixed after a read-only run on a public repository of the user's:
 - The name of a storage place (a `…storage_key`, `…cache_key` or `…session_key` with a dotted name as its value) is no longer a possible secret. A random value, a known key form, or a name that speaks of a secret, API or signing is still reported.
