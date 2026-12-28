@@ -2508,3 +2508,11 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - File contents are returned as they are, secrets included. T55 must mask them before anything is shown, logged, stored or sent.
 - `fetch` blocks: T56 must call it off the event loop. The "one analysis at a time, 10 a day" limits are also T56's.
 - The tests use made-up archives and a fake GitHub. It was also tried by hand on two small public repositories.
+
+## 2026-12-28, Claude Code, T55 (fixed checks and secret masking)
+- PR #93 (T54) is merged.
+- `analyse(snapshot)` in `backend/app/repo_analysis/analyse.py` returns the findings of [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 3 as a dictionary. There is still no API or screen (T56, T57).
+- Keys of the result: `secrets` (kind, file, line: never the value), `libraries`, `services`, `prompts` (where and how long, no text; `also` names the other places), `private_phrases` (shortened), `private_unclear`, `private_sections` (file, lines; no `last_line` where the end is unclear), `settings`, `tools`, `documents` (`not_to_send` says why, or nothing), `documents_not_listed`, `routes`, `concerns`, `not_read`, `not_done`.
+- Texts and names in it come from the repository: a screen must show them as text, never as HTML.
+- A secret is found by its known form, or by the name it is given. Others are missed and therefore not masked.
+- Tests use the made-up secrets of `backend/tests/fake_secrets.py`, and `conftest.py` takes them out of failure reports.

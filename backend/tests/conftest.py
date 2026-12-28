@@ -2,6 +2,7 @@ import socket
 
 import pytest
 
+import fake_secrets
 from app.api import auth
 
 _connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
@@ -32,3 +33,13 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", guarded)
     monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failure report must not print the made-up secrets in full (T55)."""
+    report = yield
+    if report.failed and fake_secrets.shown(str(report.longrepr)):
+        report.longrepr = fake_secrets.scrub(str(report.longrepr))
+    report.sections = [(name, fake_secrets.scrub(content)) for name, content in report.sections]
+    return report

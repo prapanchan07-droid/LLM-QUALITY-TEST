@@ -64,10 +64,11 @@ _DOCUMENTS = set("md markdown txt rst pdf docx csv tsv".split())
 class Snapshot:
     """What was read of one commit. Paths are relative to the chosen folder and
     come from the repository: escape them before they are shown."""
-    files: dict[str, bytes] = field(default_factory=dict)
+    # Not in repr: an error report must not print what a file holds.
+    files: dict[str, bytes] = field(default_factory=dict, repr=False)
     in_folder: int = 0  # ordinary files there, read or not
     skipped: Counter = field(default_factory=Counter)
-    examples: dict[str, list[str]] = field(default_factory=dict)  # reason: some paths
+    examples: dict[str, list[str]] = field(default_factory=dict, repr=False)  # reason: some paths
 
     def skip(self, reason: str, path: str) -> None:
         self.skipped[reason] += 1
