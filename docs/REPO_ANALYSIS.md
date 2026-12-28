@@ -19,7 +19,8 @@ A user gives the link of their own public chatbot repository. The platform reads
 - **Only public repositories.** The platform never asks a user for a GitHub token.
 - **One commit, one download.** Ask GitHub for the repository and the commit, then download that commit as an archive (`GET /repos/{owner}/{repo}/tarball/{sha}`). The answer is a redirect; only `api.github.com` and GitHub's download host, `codeload.github.com`, are followed.
 - **Read in memory.** The archive is never unpacked to disk. Only ordinary files are read. Links, submodules and Git LFS content are skipped.
-- **Skipped:** `.git`, `node_modules`, `.venv`, `vendor`, `dist`, `build`, lock files, images and other binary files.
+- **Skipped:** `.git`, `node_modules`, `.venv`, `venv`, `site-packages`, `__pycache__`, `vendor`, `dist`, `build` (not when the folder in the link is inside one), lock files, images and other binary files.
+- **Refused as a whole:** an archive that is damaged or cut short, is not of the commit asked for, holds a sparse file, or has headers that Git does not write (very long names, long chains of headers).
 
 ### Size limits (proposed)
 | What | Limit |
