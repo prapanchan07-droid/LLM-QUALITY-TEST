@@ -14,7 +14,9 @@ import time
 from app.core.single_failures import _masked
 from app.repo_analysis import private
 from app.repo_analysis.archive import Snapshot
-from app.repo_analysis.code import MAX_CONFIG, MIN_PROMPT, Found, config_file, manifest, python_file, script_file, shared_names
+from app.repo_analysis.code import (
+    MAX_CONFIG, MIN_PROMPT, Found, config_file, manifest, python_file, router_prefixes, script_file, shared_names,
+)
 from app.repo_analysis.link import RepoError, TooSlow
 from app.repo_analysis.masking import COMMITTED_ENV, MASK, MAX_VALUES, find_secrets, is_committed_env, mask, mask_spans
 
@@ -23,6 +25,7 @@ MAX_DOCUMENT = 5_000_000
 MAX_LISTED = 200  # of each kind of finding
 MAX_STRING = 500  # of one name, path or value
 MAX_PHRASES = 500  # past this, no document may be sent
+IN_TEST_FILE = ", in a test file"
 TOO_MUCH_PRIVATE = "too much in the repository is marked private to check"
 
 _SCRIPTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
@@ -47,6 +50,9 @@ _CHANGES = re.compile(r"(^|_)(create|update|delete|remove|send|book|cancel|pay|r
 _CHAT_PATH = re.compile(r"chat|ask|message|query|reply|convers|complet|respond|answer", re.I)
 _QUESTION_FIELDS = ("message", "question", "query", "prompt", "text", "input", "user_input", "messages")
 _REPLY_FIELDS = ("reply", "answer", "response", "message", "text", "output", "content", "result")
+_WRITES = ("POST", "PUT", "PATCH", "DELETE", "WEBSOCKET")
+# Routes that have to be open to somebody who is not signed in yet.
+_OPEN_BY_NATURE = re.compile(r"log[-_]?in|sign[-_]?(in|up)|register|token|oauth|/auth\b|webhook|health|password", re.I)
 
 NOT_DONE = (
     "The git history is not read, so a secret that a later commit deleted is not seen.",
@@ -164,6 +170,11 @@ def _concerns(found: Found, chats: list[dict], tools: list[dict], code: str, sec
     for chat in chats:
         if not chat["login"] and "login" not in found.seen:
             add("no login on the chat route: not found", chat)
+    asked = {(chat["file"], chat["line"]) for chat in chats}
+    for route in found.routes:  # uploads, websockets and whatever else takes something
+        if route["method"] in _WRITES and not route["login"] and "login" not in found.seen \
+                and (route["file"], route["line"]) not in asked and not _OPEN_BY_NATURE.search(route["path"]):
+            add(f"no login on the route {route['method']} {route['path']}: not found", route)
     if chats:
         bounded = any(chat["inputs"].get(chat["body_field"]) for chat in chats) or re.search(
             r"MAX_(MESSAGE|INPUT|QUESTION|PROMPT|QUERY)|len\([^()\n]{0,40}(message|question|query|prompt|text|input)"
@@ -212,6 +223,8 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
 
     found, unread, shared, models, guards = Found(), [], {}, {}, set()
     code_files = sorted(p for p in texts if not _TEST_FILE.search(p))
+    prefixes = router_prefixes({p: texts[p] for p in code_files if p.endswith(".py")})
+    in_time()
     # Prompts and request shapes that one file defines and another uses.
     for path in code_files:
         if path.endswith(".py"):
@@ -226,7 +239,7 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
             if manifest(path, texts[path], found):
                 continue
             if lower.endswith(".py"):
-                python_file(path, texts[path], found, shared, models, guards)
+                python_file(path, texts[path], found, shared, models, guards, prefixes)
             elif lower.endswith(_SCRIPTS):
                 script_file(path, texts[path], found)
             elif lower.endswith((".yaml", ".yml", ".json", ".toml")):
@@ -255,8 +268,12 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
     tools = [{"name": t["name"], "file": t["file"], "line": t["line"], "changes": bool(_CHANGES.search(t["name"])),
               "asks_first": "confirm" in t["words"].lower()} for t in found.tools]
     chats = _chat(found.routes)
-    warnings = [{"kind": s.kind, "file": s.file, "line": s.line} for s in secrets]
-    warnings += [{"kind": COMMITTED_ENV, "file": p, "line": 1} for p in sorted(texts) if is_committed_env(p)]
+    warnings = [(s.kind, s.file, s.line) for s in secrets]
+    warnings += [(COMMITTED_ENV, p, 1) for p in sorted(texts) if is_committed_env(p)]
+    # A value in a test file is often made up, but not always: it is listed, last, and labelled.
+    warnings = [{"kind": kind + (IN_TEST_FILE if _TEST_FILE.search(file) else ""), "file": file, "line": line,
+                 "test_file": bool(_TEST_FILE.search(file))}
+                for kind, file, line in sorted(warnings, key=lambda w: bool(_TEST_FILE.search(w[1])))]
 
     report = {
         "secrets": warnings,

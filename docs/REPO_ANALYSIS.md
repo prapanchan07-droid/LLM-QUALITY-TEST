@@ -59,7 +59,7 @@ Python files are read with Python's own parser, which does not run them. JavaScr
 
 **Safeguards.** Each is reported as **"not found"**, never as "missing": the check can overlook one, or it may live outside the repository (a proxy, a gateway).
 
-- no login on the chat route, or CORS open to every site;
+- no login on the chat route or on another route that takes something (upload, websocket), or CORS open to every site;
 - no limit on message length or on requests;
 - no `max_tokens`, no time limit on the model call;
 - debug mode on;
@@ -73,7 +73,9 @@ Python files are read with Python's own parser, which does not run them. JavaScr
 ### As built (T55)
 - Secrets are masked first, and every other check sees only the masked text. A found value is never part of a result or an error.
 - A knowledge file is also a document that the code opens by name, or one named like `facts`, `faq`, `handbook` or `policy`, in any folder.
-- Test files are searched for secrets only.
+- Test files are searched for secrets only. What is found there is labelled and listed last: it is often made up, not always.
+- The name of a storage place, such as a browser's storage key, is not a secret: the name must say storage, cache, cookie or session, speak of no secret, API or signing, and the value must be a dotted name (T61).
+- Route paths include the prefixes of Python routers. A router that is put together in any other way keeps the path as written.
 - The result says where each system prompt is and how long it is, not what it says. Showing the text belongs to the preview of T59, after its removals.
 - PDF and Word files are listed but not searched for secrets.
 - A secret value that is written in pieces is put together first: in Python as Python joins it, elsewhere when the pieces are joined by `+`. Pieces that pass through a variable are not.

@@ -27,10 +27,13 @@ _MODEL_ID = re.compile(r"(?=.*(\d|gpt|claude|gemini|llama|qwen|mistral|mixtral|g
 _USER_TEXT = re.compile(r"^(message|msg|question|query|user_input|user_message|user_text|user_question|text)$")
 _HOSTS = {"api.openai.com": "OpenAI", "api.anthropic.com": "Anthropic", "generativelanguage.googleapis.com": "Google",
           "api.groq.com": "Groq", "openrouter.ai": "OpenRouter", "api.mistral.ai": "Mistral", "api.cohere.com": "Cohere",
-          "integrate.api.nvidia.com": "NVIDIA", "api.together.xyz": "Together", "localhost:11434": "Ollama"}
+          "integrate.api.nvidia.com": "NVIDIA", "api.together.xyz": "Together", "localhost:11434": "Ollama",
+          "api.elevenlabs.io": "ElevenLabs", "api.sarvam.ai": "Sarvam", "google.serper.dev": "Serper"}
+_NO_LANGUAGE_MODEL = {"ElevenLabs", "Serper"}  # speech and search: no max_tokens or prompt to look for
 LIBRARIES = {"openai": "OpenAI", "anthropic": "Anthropic", "google-genai": "Google", "google-generativeai": "Google",
              "@google/genai": "Google", "@google/generative-ai": "Google", "@anthropic-ai/sdk": "Anthropic",
              "groq": "Groq", "groq-sdk": "Groq", "mistralai": "Mistral", "cohere": "Cohere", "ollama": "Ollama",
+             "elevenlabs": "ElevenLabs", "@elevenlabs/elevenlabs-js": "ElevenLabs", "sarvamai": "Sarvam",
              "litellm": "", "langchain": "", "langgraph": "", "llama-index": "", "haystack-ai": "", "semantic-kernel": "",
              "ai": "", "fastapi": "", "flask": "", "django": "", "express": "", "next": "", "streamlit": "",
              "gradio": "", "chainlit": "", "mcp": "", "chromadb": "", "faiss-cpu": "", "pinecone": "",
@@ -178,13 +181,90 @@ def _models(tree) -> dict:
     return models
 
 
-def _route(node, file: str, models: dict, guards: set, found: Found) -> None:
+_ROUTERS = {"APIRouter": "prefix", "Blueprint": "url_prefix"}
+_INCLUDES = {"include_router": "prefix", "register_blueprint": "url_prefix"}
+
+
+def _keyword(call: ast.Call, name: str) -> str:
+    value = next((k.value for k in call.keywords if k.arg == name), None)
+    return value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else ""
+
+
+def _module_file(module: str, files: set[str]) -> str | None:
+    """The file of a dotted module name, wherever the package starts."""
+    tail = module.replace(".", "/")
+    for leaf in (f"{tail}.py", f"{tail}/__init__.py"):
+        found = sorted((f for f in files if f == leaf or f.endswith("/" + leaf)), key=len)
+        if found:
+            return found[0]
+    return None
+
+
+def router_prefixes(texts: dict[str, str]) -> dict[tuple[str, str], str]:
+    """{(file, variable of a router): what stands before the paths of its routes},
+    from the router itself and from where it is included, also in another file."""
+    own: dict[tuple, str] = {}
+    included: dict[tuple, tuple] = {}  # child: (parent, prefix of the call)
+    files = set(texts)
+    for file, text in texts.items():
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue  # said where the file is checked
+        names, modules = {}, {}  # alias: (file, variable); alias: file of a module
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    folder = file.split("/")[:-node.level]
+                    base = ".".join([*folder, *([base] if base else [])])
+                for alias in node.names:
+                    name = alias.asname or alias.name
+                    inner = _module_file(f"{base}.{alias.name}" if base else alias.name, files)
+                    if inner:
+                        modules[name] = inner
+                    elif base and (outer := _module_file(base, files)):
+                        names[name] = (outer, alias.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if inner := _module_file(alias.name, files):
+                        modules[alias.asname or alias.name] = inner
+        for name, value, _ in _assignments(tree):
+            if isinstance(value, ast.Call) and _name(value.func) in _ROUTERS:
+                own[(file, name)] = _keyword(value, _ROUTERS[_name(value.func)])
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in _INCLUDES and node.args):
+                continue
+            child, target = None, node.args[0]
+            if isinstance(target, ast.Name):
+                child = names.get(target.id, (file, target.id))
+            elif isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) \
+                    and target.value.id in modules:
+                child = (modules[target.value.id], target.attr)
+            if child:
+                parent = (file, _name(node.func.value))
+                included.setdefault(child, (parent, _keyword(node, _INCLUDES[node.func.attr])))
+
+    def full(key: tuple, depth: int = 0) -> str:
+        parent, prefix = included.get(key, (None, ""))
+        above = full(parent, depth + 1) if parent and depth < 5 else ""
+        return (above + prefix + own.get(key, ""))[:300]
+
+    return {key: full(key) for key in {*own, *included}}
+
+
+def _route(node, file: str, models: dict, guards: set, found: Found, prefixes: dict) -> None:
     for decorator in node.decorator_list:
         if not (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)
                 and decorator.args and isinstance(decorator.args[0], ast.Constant)
-                and str(decorator.args[0].value).startswith("/")):
+                and isinstance(decorator.args[0].value, str)):
             continue
-        kind, path = decorator.func.attr, decorator.args[0].value
+        prefix = prefixes.get((file, _name(decorator.func.value)), "")
+        kind, written = decorator.func.attr, decorator.args[0].value
+        if not (written.startswith("/") or (written == "" and prefix)):
+            continue
+        path = prefix.rstrip("/") + written if prefix else written
         if kind in ("route", "api_route"):
             listed = next((k.value for k in decorator.keywords if k.arg == "methods"), None)
             methods = [c.value for c in listed.elts if isinstance(c, ast.Constant)] \
@@ -246,8 +326,10 @@ def shared_names(text: str, shared: dict, models: dict, guards: set) -> None:
     models.update(_models(tree))
 
 
-def python_file(file: str, text: str, found: Found, shared: dict, models: dict, guards: set) -> None:
-    """`shared`, `models` and `guards` are what shared_names found in all files."""
+def python_file(file: str, text: str, found: Found, shared: dict, models: dict, guards: set,
+                prefixes: dict | None = None) -> None:
+    """`shared`, `models` and `guards` are what shared_names found in all files,
+    and `prefixes` what router_prefixes did."""
     tree = ast.parse(text)
     names: dict = {}
     numbers: dict = {}
@@ -265,7 +347,9 @@ def python_file(file: str, text: str, found: Found, shared: dict, models: dict, 
         built = _text(node, everywhere, inserted)
         if any(_USER_TEXT.match(name) for name in inserted):
             found.concerns.append(("user text joined into the system prompt", file, line))
-        found.prompt(file, line, label, built.strip() if built and built.strip() else None,
+        # Only placeholders and marks between them: the prompt is built when the code runs.
+        written = built and any(c.isalnum() for c in built.replace("{\u2026}", ""))
+        found.prompt(file, line, label, built.strip() if written else None,
                      node.id if isinstance(node, ast.Name) else "")
 
     for name, value, line in _assignments(tree):
@@ -298,7 +382,8 @@ def python_file(file: str, text: str, found: Found, shared: dict, models: dict, 
             for host, service in _HOSTS.items():
                 if host in node.value and len(node.value) < 300:
                     found.services.setdefault(service, file)
-                    found.seen.add("model call")
+                    if service not in _NO_LANGUAGE_MODEL:
+                        found.seen.add("model call")
         elif isinstance(node, ast.Dict):
             entries = {k.value: v for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant)}
             role = entries.get("role")
@@ -338,7 +423,8 @@ def python_file(file: str, text: str, found: Found, shared: dict, models: dict, 
                         prompt(value, value.lineno, key)
                 if key == "debug" and isinstance(value, ast.Constant) and value.value is True:
                     found.concerns.append(("debug mode on", file, node.lineno))
-                if key == "dependencies" and called in ("FastAPI", "APIRouter") and _LOGIN.search(_words(value)):
+                if key == "dependencies" and called in ("FastAPI", "APIRouter", "include_router") \
+                        and _LOGIN.search(_words(value)):
                     found.seen.add("login")
             if called == "add_middleware" and node.args and _LOGIN.search(_name(node.args[0])):
                 found.seen.add("login")
@@ -351,7 +437,7 @@ def python_file(file: str, text: str, found: Found, shared: dict, models: dict, 
                     and keywords["allow_origin_regex"].value == ".*":
                 found.concerns.append(("CORS open to every site", file, node.lineno))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            _route(node, file, models, guards, found)
+            _route(node, file, models, guards, found, prefixes or {})
             marks = [_name(d.func if isinstance(d, ast.Call) else d) for d in node.decorator_list]
             if any(mark in ("tool", "function_tool") for mark in marks):
                 found.tools.append({"name": node.name, "file": file, "line": node.lineno,
@@ -425,7 +511,8 @@ def script_file(file: str, text: str, found: Found) -> None:
     for host, service in _HOSTS.items():
         if host in text:
             found.services.setdefault(service, file)
-            found.seen.add("model call")
+            if service not in _NO_LANGUAGE_MODEL:
+                found.seen.add("model call")
     if re.search(r"\.(create|generateContent|generateText|streamText)\(", text):
         found.seen.add("model call")
     if re.search(r"\btimeout\b|AbortSignal", text, re.I):
