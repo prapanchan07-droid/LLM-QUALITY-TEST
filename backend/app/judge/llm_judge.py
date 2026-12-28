@@ -18,6 +18,8 @@ BATCH_SIZE = 5
 MAX_REFUSED = 2
 SEED = 20261223
 
+# Change it together with SYSTEM; docs/JUDGE_CALIBRATION.md reports per version.
+PROMPT_VERSION = "judge-1"
 # The judges that were checked against human labels (T11), by the label that
 # their verdicts carry. Verdicts of any other judge are reported and never block.
 CALIBRATED = ("gemini:gemini-3.6-flash",)
@@ -88,12 +90,14 @@ def _prompt(batch: list[JudgeItem]) -> str:
 
 
 def judge(
-    client: LLMClient, items: list[JudgeItem], variant: str | None = None, provider: str | None = None
+    client: LLMClient, items: list[JudgeItem], variant: str | None = None, provider: str | None = None,
+    system: str = SYSTEM,
 ) -> dict[str, list[Score]]:
     """Scores by item key. An item with no valid verdict is left out (unjudged),
     never failed. Judging the same items again sends only the batches that have
     no stored answer. `variant` separates cache entries, to judge a second time,
-    and `provider` chooses another judge than the default."""
+    `provider` chooses another judge than the default, and `system` is for
+    calibrating another prompt."""
     results: dict[str, list[Score]] = {}
     refused = 0  # in a row; answers from the cache do not count
     for start in range(0, len(items), BATCH_SIZE):
@@ -101,7 +105,7 @@ def judge(
         try:
             reply = client.complete(
                 _prompt(batch),
-                system=SYSTEM,
+                system=system,
                 json_schema=_schema(sum(len(i.metrics) for i in batch)),
                 purpose="judge",
                 seed=SEED,

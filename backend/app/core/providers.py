@@ -2,6 +2,7 @@
 register it in PROVIDERS, then list it in models.yaml."""
 
 import json
+import re
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -96,6 +97,25 @@ def _schema_instruction(schema: dict) -> str:
 TIMEOUT_S = 120
 
 
+def _quota(body: object) -> tuple[str, float | None]:
+    """Which quota a Google 429 names, and the wait it asks for. Only the
+    quota's id, its number and the delay are taken from the body."""
+    names, delay = [], None
+    try:
+        for detail in body["error"]["details"]:
+            for violation in detail.get("violations", []):
+                quota = re.fullmatch(r"[\w-]{1,100}", str(violation.get("quotaId", "")))
+                value = re.fullmatch(r"\d{1,12}", str(violation.get("quotaValue", "")))
+                if quota:
+                    names.append(quota[0] + (f"={value[0]}" if value else ""))
+            wait = re.fullmatch(r"(\d+(?:\.\d+)?)s", str(detail.get("retryDelay", "")))
+            if wait:
+                delay = float(wait[1])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass  # not Google's error format
+    return (f" ({', '.join(dict.fromkeys(names))})" if names else ""), delay
+
+
 def _post(name: str, url: str, headers: dict, body: dict) -> dict:
     # Error messages carry no headers or bodies, so keys cannot leak into logs.
     ends, content = time.monotonic() + TIMEOUT_S, b""
@@ -120,8 +140,12 @@ def _post(name: str, url: str, headers: dict, body: dict) -> dict:
         # Groq's answer if the model itself wrote broken JSON: the next try can be right.
         error = data.get("error") if isinstance(data, dict) else None
         broken = isinstance(error, dict) and error.get("code") == "json_validate_failed"
+        quota = ""
+        if status == 429:
+            quota, delay = _quota(data)
+            retry_after = delay if retry_after is None else retry_after
         raise ProviderError(
-            f"{name}: HTTP {status}{' (the model wrote broken JSON)' if broken else ''}",
+            f"{name}: HTTP {status}{' (the model wrote broken JSON)' if broken else quota}",
             retryable=broken or status in (408, 429) or status >= 500,
             retry_after=retry_after,
             broken=broken,
