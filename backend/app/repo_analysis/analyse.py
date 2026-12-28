@@ -191,7 +191,7 @@ def _concerns(found: Found, chats: list[dict], tools: list[dict], code: str, sec
     return concerns
 
 
-def _analyse(snapshot: Snapshot, seconds: float) -> dict:
+def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
     ends = time.monotonic() + seconds
 
     def in_time() -> None:
@@ -286,7 +286,21 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
         },
         "not_done": list(NOT_DONE),
     }
+    if keep is not None:
+        keep["documents"] = {d["file"]: _to_take(d["file"], texts, phrases, d["not_to_send"])
+                             for d in report["documents"]}
+        keep["hidden"] = phrases | {value for value in values if value not in MASK}
     return _safe(report, values, phrases)
+
+
+def _to_take(path: str, texts: dict, phrases: set[str], blocked: str | None) -> tuple[str | None, str | None]:
+    """What of a document the owner can take facts from (T58): what private.py
+    lets out of it, with the secrets masked."""
+    if blocked:
+        return None, blocked
+    if path not in texts:
+        return None, private.NOT_CHECKED
+    return private.without_private(path, texts[path], phrases)
 
 
 def _safe(report: dict, values: set[str], phrases: set[str]) -> dict:
@@ -312,11 +326,14 @@ def _safe(report: dict, values: set[str], phrases: set[str]) -> dict:
     return out
 
 
-def analyse(snapshot: Snapshot, seconds: float = 60.0) -> dict:
+def analyse(snapshot: Snapshot, seconds: float = 60.0, keep: dict | None = None) -> dict:
     """The findings of the fixed checks. RepoError with words that are safe to
-    show if they cannot be made: no error carries text of the repository."""
+    show if they cannot be made: no error carries text of the repository.
+
+    `keep`, if given, gets what T58 needs and the findings must not hold: the
+    documents without their private parts, and the values that nothing may show."""
     try:
-        return _analyse(snapshot, seconds)
+        return _analyse(snapshot, seconds, keep)
     except RepoError:
         raise
     except Exception as exc:

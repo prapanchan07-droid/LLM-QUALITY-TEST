@@ -2601,3 +2601,60 @@ Lists show at most 200 entries and a string at most 500 characters.
 - A repository is now read only if GitHub says it is public (`private` is false).
 - A refused or malformed token answers `502` with a sentence that names the variable. No change to the reply's fields, so nothing to do for the screen.
 - Tests use a made-up token; `conftest.py` blanks the variable so a real one is never used.
+
+## 2026-12-28, Claude Code, T58 (taking repository findings over: API)
+- Built: `suggestions` in the reply of `POST /apps/{id}/repo-analysis`, and `POST /apps/{id}/repo-analysis/take`. No AI, no migration.
+
+### For Antigravity
+**Fix on the existing screen:** the heading "Libraries used" lists only the libraries that the checks recognise, not every dependency. It must say so, for example "Recognised libraries".
+
+**The reply's new field:**
+
+```ts
+suggestions: {
+  link: string,                      // the analysed commit: send it back to /take
+  facts: { key: string, file: string, question: string, answer: string,
+           required: (string | string[])[], language: "en" | "ta" | "hi",
+           status: "new" | "same" | "differs",
+           current: { id: string, question: string, answer: string,
+                      required: (string | string[])[], confirmed: boolean } | null }[],
+  off_topic_questions: { key: string, file: string, text: string, in_profile: boolean }[],  // "question | word"
+  documents_without_facts: { file: string, why: string }[],
+  tools: { name: string, changes: boolean, asks_first: boolean, in_profile: boolean }[],
+  connection: {
+    current: { message_field: string | null, reply_path: string | null, own_template: boolean },
+    choices: { key: string, method: "POST", path: string, file: string, line: number,
+               message_field: string | null, reply_path: string | null }[] }
+}
+```
+
+**The request:** `POST /apps/{id}/repo-analysis/take`. Send only what is picked; the lists default to empty.
+
+```ts
+{
+  url: string,               // suggestions.link
+  confirmed: true,           // only after the owner has confirmed
+  facts?: { key: string,
+            replaces?: string,     // current.id, for "differs"
+            old_answer?: string }[],   // current.answer, for "differs"
+  off_topic_questions?: string[],  // keys
+  tools?: string[],                // names, into the profile
+  connection?: { key: string,      // a choice
+                 old_message_field: string | null,   // current.message_field, as shown
+                 old_reply_path: string | null },    // current.reply_path, as shown
+  agent_pack?: string[]            // tool names
+}
+```
+
+**The reply:** `{ saved: { facts_added, facts_replaced, tools_added: string[], off_topic_questions_added, connection: { message_field?: {old, new}, reply_path?: {old, new} } | null }, agent_pack: object | null, analyses_left_today: number }`
+
+**The screen:**
+- Nothing is picked beforehand. One button saves, after a confirmation that lists what will be saved.
+- **Before a value is replaced, show the old and the new one side by side:** a fact with `status: "differs"`, and each connection field that differs from `current`. `"same"` needs no action.
+- With `own_template: true`, say that the app has its own message template, so only the reply path changes.
+- After a connection change, offer the existing connection test on a button. Do not run it by itself.
+- `agent_pack` is not saved. Let the owner edit it (every `message` starts with "EDIT THIS"), then upload it to `POST /apps/{id}/agent-suite`.
+- **Secret phrases are never taken over.** If `private_phrases` or `private_unclear` is not empty, say that the owner must type the private texts on the profile screen, or no suite checks them.
+- Errors: show `detail`. With `409`, run the analysis again, because what is saved has changed. `429` can have `retry_at`.
+- A take reads the repository again, so it counts as one of the 10 analyses and can take as long.
+- Facts, file names and tool names come from a repository: show them as text, never as HTML.

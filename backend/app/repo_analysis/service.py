@@ -14,12 +14,12 @@ from app.repo_analysis.masking import mask
 
 
 def analyse_link(url: str, *, limits: Limits = Limits(), transport: httpx.BaseTransport | None = None,
-                 token: str | None = None) -> dict:
+                 token: str | None = None, keep: dict | None = None) -> dict:
     """The findings for the repository or folder at `url`. RepoError, with words
     that are safe to show, if there are none."""
     started = time.monotonic()
     fetched = fetch(url, limits=limits, transport=transport, token=token)
-    found = analyse(fetched.snapshot, seconds=limits.seconds - (time.monotonic() - started))
+    found = analyse(fetched.snapshot, seconds=limits.seconds - (time.monotonic() - started), keep=keep)
     link, commit, snapshot = fetched.link, fetched.commit, fetched.snapshot
     return {
         "repository": {"owner": link.owner, "repo": link.repo, "ref": mask(commit.ref, set()),

@@ -126,6 +126,14 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 
 **Connection settings:** only the shape of the message and where the reply is. **Never suggested:** `endpoint_url`, `auth_env_var`, the key, `key_header` or `headers`. Otherwise a repository could name one of the server's own keys and an address to send it to.
 
+### As built (T58)
+- **Without AI, facts come only from a file written as questions and answers** (the facts file format). Free text in a document or a system prompt gives none until the AI step (T59). The purpose, users and topics wait for it too.
+- **Private phrases are not copied into the secret phrases.** Rule 4 says that they are never stored, so the screen says where they are and the owner types them on the profile screen. Until then no suite checks them.
+- A private section, a PDF or Word file, and a document that `private.without_private` holds back give nothing. A fact that holds a secret, a private phrase or an order to a program is left out. Private parts are recognised in English only, so the owner reads each fact before taking it.
+- The repository is read again at the shown commit, and values are taken only from that reading.
+- The connection gets only the message field and the reply path. With a message template of the owner's own, only the reply path changes.
+- The agent pack is a draft: one case for each tool that changes something, with a message that the owner must write. It is not saved; the owner uploads it.
+
 ## 6. Security risks
 
 | Risk | Defence |

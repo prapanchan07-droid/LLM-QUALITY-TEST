@@ -959,6 +959,30 @@ The count of analyses is kept in memory: restarting the server resets it.
 ### From the command line
 `python scripts/analyse_repo.py --api-url URL --app APP_ID https://github.com/owner/repo [--json]`. The key comes from `QE_ADMIN_KEY` only. Without `--json` it prints a summary; `--json` prints the whole reply. Exit code 0 done, 2 could not run. The command calls the API, so the same limits apply.
 
+### Taking findings over (T58)
+
+The reply of `POST /apps/{id}/repo-analysis` has one more field, `suggestions`: what the owner can take over. Looking saves nothing. `POST /apps/{id}/repo-analysis/take` saves what is picked and nothing else; the fields of both are in [HANDOFF.md](HANDOFF.md) (T58).
+
+| Can be taken | Saved as |
+|---|---|
+| Facts from a file written as questions and answers | confirmed facts of the app |
+| Off-topic questions of such a file | `off_topic_questions` of the profile |
+| Tools | `tools` of the profile |
+| A chat route | the message field (`request`) and the reply path (`response`) of the connection |
+| Tools that change something | a draft agent pack, returned and not saved |
+
+- **Never saved:** `endpoint_url`, any key, `key_header`, `auth_env_var`, `headers`, secret phrases, or anything from a private section. The request has no field for them: another field is a `422`.
+- **The repository is read again** at the commit that was shown (`suggestions.link`). Values are taken from there, never from the request. This is one of the 10 analyses a day.
+- **Nothing is replaced silently.** A fact or a connection setting that exists is replaced only when the request repeats the old value that was shown. Otherwise `409`, and nothing at all is saved.
+
+| Status | When |
+|---|---|
+| `403` | not the operator |
+| `404` | no app with this id |
+| `409` | what is saved is not what was shown, or a fact would be replaced without saying so |
+| `422` | `confirmed` is not true, nothing is picked, the link names no commit, another field, or a pick that the commit does not give |
+| `429`, `502`, `504`, `500` | as for the analysis |
+
 ## Interrupted jobs (T14)
 
 When a server stops while it works on a run, an evaluation, a suite generation or the draft of a profile, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation or draft. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). The others have to be started again.

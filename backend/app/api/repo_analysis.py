@@ -1,7 +1,9 @@
-"""POST /apps/{id}/repo-analysis: the fixed checks of a public GitHub repository (T56).
+"""POST /apps/{id}/repo-analysis: the fixed checks of a public GitHub repository
+(T56), and taking over what the owner picks of them (T58).
 
-For the operator only. The result is returned and not stored. No text of the
-repository is logged, and an error says only what is safe to show.
+For the operator only. The result is returned and not stored; only what is picked
+and confirmed is saved. No text of the repository is logged, and an error says
+only what is safe to show.
 """
 
 import logging
@@ -16,11 +18,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import Caller, current_caller
-from app.api.routes import get_repository, require_app
+from app.adapters.keys import app_key
+from app.api.routes import _checked_settings, get_repository, require_app
 from app.config import get_secret
 from app.core.repository import Repository
+from app.generator.seed import GeneratorError
 from app.repo_analysis import RateLimited, RepoError, TooSlow, Unreachable, parse_link
 from app.repo_analysis.service import analyse_link
+from app.repo_analysis.take import Changed, is_pinned, plan, suggestions
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/apps/{app_id}/repo-analysis")
@@ -30,6 +35,7 @@ DAY_S = 86_400
 OPERATOR_ONLY = "repository analysis is for the platform's operator only"
 BUSY = "another repository analysis is running. Try again when it has finished"
 FAILED = "the analysis failed"
+NOT_PINNED = "give the link of the suggestions: it names the commit that was shown"
 
 
 def _refused(status: int, detail: str, retry_at: float | None) -> JSONResponse:
@@ -121,13 +127,25 @@ def analyse_repository(  # not async: it blocks, so FastAPI gives it a thread
         parse_link(body.url)  # a link that is wrong costs no turn
     except RepoError as exc:
         raise HTTPException(422, str(exc)) from None
+    read = _read(app_id, body.url, caller, turns, transport, token)
+    if isinstance(read, JSONResponse):
+        return read
+    result, keep, left = read
+    app = require_app(repo, app_id)
+    offered = suggestions(result, keep["documents"], keep["hidden"], app, repo.list_facts(str(app_id)))
+    response.headers["Cache-Control"] = "no-store"
+    return {**result, "suggestions": offered, "analyses_left_today": left}
+
+
+def _read(app_id: UUID, url: str, caller: Caller, turns: Turns, transport, token) -> tuple | JSONResponse:
+    """(findings, what take.py needs, analyses left), within the limits, or the refusal."""
     user = caller.user_id or ""
     ticket = turns.take(user)
     if isinstance(ticket, JSONResponse):
         return ticket
-    counts, left, started = True, 0, time.monotonic()
+    counts, left, keep, started = True, 0, {}, time.monotonic()
     try:
-        result = analyse_link(body.url, transport=transport, token=token)
+        result = analyse_link(url, transport=transport, token=token, keep=keep)
     except RateLimited as exc:
         counts = False
         return _refused(429, str(exc), exc.retry_at)
@@ -144,5 +162,85 @@ def analyse_repository(  # not async: it blocks, so FastAPI gives it a thread
     finally:
         left = turns.done(user, ticket, counts)
     logger.info("repository analysis of app %s took %.1f s", app_id, time.monotonic() - started)
+    return result, keep, left
+
+
+class _Picked(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FactPick(_Picked):
+    key: str = Field(max_length=32)
+    replaces: str | None = Field(None, max_length=40)  # the id of the fact shown as `current`
+    old_answer: str | None = Field(None, max_length=2000)  # its answer, as shown
+
+
+class ConnectionPick(_Picked):
+    key: str = Field(max_length=32)
+    old_message_field: str | None = Field(None, max_length=200)  # both as shown
+    old_reply_path: str | None = Field(None, max_length=600)
+
+
+class TakeIn(_Picked):
+    """Only what is picked here is saved. There is no field for an address, a key
+    or a header, and no value of the repository is taken from the request."""
+
+    url: str = Field(min_length=1, max_length=2000)  # `suggestions.link`
+    confirmed: bool
+    facts: list[FactPick] = Field([], max_length=200)
+    off_topic_questions: list[str] = Field([], max_length=200)
+    tools: list[str] = Field([], max_length=200)
+    connection: ConnectionPick | None = None
+    agent_pack: list[str] = Field([], max_length=100)  # tool names; the pack is returned, not saved
+
+
+@router.post("/take")
+def take(  # not async, as above
+    app_id: UUID,
+    body: TakeIn,
+    response: Response,
+    repo: Repository = Depends(get_repository),
+    caller: Caller = Depends(current_caller),
+    turns: Turns = Depends(get_turns),
+    transport: httpx.BaseTransport | None = Depends(get_transport),
+    token: str | None = Depends(get_github_token),
+):
+    """The repository is read again, at the commit that was shown, so that what is
+    saved comes from there and passed the same removals."""
+    if not caller.operator:
+        raise HTTPException(403, OPERATOR_ONLY)
+    require_app(repo, app_id)
+    if not body.confirmed:
+        raise HTTPException(422, "nothing is saved without confirmed")
+    if not (body.facts or body.off_topic_questions or body.tools or body.connection or body.agent_pack):
+        raise HTTPException(422, "nothing is picked")
+    try:
+        parse_link(body.url)
+    except RepoError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if not is_pinned(body.url):
+        raise HTTPException(422, NOT_PINNED)
+    read = _read(app_id, body.url, caller, turns, transport, token)
+    if isinstance(read, JSONResponse):
+        return read
+    result, keep, left = read
+    app = require_app(repo, app_id)  # as it is now
+    try:
+        changes = plan(body.model_dump(), result, keep["documents"], keep["hidden"], app,
+                       repo.list_facts(str(app_id)))
+    except Changed as exc:
+        raise HTTPException(409, str(exc)) from None
+    except GeneratorError as exc:
+        raise HTTPException(422, str(exc)) from None
+    fields = dict(changes.profile)
+    if changes.http:  # checked like a change on the connection screen, before anything is saved
+        stored = (app.get("profile") or {}).get("http")
+        fields["http"] = _checked_settings(stored, changes.http, app_key(repo, app))
+    if changes.new_facts:
+        repo.replace_facts(str(app_id), [], changes.new_facts)
+    for fact_id, new in changes.changed_facts:
+        repo.update_fact(str(app_id), fact_id, new)
+    if fields:
+        repo.update_app(str(app_id), {"profile": fields})
     response.headers["Cache-Control"] = "no-store"
-    return {**result, "analyses_left_today": left}
+    return {"saved": changes.saved, "agent_pack": changes.agent_pack, "analyses_left_today": left}

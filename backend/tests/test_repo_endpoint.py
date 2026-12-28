@@ -34,7 +34,7 @@ FILES = {"bot.py": BOT.encode(), "docs/faq.md": f"## Forbidden\n- {MARKER.upper(
          f"data/{MARKER}.txt": b"x"}
 FIELDS = {"repository", "files", "secrets", "libraries", "services", "prompts", "private_phrases", "private_unclear",
           "private_sections", "settings", "tools", "documents", "documents_not_listed", "routes", "concerns",
-          "not_read", "not_done", "analyses_left_today"}
+          "not_read", "not_done", "analyses_left_today", "suggestions"}
 
 
 class Clock:
@@ -201,7 +201,7 @@ def test_too_slow(repo, client, monkeypatch):
 def test_the_time_limit_is_for_reading_and_checking_together(monkeypatch, github):
     given = {}
 
-    def note(snapshot, seconds):
+    def note(snapshot, seconds, keep=None):
         given["seconds"] = seconds
         return {}
 
