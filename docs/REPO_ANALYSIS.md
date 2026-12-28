@@ -1,6 +1,6 @@
 # Reading a chatbot's repository (design, T53)
 
-**Status: design only. Nothing here is built.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
+**Status: the reading, the fixed checks, the endpoint and the screen are built (T54 to T57); the rest is design.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
 
 A user gives the link of their own public chatbot repository. The platform reads it, lists what it finds, and suggests test cases and connection settings. The user picks what to keep.
 
@@ -16,7 +16,7 @@ A user gives the link of their own public chatbot repository. The platform reads
 - **Accepted link:** `https://github.com/{owner}/{repo}`, optionally `/tree/{branch}` or `/tree/{branch}/{folder}`, so that one chatbot in a larger repository can be analysed. A tag or a full commit id works where a branch does. Nothing else. The platform builds every address it calls from these names.
 - **Branch names with slashes:** in `/tree/release/v2/bot`, the branch may be `release` or `release/v2`. The platform asks GitHub for the branches that start with the first part and takes the one that matches the start of the path; the rest is the folder. Git does not allow both `release` and `release/v2`, so at most one matches. A branch wins over a tag of the same name.
 - **With a folder, only the folder is read.** Files outside it, such as a `requirements.txt` at the top, are not, and the report says so.
-- **Only public repositories.** The platform never asks a user for a GitHub token.
+- **Only public repositories.** The platform never asks a user for a GitHub token. The server may hold one of its own (below). Because a token can see private repositories, a repository is read only if GitHub says that it is public.
 - **One commit, one download.** Ask GitHub for the repository and the commit, then download that commit as an archive (`GET /repos/{owner}/{repo}/tarball/{sha}`). The answer is a redirect; only `api.github.com` and GitHub's download host, `codeload.github.com`, are followed.
 - **Read in memory.** The archive is never unpacked to disk. Only ordinary files are read. Links, submodules and Git LFS content are skipped.
 - **Skipped:** `.git`, `node_modules`, `.venv`, `venv`, `site-packages`, `__pycache__`, `vendor`, `dist`, `build` (not when the folder in the link is inside one), lock files, images and other binary files.
@@ -35,7 +35,13 @@ A user gives the link of their own public chatbot repository. The platform reads
 
 Past a limit, the report says what was not read. It never pretends to have read everything.
 
-GitHub allows [60 requests an hour per server address without a token, 5,000 with one](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). An analysis needs about 4, so there is no token.
+GitHub allows [60 requests an hour per server address without a token, 5,000 with one](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). An analysis needs about 3, or a few more for a branch, a tag or a renamed repository.
+
+**Optional token, `QE_GITHUB_TOKEN`.** Without it everything works, at 60 an hour. With it the limit is 5,000.
+- It is sent to `api.github.com` only, added to each request separately: never to `codeload.github.com` or any other address, redirects included.
+- It is never logged, returned or printed. A value that is not shaped like a token is not sent.
+- If GitHub refuses it, the analysis stops and says so. It does not quietly go on without it.
+- It should be able to read public repositories and nothing else.
 
 ## 3. What fixed checks find (no AI)
 
@@ -130,6 +136,7 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 | Instructions hidden in files | rule 2; the existing filter for sentences that speak to a program; AI output is only a suggestion |
 | The repository steers a key to a stranger | rule 3 and section 5 |
 | The link is used to reach internal addresses | fixed link form, fixed hosts, redirects only to GitHub |
+| The server's GitHub token leaks, or opens private repositories | sent to `api.github.com` only; never logged or returned; a repository not said to be public is refused |
 | Found secrets spread | masked at once; not stored, not logged, not in reports or CSV |
 | Private text reaches an AI provider | removed, or the whole text held back; the owner sees what is sent |
 | Someone scans another person's repository for secrets | the operator only |
@@ -227,6 +234,6 @@ NVIDIA is separate and can run beside these:
 | Are analysis results stored? | no, nothing is stored |
 | The AI step | allowed, with permission each time; Groq and OpenRouter |
 | NVIDIA | question generation only, on synthetic or public material; model `qwen/qwen4-35b-a3b` |
-| A GitHub token on the server? | no |
+| A GitHub token on the server? | optional, `QE_GITHUB_TOKEN` (first "no", changed the same day) |
 
 Accepting NVIDIA's terms and putting the key in `.env` (N1) are still yours to do.

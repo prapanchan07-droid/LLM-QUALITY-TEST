@@ -12,7 +12,8 @@ _connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
 def no_admin_key(monkeypatch):
     """No key and no sign-in, whatever .env says, and TestClient counts as this
     machine. test_auth.py puts the real check back."""
-    for name in ("QE_ADMIN_KEY", "QE_SUPABASE_URL", "QE_SUPABASE_JWT_SECRET", "QE_OPERATOR_ID", "QE_MASTER_KEY"):
+    for name in ("QE_ADMIN_KEY", "QE_SUPABASE_URL", "QE_SUPABASE_JWT_SECRET", "QE_OPERATOR_ID", "QE_MASTER_KEY",
+                 "QE_GITHUB_TOKEN"):
         monkeypatch.setenv(name, "")
     monkeypatch.setattr(auth, "from_this_computer", lambda host, headers: True)
 

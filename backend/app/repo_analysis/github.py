@@ -1,7 +1,8 @@
 """The few calls to GitHub: which commit a link means, and its archive.
 
-No token is used, so only public repositories can be read, at 60 requests an hour
-for the whole server. Only api.github.com and, for the archive, codeload.github.com
+Only public repositories are read. Without a token that is 60 requests an hour for
+the whole server; a token (QE_GITHUB_TOKEN) raises it to 5,000 and is sent to
+api.github.com only. Only api.github.com and, for the archive, codeload.github.com
 are called. Redirects are followed by hand, after their address was checked.
 """
 
@@ -22,7 +23,13 @@ MAX_ANSWER = 5_000_000  # of one answer of the API
 MAX_REDIRECTS = 3
 MAX_PAGES = 10  # of the branches that start the same way
 REQUEST_S = 15.0
+NOT_PUBLIC = "there is no public repository at that link"
+BAD_TOKEN = "the server's QE_GITHUB_TOKEN is not a GitHub token. Correct it, or remove it to go on without one"
+REFUSED_TOKEN = ("GitHub refused the server's token (QE_GITHUB_TOKEN): it is wrong or has expired. "
+                 "Replace it, or remove it to go on without one")
 _SHA = re.compile(r"[0-9a-f]{40}")
+# Nothing else may go into a header: an error about a bad header repeats its value.
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,255}")
 
 
 @dataclass(frozen=True)
@@ -42,7 +49,11 @@ def _host(url: str) -> str:
 
 
 class GitHub:
-    def __init__(self, ends: float, transport: httpx.BaseTransport | None = None):
+    def __init__(self, ends: float, transport: httpx.BaseTransport | None = None, token: str | None = None):
+        token = (token or "").strip()
+        if token and not _TOKEN.fullmatch(token):
+            raise Unreachable(BAD_TOKEN)
+        self._token = token  # never in a log, a message or a result
         self._ends = ends  # time.monotonic() at which everything must be done
         self._http = httpx.Client(transport=transport, follow_redirects=False, headers={
             "User-Agent": "qe-platform-repo-analysis", "Accept": "application/vnd.github+json",
@@ -63,8 +74,10 @@ class GitHub:
     def _get(self, url: str, most: int) -> tuple[httpx.Response, bytes]:
         """One request. The body is read only up to `most`, whatever its header says."""
         body = bytearray()
+        # Per request, so that no other address can ever get it.
+        headers = {"Authorization": f"Bearer {self._token}"} if self._token and _host(url) == "api.github.com" else {}
         try:
-            with self._http.stream("GET", url, timeout=min(REQUEST_S, self._left())) as response:
+            with self._http.stream("GET", url, headers=headers, timeout=min(REQUEST_S, self._left())) as response:
                 if response.status_code == 200:
                     for part in response.iter_raw():
                         body += part
@@ -77,6 +90,8 @@ class GitHub:
 
     def _check(self, response: httpx.Response) -> None:
         headers = response.headers
+        if response.status_code == 401 and self._token and response.request.url.host == "api.github.com":
+            raise Unreachable(REFUSED_TOKEN)
         if response.status_code in (403, 429) and (headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers):
             try:  # retry-after is what GitHub says for a short limit of its own
                 retry_at = time.time() + int(headers["retry-after"]) if "retry-after" in headers \
@@ -84,7 +99,8 @@ class GitHub:
                 again = f"after {datetime.fromtimestamp(retry_at, timezone.utc):%H:%M} UTC"
             except (KeyError, ValueError, OverflowError, OSError):
                 retry_at, again = None, "in some minutes"
-            raise RateLimited(f"GitHub's limit of requests without a token is used up. Try again {again}", retry_at)
+            limit = "for the server's token" if self._token else "of requests without a token"
+            raise RateLimited(f"GitHub's limit {limit} is used up. Try again {again}", retry_at)
         if response.status_code == 409:  # what GitHub says of an empty repository
             raise RepoError("the repository has no commit yet")
         if response.status_code != 200:
@@ -128,9 +144,12 @@ class GitHub:
 
     def resolve(self, link: Link) -> Commit:
         base = f"{API}/repos/{link.owner}/{link.repo}"
-        about, _ = self._api(base, "there is no public repository at that link")
-        if not isinstance(about, dict) or about.get("private"):
-            raise RepoError("there is no public repository at that link")
+        about, _ = self._api(base, NOT_PUBLIC)
+        # With a token GitHub also shows private repositories: only one that is
+        # said to be public goes on. "internal" is not public either.
+        if not isinstance(about, dict) or about.get("private") is not False \
+                or about.get("visibility", "public") != "public":
+            raise RepoError(NOT_PUBLIC)
         tree = link.tree
         if not tree:
             branch = str(about.get("default_branch") or "")

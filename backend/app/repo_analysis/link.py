@@ -30,7 +30,7 @@ class TooSlow(RepoError):
 
 
 class RateLimited(RepoError):
-    """GitHub's limit of requests without a token is used up."""
+    """GitHub's hourly limit of requests is used up."""
 
     def __init__(self, message: str, retry_at: float | None):
         super().__init__(message)

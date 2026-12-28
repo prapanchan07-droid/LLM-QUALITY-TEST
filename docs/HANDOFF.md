@@ -2595,3 +2595,9 @@ The reply (`?` means the field can be `null`; `line` numbers start at 1; `file` 
 ```
 
 Lists show at most 200 entries and a string at most 500 characters.
+
+## 2026-12-28, Claude Code, T56b (optional GitHub token for repository analysis)
+- New optional variable `QE_GITHUB_TOKEN` (in `.env.example`, empty). Sent to `api.github.com` only; never logged or returned. Without it nothing changes.
+- A repository is now read only if GitHub says it is public (`private` is false).
+- A refused or malformed token answers `502` with a sentence that names the variable. No change to the reply's fields, so nothing to do for the screen.
+- Tests use a made-up token; `conftest.py` blanks the variable so a real one is never used.

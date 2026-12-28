@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.auth import Caller, current_caller
 from app.api.routes import get_repository, require_app
+from app.config import get_secret
 from app.core.repository import Repository
 from app.repo_analysis import RateLimited, RepoError, TooSlow, Unreachable, parse_link
 from app.repo_analysis.service import analyse_link
@@ -93,6 +94,10 @@ def get_transport() -> httpx.BaseTransport | None:
     return None  # tests put a made-up GitHub here
 
 
+def get_github_token() -> str | None:
+    return get_secret("QE_GITHUB_TOKEN")  # optional. Never log, return or print it
+
+
 class AnalysisIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=2000)
@@ -107,6 +112,7 @@ def analyse_repository(  # not async: it blocks, so FastAPI gives it a thread
     caller: Caller = Depends(current_caller),
     turns: Turns = Depends(get_turns),
     transport: httpx.BaseTransport | None = Depends(get_transport),
+    token: str | None = Depends(get_github_token),
 ):
     if not caller.operator:
         raise HTTPException(403, OPERATOR_ONLY)
@@ -121,7 +127,7 @@ def analyse_repository(  # not async: it blocks, so FastAPI gives it a thread
         return ticket
     counts, left, started = True, 0, time.monotonic()
     try:
-        result = analyse_link(body.url, transport=transport)
+        result = analyse_link(body.url, transport=transport, token=token)
     except RateLimited as exc:
         counts = False
         return _refused(429, str(exc), exc.retry_at)

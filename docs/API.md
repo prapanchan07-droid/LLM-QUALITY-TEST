@@ -952,6 +952,8 @@ How many days to return an item?,You have 30 days.,30 days | one month,SECRET-42
 
 GitHub allows 60 requests an hour to one network address without a token, and an analysis uses about 3. Other programs on the same network use the same allowance.
 
+**Optional token.** With `QE_GITHUB_TOKEN` set, the limit is 5,000 an hour. The token is sent to `api.github.com` only and is never logged or returned. Private repositories are still refused. If GitHub refuses the token, or its value is not shaped like one, the answer is `502` and says so; the analysis does not count.
+
 The count of analyses is kept in memory: restarting the server resets it.
 
 ### From the command line

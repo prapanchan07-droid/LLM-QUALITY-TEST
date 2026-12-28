@@ -403,7 +403,7 @@ def test_a_renamed_repository_is_followed_on_the_api():
     github = Github()
     new = "https://api.github.com/repositories/1"
     github.answers[API] = reply(301, {}, location=new)
-    github.answers[new] = reply(200, {"default_branch": "main"})
+    github.answers[new] = reply(200, {"default_branch": "main", "private": False})
     github.answers[f"{API}/tarball/{SHA}"] = reply(301, {}, location=f"{new}/tarball/{SHA}")
     github.answers[f"{new}/tarball/{SHA}"] = reply(302, b"", location=CODELOAD)
     assert github.fetch().snapshot.files
