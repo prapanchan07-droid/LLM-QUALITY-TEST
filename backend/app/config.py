@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
+    nvidia_api_key: SecretStr | None = None  # off without it, and only used when named
     # Paid. Without it the Claude judge is off. A name of our own, so that a
     # key which other tools left in the environment is never spent.
     qe_anthropic_key: SecretStr | None = None

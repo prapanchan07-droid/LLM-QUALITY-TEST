@@ -258,11 +258,13 @@ class LLMClient:
         if named is not None:
             if named not in by_name:
                 raise ValueError(f"unknown provider: {named}")
+            if purpose not in by_name[named].purposes:
+                raise ValueError(f"{named} is not used to {purpose}")
             return [by_name[named]]
         chosen = self.providers if purpose not in self.order else [
             by_name[name] for name in self.order[purpose] if name in by_name]
-        # A paid provider only ever on request: it needs its own consent.
-        return [p for p in chosen if not p.paid]
+        # A paid provider, and one that asks for its own consent, only ever on request.
+        return [p for p in chosen if not p.paid and not p.only_named and purpose in p.purposes]
 
     def ready(self, provider: str) -> bool:
         """Whether this provider is set up and has a key."""
@@ -442,6 +444,7 @@ def build_client(config_path: Path = CONFIG_PATH, cache_dir: Path = CACHE_DIR) -
         "groq": settings.groq_api_key,
         "openrouter": settings.openrouter_api_key,
         "claude": settings.qe_anthropic_key,
+        "nvidia": settings.nvidia_api_key,
     }
     providers = []
     for entry in config["providers"]:

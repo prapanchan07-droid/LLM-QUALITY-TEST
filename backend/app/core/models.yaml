@@ -58,6 +58,16 @@ providers:
     models:
       judge: claude-haiku-5-5
 
+  # Trial terms (docs/REPO_ANALYSIS.md section 8): only when a caller names it,
+  # never in `order`, never as a judge, synthetic or public text only. Off without
+  # NVIDIA_API_KEY. Its real limits are not published; these are deliberately low.
+  - name: nvidia
+    requests_per_minute: 10
+    requests_per_day: 100
+    max_output_tokens: 4000
+    models:
+      generate: qwen/qwen4-35b-a3b
+
 temperature:
   judge: 0.0
   generate: 0.7

@@ -207,6 +207,12 @@ A weak generator is visible and cannot block anything by itself: cases are check
 3. you read a sample and find at most 1 in 10 wrong or unnatural;
 4. the same facts through Groq, side by side.
 
+### As built (N2)
+- `NvidiaProvider` and its entry in `models.yaml`: 10 requests a minute, 100 a day, at most 4,000 tokens an answer.
+- **Off without `NVIDIA_API_KEY`.** It is used only when the code names it: never in an order, also if someone puts it there, never as a fallback, and the client refuses it as a judge.
+- **Nothing in the app names it yet.** There is no switch in the API or on a screen: the permission that names NVIDIA comes with N4, after the trial.
+- **Never tried against the real service.** The trial (N3) still has to show that the address, the model id and the request are accepted.
+
 ### Not for judging (decided)
 NVIDIA is not used as a judge: a verdict that blocks a release is hard to call trial testing, and the terms rule out production. Changing this would need a new decision, a subscription, and the calibration that the other judges needed, for that exact model: the dev set (60 answers), then the test set (90 answers, 30 of them twice), test kappa of at least 0.6 for faithfulness, and your approval before it goes into `CALIBRATED`.
 
