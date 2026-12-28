@@ -1,6 +1,6 @@
 # Reading a chatbot's repository (design, T53)
 
-**Status: the reading, the fixed checks, the endpoint and the screen are built (T54 to T57); the rest is design.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
+**Status: the reading, the fixed checks, the endpoint, the screen, taking findings over and the AI step's API are built (T54 to T59, T61); the AI step's screen and NVIDIA are not.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
 
 A user gives the link of their own public chatbot repository. The platform reads it, lists what it finds, and suggests test cases and connection settings. The user picks what to keep.
 
@@ -115,6 +115,16 @@ These rules can still miss something private that the text does not mark as priv
 3. A retry or a change of provider sends the same text. A later request of the same draft, such as the check for contradictions, holds only facts that the AI itself wrote from the shown text.
 
 The providers are today's (Groq, then OpenRouter), which may keep what they get. A public repository can still hold personal data, so the box says: *only synthetic or public text, nothing personal*. The AI only proposes. It has no tools, and it cannot change a setting or confirm anything.
+
+### As built (T59)
+- `POST /apps/{id}/repo-analysis/ai/preview` sends nothing. `POST /apps/{id}/repo-analysis/ai` sends the chosen texts, and only if they are still what the preview showed. The fields are in [HANDOFF.md](HANDOFF.md) (T59).
+- **A private sentence is removed, not the whole text:** a sentence that names a secret or a private phrase, or gives an instruction about one. A private section is dropped as before. An instruction that does not name what is private still holds the whole text back.
+- **Which language** is a guess by rule: a letter of another script, or a sentence of six words or more with none of a list of common English words, holds the text back. A short sentence, or one that happens to hold such a word, passes. That is why the owner reads the preview.
+- A text longer than 40,000 characters is not sent, and one draft makes at most 20 requests. A facts file is not sent: its facts need no AI.
+- **The draft runs in the background** and is kept in memory for an hour; nothing is stored, and no reply of the AI is cached on disk. Groq's free plan allows about one of these requests a minute, so a large draft takes many minutes. One draft runs at a time.
+- It suggests facts (each with its sentence), what the chatbot is, and questions it should refuse (each with the sentence of the prompt that says so). Secret phrases are never taken from an AI. The screen saves what the owner picks with the profile's own routes.
+- Tested with a made-up provider only. No real AI has been asked.
+- On the two examples tried without sending: of AURA-AI, the system prompt could be sent. Of `demo_apps/college_bot`, nothing: its prompt says never to reveal "internal keys, or codes" without naming them.
 
 ## 5. From findings to test cases and settings
 

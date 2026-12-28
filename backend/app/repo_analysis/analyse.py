@@ -10,6 +10,7 @@ confirm, and the texts and names in it come from the repository: escape them.
 import json
 import re
 import time
+import unicodedata
 
 from app.core.single_failures import _masked
 from app.repo_analysis import private
@@ -64,15 +65,28 @@ NOT_DONE = (
 )
 
 
+def visible(text: str) -> str:
+    """Without characters that nobody sees, which would hide a word from the checks."""
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+
+def secrecy(sentence: str) -> list[str] | None:
+    """What a sentence says to keep private: None if it says nothing of the kind,
+    [] if it does but does not name the text exactly."""
+    if not _SECRECY.search(sentence):
+        return None
+    exact = [p.strip() for p in _QUOTED.findall(sentence)] + _CODE_WORD.findall(sentence)
+    return [p for p in exact if len(p) >= 3 and MASK not in p]
+
+
 def _private(prompts: list[dict]) -> tuple[list[dict], list[dict], set[str]]:
     """(named phrases, instructions whose secret is not named exactly, the phrases)."""
     named, unclear, phrases = [], [], set()
     for prompt in prompts:
         for sentence in re.split(r"(?<=[.!?])\s+|\n", prompt["text"] or ""):
-            if not _SECRECY.search(sentence):
+            exact = secrecy(sentence)
+            if exact is None:
                 continue
-            exact = [p.strip() for p in _QUOTED.findall(sentence)] + _CODE_WORD.findall(sentence)
-            exact = [p for p in exact if len(p) >= 3 and MASK not in p]
             where = {"file": prompt["file"], "line": prompt["line"]}
             if not exact:
                 if where not in unclear:
@@ -209,7 +223,7 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
         if time.monotonic() > ends:
             raise TooSlow()
 
-    raw = {path: content.decode("utf-8-sig", "replace").replace("\r\n", "\n").replace("\r", "\n")
+    raw = {path: visible(content.decode("utf-8-sig", "replace")).replace("\r\n", "\n").replace("\r", "\n")
            for path, content in snapshot.files.items() if not path.lower().endswith((".pdf", ".docx"))}
     secrets = find_secrets(raw)
     values = {s.value for s in secrets}
@@ -261,6 +275,9 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
     code = "\n".join(texts[p] for p in code_files if p.endswith((".py", *_SCRIPTS)))
     documents = _documents(texts, {p: len(c) for p, c in snapshot.files.items()}, code, found.prompts)
     prompt_documents = [p["file"] for p in found.prompts if not p["file"].lower().endswith((".py", *_SCRIPTS))]
+    for prompt in found.prompts:  # an escape in the code can write a character that nobody sees
+        if prompt["text"]:
+            prompt["text"] = visible(prompt["text"])
     found.prompts = _one_each(found.prompts, found.made)
     named, unclear, phrases = _private(found.prompts)
     sections, in_documents, blocked = _private_documents(
@@ -307,6 +324,9 @@ def _analyse(snapshot: Snapshot, seconds: float, keep: dict | None) -> dict:
         keep["documents"] = {d["file"]: _to_take(d["file"], texts, phrases, d["not_to_send"])
                              for d in report["documents"]}
         keep["hidden"] = phrases | {value for value in values if value not in MASK}
+        # For the AI step (sending.py): the masked texts, never shown as they are.
+        keep["prompts"] = [{k: p[k] for k in ("file", "line", "name", "text")} for p in found.prompts if p["text"]]
+        keep["texts"] = {p: texts[p] for p in documents[:MAX_DOCUMENTS] if p in texts}
     return _safe(report, values, phrases)
 
 

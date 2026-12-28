@@ -2,6 +2,38 @@
 
 Newest first.
 
+## 2026-12-28, Claude Code, T59 (the AI step of repository analysis: API)
+Built, tested with a made-up provider only; no real AI was asked. Not merged yet.
+
+### For Antigravity: the screen (T60)
+On the Repo analysis page, operator only, a part of its own such as **Draft with AI**:
+
+1. **Preview** button: `POST /apps/{id}/repo-analysis/ai/preview` `{url}`. It sends nothing to an AI. Reply:
+```
+{ link: string,          // use as `url` when sending
+  texts: { id: string, kind: "system_prompt" | "document", file: string, line: number?, name: string,
+           text: string,                    // exactly what would be sent
+           removed: { why: string, count: number }[] }[],
+  held_back: { file: string, line: number?, why: string }[],
+  instructions: { for: string, text: string }[],
+  providers: { name: string, model: string, ready: boolean }[],
+  notice: string, fingerprint: string, analyses_left_today: number }
+```
+2. Show **every** `text` in full (a scrolling box is fine), with a tick per text, none ticked at first. Show `removed`, `held_back`, `instructions`, `providers` and `notice`.
+3. A separate box, unticked: "Send the ticked texts to these AI providers". Then a **Send** button: `POST /apps/{id}/repo-analysis/ai` `{url: link, fingerprint, texts: [ids], allow_external_llm: true}` -> `202 {job, llm_requests_at_most, analyses_left_today}`.
+4. Poll `GET /apps/{id}/repo-analysis/ai/{job}` every 10 s: `{status: "running"}`, `{status: "failed", detail}` or `{status: "done", result}`. Say that it can take about a minute per request. It is kept in memory for an hour.
+```
+result: { facts: { id, question, answer, required, language, source_name: string?, sentence: string,
+                   conflicts_with: string[] }[],          // ids of other facts of this list
+          about: { purpose?, users?, languages?, allowed_topics?, forbidden_topics?, off_topic? },
+          off_topic_questions: { question: string, sentence: string }[],
+          dropped: { question: string?, answer: string?, why: string }[], dropped_count: number,
+          warnings: string[], incomplete: string?, llm_requests: number, models: string[] }
+```
+5. Nothing is saved by the server. Let the owner read each suggestion with its sentence, tick, and save with the existing routes: a fact with `POST /apps/{id}/profile/facts` `{question, answer, required, language, confirmed: false}`; `about` and the questions with `POST /apps/{id}/profile` (`off_topic_questions` is a list of strings; a list you send replaces the saved one, so add to what is there).
+
+Errors: show `detail`. `409`: preview again. `422` without the permission, `429` while another draft runs or the daily limit is used up, `503` without a provider. All text from a repository or an AI is plain text, never HTML.
+
 ## 2026-12-28, Claude Code, T62 (README and demo script)
 README and DEMO.md now describe what is on main: repository analysis (with an optional demo step), and the screens for the final check, judge corrections, recorded answers and conversation suites that README still called missing. Screens were read in the code, not clicked through. README says NVIDIA (N2) is built but off and unused; when T59 is merged, its "Not built" line about the AI step needs a change.
 
