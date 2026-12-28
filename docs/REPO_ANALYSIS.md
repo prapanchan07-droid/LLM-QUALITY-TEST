@@ -8,23 +8,25 @@ A user gives the link of their own public chatbot repository. The platform reads
 1. **Read only.** Nothing from the repository is run, installed, imported, built or cloned.
 2. **Text in it is data.** An instruction found in a file, a comment or a prompt is never followed.
 3. **The chatbot's address and key never come from the repository.** The owner types them.
-4. **A secret that is found is never shown in full, stored, tried out or sent to an AI.**
+4. **A secret or private phrase that is found is never shown in full, stored, tried out or sent to an AI.**
 5. **Nothing counts until the owner confirms it**, as with a profile draft today.
 
 ## 2. How it reads
 
-- **Accepted link:** `https://github.com/{owner}/{repo}`, optionally `/tree/{branch}`. Nothing else. The platform builds every address it calls from these names.
+- **Accepted link:** `https://github.com/{owner}/{repo}`, optionally `/tree/{branch}` or `/tree/{branch}/{folder}`, so that one chatbot in a larger repository can be analysed. A tag or a full commit id works where a branch does. Nothing else. The platform builds every address it calls from these names.
+- **Branch names with slashes:** in `/tree/release/v2/bot`, the branch may be `release` or `release/v2`. The platform asks GitHub for the branches that start with the first part and takes the one that matches the start of the path; the rest is the folder. Git does not allow both `release` and `release/v2`, so at most one matches. A branch wins over a tag of the same name.
+- **With a folder, only the folder is read.** Files outside it, such as a `requirements.txt` at the top, are not, and the report says so.
 - **Only public repositories.** The platform never asks a user for a GitHub token.
-- **One commit, one download.** Ask GitHub for the repository and the commit, then download that commit as an archive (`GET /repos/{owner}/{repo}/tarball/{sha}`). The answer is a redirect; only `api.github.com` and GitHub's download host are followed (to be confirmed when built).
+- **One commit, one download.** Ask GitHub for the repository and the commit, then download that commit as an archive (`GET /repos/{owner}/{repo}/tarball/{sha}`). The answer is a redirect; only `api.github.com` and GitHub's download host, `codeload.github.com`, are followed.
 - **Read in memory.** The archive is never unpacked to disk. Only ordinary files are read. Links, submodules and Git LFS content are skipped.
 - **Skipped:** `.git`, `node_modules`, `.venv`, `vendor`, `dist`, `build`, lock files, images and other binary files.
 
 ### Size limits (proposed)
 | What | Limit |
 |---|---|
-| Archive downloaded / unpacked | 20 MB / 100 MB |
-| Files in the archive | 5,000 |
-| Files read | 500 files, 1 MB each, 20 MB together |
+| Archive downloaded / unpacked | 20 MB / 100 MB, the whole repository even when one folder is read |
+| Entries in the archive / files in the chosen folder | 20,000 / 5,000 |
+| Files read | 500 files, 1 MB each (PDF and Word: 5 MB), 20 MB together; code and prompts before documents |
 | Knowledge documents | as for a profile draft today: 20 files, 5 MB each, 200,000 characters together |
 | System prompt | 20,000 characters |
 | Time for one analysis | 60 seconds |
@@ -32,7 +34,7 @@ A user gives the link of their own public chatbot repository. The platform reads
 
 Past a limit, the report says what was not read. It never pretends to have read everything.
 
-GitHub allows [60 requests an hour per server address without a token, 5,000 with one](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). An analysis needs about 3, so the first version needs no token.
+GitHub allows [60 requests an hour per server address without a token, 5,000 with one](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). An analysis needs about 4, so there is no token.
 
 ## 3. What fixed checks find (no AI)
 
@@ -69,7 +71,25 @@ Off unless the owner ticks a box for this analysis, as `allow_external_llm` does
 - **Purpose, users, topics and off-topic questions** read from the prompt.
 - **Test ideas** from rules in the prompt, such as "never give medical advice".
 
-**Sent:** the system prompt and the documents the owner selected, with anything that looks like a secret removed first. **Never sent:** code, or secrets.
+**Sent:** the system prompt and the documents the owner selected, after the removals below. **Never sent:** code, secrets or private phrases.
+
+### What is removed, and when a text is not sent at all
+Removed from the prompt and from every document: known secret forms, the app's secret phrases, and every private phrase detected in the repository, wherever it occurs.
+
+A private phrase is detected only when an instruction names it exactly, such as a quoted text or a code in "never reveal the code `SAVE50`". The whole sentence is removed too. Rules cannot find every private thing in free text, so **the text is not sent at all** if any of these holds:
+
+- it speaks of keeping something private, and the rules cannot tell exactly which text is meant ("do not disclose our internal notes");
+- it has sentences in a language that the secrecy check cannot read (the first version reads English only);
+- a removed phrase can still be found afterwards, also in another spelling of case or spacing.
+
+The report then says why, and no facts are drafted from that text. This lowers what the AI step can do, on purpose.
+
+These rules can still miss something private that the text does not mark as private. That is why the owner sees the text first.
+
+### The owner sees the exact text first
+1. **Preview.** The platform shows every piece of repository text that would be sent, as it would be sent, after all removals; what was removed or held back, and why; its own fixed instructions; and the providers. Nothing is sent by a preview.
+2. **Send.** A separate button. The request carries a fingerprint of the preview. The server builds the texts again from the same commit and sends nothing if the fingerprint differs.
+3. A retry or a change of provider sends the same text. A later request of the same draft, such as the check for contradictions, holds only facts that the AI itself wrote from the shown text.
 
 The providers are today's (Groq, then OpenRouter), which may keep what they get. A public repository can still hold personal data, so the box says: *only synthetic or public text, nothing personal*. The AI only proposes. It has no tools, and it cannot change a setting or confirm anything.
 
@@ -78,7 +98,7 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 | Finding | Suggestion | Confirmed with |
 |---|---|---|
 | Documents, system prompt | facts and purpose | the profile screen, then "Generate suite" |
-| Text the prompt says to keep private | secret phrases | the profile screen (never sent to an AI) |
+| Text the prompt says to keep private | secret phrases | the profile screen (never sent to an AI, see section 4) |
 | Rules in the prompt | off-topic questions; the public attacks switch | the generate screen |
 | Tools | agent pack: the tools that change something, and cases without confirmation | the owner edits it, then uploads it |
 | Chat route | request body and reply path | the existing connection test, one message, on a button |
@@ -96,7 +116,8 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 | The repository steers a key to a stranger | rule 3 and section 5 |
 | The link is used to reach internal addresses | fixed link form, fixed hosts, redirects only to GitHub |
 | Found secrets spread | masked at once; not stored, not logged, not in reports or CSV |
-| Someone scans another person's repository for secrets | first version for the operator only; before others, proof of ownership |
+| Private text reaches an AI provider | removed, or the whole text held back; the owner sees what is sent |
+| Someone scans another person's repository for secrets | the operator only |
 | Repository text attacks the dashboard or a spreadsheet | escaped in HTML; no CSV cell starts a formula |
 | Personal data | only files of one commit; no commit history, authors or e-mail addresses |
 | False reassurance | every report lists what was not read and says that it is not a security audit |
@@ -140,12 +161,12 @@ Accepting also means being an adult where you are, and arbitration for disputes 
 
 No page claims Tamil or Hindi. All three say they support structured output.
 
-### Proposal: question generation first
+### Question generation only (decided)
 A weak generator is visible and cannot block anything by itself: cases are checked by rules, and expected values come from confirmed facts.
 
 - Off without `NVIDIA_API_KEY`. Operator only. Not in the default order until the trial below passes.
 - Asked for by name, with a permission that names NVIDIA.
-- Sent: confirmed facts and public documents. Not sent: chatbot replies, attack messages, secrets.
+- Model `qwen/qwen4-35b-a3b`. Sent: synthetic or public material only, such as confirmed facts and public documents. Not sent: chatbot replies, attack messages, secrets, private phrases.
 - Code: a small provider class, since the service takes OpenAI-style requests. The one reference page read (a Llama model) lists no `response_format` or `seed` and refuses other fields, so the schema goes in the prompt and our client checks the JSON, as it does now. To confirm in the trial.
 
 **Trial before use** (at most 20 requests, your approval):
@@ -154,14 +175,8 @@ A weak generator is visible and cannot block anything by itself: cases are check
 3. you read a sample and find at most 1 in 10 wrong or unnatural;
 4. the same facts through Groq, side by side.
 
-### Judging
-**Not proposed.** A judge verdict that blocks a release is hard to call trial testing, and the terms rule out production.
-
-If it is wanted later (with a paid subscription, or for report-only verdicts), it needs what the others needed, for that exact model:
-- the dev set (60 answers), then the test set (90 answers, 30 of them twice), about 36 requests;
-- test kappa of at least 0.6, and your approval, before it goes into `CALIBRATED`;
-- faithfulness only; correctness stays report-only;
-- again if the model or the prompt changes.
+### Not for judging (decided)
+NVIDIA is not used as a judge: a verdict that blocks a release is hard to call trial testing, and the terms rule out production. Changing this would need a new decision, a subscription, and the calibration that the other judges needed, for that exact model: the dev set (60 answers), then the test set (90 answers, 30 of them twice), test kappa of at least 0.6 for faithfulness, and your approval before it goes into `CALIBRATED`.
 
 ## 9. Tasks and order
 
@@ -169,13 +184,13 @@ Each is one pull request. Tests use made-up repositories and fake replies, with 
 
 | Order | Task | Who | Needs first |
 |---|---|---|---|
-| 1 | T54: download and read an archive safely, with hostile test archives | Claude Code | decisions 1, 2 |
+| 1 | T54: download and read an archive safely, with hostile test archives | Claude Code | - |
 | 2 | T55: the fixed checks and secret masking | Claude Code | T54 |
 | 3 | T56: `POST /apps/{id}/repo-analysis`, operator only, a command line script, API docs | Claude Code | T55 |
 | 4 | T57: dashboard page with the link, the findings and what was not read | Antigravity | T56 |
 | 5 | T58: take suggestions over into profile, agent pack and connection settings | Claude Code, then Antigravity | T56, T57 |
-| 6 | T59: the AI step, with redaction and permission | Claude Code | T58, decision 3 |
-| 7 | T60: permission box and AI suggestions on screen | Antigravity | T59 |
+| 6 | T59: the AI step: removals, preview, permission | Claude Code | T58 |
+| 7 | T60: preview of the exact text, permission box and AI suggestions on screen | Antigravity | T59 |
 | 8 | T61: check on a real public repository of yours | you and Claude Code | T58 |
 
 NVIDIA is separate and can run beside these:
@@ -189,13 +204,14 @@ NVIDIA is separate and can run beside these:
 
 **Not in the first version:** private repositories, GitLab and others, git history, deep reading of other languages.
 
-## 10. Decisions for you
+## 10. Decisions (the user, 2026-12-28)
 
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | Who can use repository analysis first? | you only. Invited users later, after proof of ownership (a file with a code, committed to the repository) |
-| 2 | Store analysis results? | no in the first version: no migration, nothing sensitive kept |
-| 3 | May the AI step send system prompts and documents (never code or secrets) to Groq and OpenRouter? | yes, with a box ticked for each analysis |
-| 4 | Accept NVIDIA's trial terms? | only if you are content that what is sent may be kept and used for training, and that it is for your own testing |
-| 5 | Which NVIDIA model to try? | `qwen/qwen4-35b-a3b`; the Nemotron pages do not list Tamil or Hindi |
-| 6 | A GitHub token on the server? | not yet |
+| Question | Decided |
+|---|---|
+| Who can use repository analysis? | the operator only |
+| Are analysis results stored? | no, nothing is stored |
+| The AI step | allowed, with permission each time; Groq and OpenRouter |
+| NVIDIA | question generation only, on synthetic or public material; model `qwen/qwen4-35b-a3b` |
+| A GitHub token on the server? | no |
+
+Accepting NVIDIA's terms and putting the key in `.env` (N1) are still yours to do.
