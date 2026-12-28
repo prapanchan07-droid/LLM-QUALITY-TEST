@@ -15,8 +15,7 @@ import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 
-from app.repo_analysis.github import TOO_SLOW
-from app.repo_analysis.link import RepoError, odd_part
+from app.repo_analysis.link import RepoError, TooSlow, odd_part
 
 
 @dataclass(frozen=True)
@@ -94,7 +93,7 @@ class _Unpacked:
         if self._count > self._most:
             raise RepoError(f"the repository is too large: more than {self._most:,} bytes unpacked")
         if time.monotonic() > self._ends:
-            raise RepoError(TOO_SLOW)
+            raise TooSlow()
         return part
 
 

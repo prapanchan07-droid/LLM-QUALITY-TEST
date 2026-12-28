@@ -31,7 +31,7 @@ A user gives the link of their own public chatbot repository. The platform reads
 | Knowledge documents | as for a profile draft today: 20 files, 5 MB each, 200,000 characters together |
 | System prompt | 20,000 characters |
 | Time for one analysis | 60 seconds |
-| Analyses | one at a time, 10 a day per user |
+| Analyses | one at a time, 10 a day per user (any 24 hours; counted in memory, so a restart resets it) |
 
 Past a limit, the report says what was not read. It never pretends to have read everything.
 

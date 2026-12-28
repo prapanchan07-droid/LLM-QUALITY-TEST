@@ -94,4 +94,5 @@ Status values: todo, in progress, review, done.
 | T52 | review | Claude Code | t52-claude-haiku-judge | 2026-12-28 |
 | T53 | review | Claude Code | t53-repo-analysis-design | 2026-12-28 |
 | T54 | done | Claude Code | t54-repo-reading | 2026-12-28 |
-| T55 | review | Claude Code | t55-fixed-checks | 2026-12-28 |
+| T55 | done | Claude Code | t55-fixed-checks | 2026-12-28 |
+| T56 | review | Claude Code | t56-repo-endpoint | 2026-12-28 |

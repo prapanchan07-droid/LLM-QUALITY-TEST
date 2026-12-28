@@ -2516,3 +2516,57 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - Texts and names in it come from the repository: a screen must show them as text, never as HTML.
 - A secret is found by its known form, or by the name it is given. Others are missed and therefore not masked.
 - Tests use the made-up secrets of `backend/tests/fake_secrets.py`, and `conftest.py` takes them out of failure reports.
+
+## 2026-12-28, Claude Code, T56 (repository analysis: endpoint and command line)
+- PR #94 (T55) is merged.
+- `POST /apps/{id}/repo-analysis` and `scripts/analyse_repo.py` are built; see [API.md](API.md). No AI, no migration, nothing stored.
+
+### For Antigravity: the screen (T57)
+- **Show it only to the operator.** Others get `403`.
+- **Send** `{"url": "..."}` to `POST /apps/{id}/repo-analysis`. It can take 60 seconds: show that it is running, and do not let the button be pressed twice.
+- **Keep the result in the page only.** Nothing is stored on the server, so leaving the page loses it. Say so. Do not put it in `localStorage`.
+- **Every string below comes from a stranger's repository.** Show it as text, never as HTML or Markdown, and never make a link of it. The one link you may build is `https://github.com/{owner}/{repo}` from `repository`.
+- **Errors:** show `detail`. It is a sentence, except for a wrong body (`422`), where it is FastAPI's list. With `429` there may be `retry_at` (UTC, ISO 8601): show it in local time.
+- **Everything found is a lead for the owner to check, not a verdict.** An empty list means "not found", not "not there".
+
+The reply (`?` means the field can be `null`; `line` numbers start at 1; `file` is a path inside the chosen folder):
+
+```ts
+{
+  repository: { owner: string, repo: string, ref: string, commit: string,  // 40 hex characters
+                folder: string },                  // "" for the whole repository
+  files: { in_folder: number, read: number },
+  secrets: { kind: string, file: string, line: number }[],   // never the value
+  libraries: { name: string, file: string }[],
+  services: { name: string, file: string }[],               // AI and data services used
+  prompts: { file: string, line: number, name: string,
+             characters: number?,                  // null when the prompt is built in code
+             built_in_code: boolean,
+             also: { file: string, line: number, name: string }[] }[],  // the same prompt elsewhere
+  private_phrases: { phrase: string,               // shortened, ends with "…"
+                     file: string, line: number }[],
+  private_unclear: { file: string, line: number }[],  // says to keep something private, not what
+  private_sections: { file: string, line: number,
+                      last_line: number? }[],      // null: where the section ends is unclear
+  settings: { setting: "model" | "temperature" | "max_tokens" | "max_completion_tokens"
+                       | "max_output_tokens" | "top_p",
+              value: string | number, file: string, line: number }[],
+  tools: { name: string, file: string, line: number,
+           changes: boolean,                       // by its name, it changes something
+           asks_first: boolean }[],
+  documents: { file: string, bytes: number,        // knowledge files, at most 20
+               not_to_send: string? }[],           // why it may not go to AI later, or null
+  documents_not_listed: number,
+  routes: { file: string, line: number, method: "POST" | "WEBSOCKET", path: string,
+            body_field: string?, reply_path: string? }[],   // how a chat message seems to be sent
+  concerns: { check: string,                       // one sentence, show as it is
+              file: string?, line: number? }[],
+  not_read: { complete: boolean,                   // false: warn that not everything was read
+              could_not_be_checked: string[],      // files
+              skipped: { reason: string, files: number, examples: string[] }[] },
+  not_done: string[],                              // what these checks never do: always show
+  analyses_left_today: number
+}
+```
+
+Lists show at most 200 entries and a string at most 500 characters.

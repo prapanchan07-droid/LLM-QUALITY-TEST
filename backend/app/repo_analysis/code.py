@@ -56,6 +56,8 @@ class Found:
     def setting(self, name: str, value, file: str, line: int) -> None:
         if isinstance(value, bool) or not isinstance(value, (str, int, float)):
             return
+        if not isinstance(value, str) and not -1e12 < value < 1e12:  # not a number that can be sent
+            return
         if name == "model" and not (isinstance(value, str) and _MODEL_ID.fullmatch(value)):
             return
         if name != "model" and not isinstance(value, (int, float)):

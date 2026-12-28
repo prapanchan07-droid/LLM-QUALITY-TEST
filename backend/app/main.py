@@ -12,7 +12,7 @@ from psycopg import OperationalError
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 
-from app.api import profile
+from app.api import profile, repo_analysis
 from app.api.access import guard
 from app.api.auth import AuthMiddleware, Caller, current_caller, warn_if_open
 from app.api.routes import router
@@ -50,6 +50,7 @@ app.add_middleware(
 # The guard: with sign-in, only the caller's own things (app/api/access.py).
 app.include_router(router, dependencies=[Depends(guard)])
 app.include_router(profile.router, dependencies=[Depends(guard)])
+app.include_router(repo_analysis.router, dependencies=[Depends(guard)])
 
 
 @app.exception_handler(OperationalError)  # after any retry

@@ -12,9 +12,10 @@ import httpx
 
 from app.repo_analysis.archive import Limits, Snapshot, read_archive
 from app.repo_analysis.github import Commit, GitHub
-from app.repo_analysis.link import Link, RepoError, parse_link
+from app.repo_analysis.link import Link, RateLimited, RepoError, TooSlow, Unreachable, parse_link
 
-__all__ = ["Commit", "Fetched", "Limits", "Link", "RepoError", "Snapshot", "fetch", "parse_link", "read_archive"]
+__all__ = ["Commit", "Fetched", "Limits", "Link", "RateLimited", "RepoError", "Snapshot", "TooSlow", "Unreachable",
+           "fetch", "parse_link", "read_archive"]
 
 
 @dataclass(frozen=True)

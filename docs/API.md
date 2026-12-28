@@ -926,6 +926,37 @@ How many days to return an item?,You have 30 days.,30 days | one month,SECRET-42
 - Without `must_contain` or `behaviour`, only the basic checks run (a warning says so).
 - An imported run cannot be continued. Its reports, comparisons and gates are as for other runs.
 
+## Repository analysis (T56)
+
+`POST /apps/{id}/repo-analysis` reads a public GitHub repository and returns what the fixed checks find. No AI is used and nothing in the repository is run or installed. **Nothing is stored**: the reply is the only copy. No text of the repository is logged. See [REPO_ANALYSIS.md](REPO_ANALYSIS.md).
+
+- **Who:** the platform's operator only. Another signed-in user gets `403`.
+- **Body:** `{"url": "https://github.com/owner/repo"}`, or `.../tree/{branch or tag}/{folder}`. No other field.
+- **It takes up to about 60 seconds** and answers when it is done. There is no job to poll.
+- **`200`:** the fields below, with `Cache-Control: no-store`. They are listed with their types in [HANDOFF.md](HANDOFF.md) (T56).
+
+| Status | When | `detail` | Counts towards the 10 a day |
+|---|---|---|---|
+| `403` | not the operator | says so | no |
+| `404` | no app with this id | says so | no |
+| `422` | a body or link that is wrong | a list for a wrong body, else a sentence | no |
+| `422` | no such public repository, or it is too large or damaged | a sentence | yes |
+| `429` | another analysis is running | says so | no |
+| `429` | 10 analyses in 24 hours are used up | says when to try again; also `retry_at` | no |
+| `429` | GitHub's hourly limit is used up | says when to try again; also `retry_at`, when GitHub says it | no |
+| `502` | GitHub cannot be reached or fails | a sentence | no |
+| `504` | it took more than 60 seconds | a sentence | yes |
+| `500` | anything else | "the analysis failed" | yes |
+
+`retry_at` is a UTC time such as `2026-12-28T13:52:00Z`. The same wait is in the `Retry-After` header, in seconds.
+
+GitHub allows 60 requests an hour to one network address without a token, and an analysis uses about 3. Other programs on the same network use the same allowance.
+
+The count of analyses is kept in memory: restarting the server resets it.
+
+### From the command line
+`python scripts/analyse_repo.py --api-url URL --app APP_ID https://github.com/owner/repo [--json]`. The key comes from `QE_ADMIN_KEY` only. Without `--json` it prints a summary; `--json` prints the whole reply. Exit code 0 done, 2 could not run. The command calls the API, so the same limits apply.
+
 ## Interrupted jobs (T14)
 
 When a server stops while it works on a run, an evaluation, a suite generation or the draft of a profile, that job is marked as `failed` about two and a half minutes later. The reason starts with `interrupted:` and is in `error` of the run, `evaluation_error` of the summary, or `error` of the generation or draft. Results that were stored are kept, so a partial run can be evaluated, compared and [continued](#post-runsidcontinue). The others have to be started again.
