@@ -2,6 +2,31 @@
 
 Newest first.
 
+## 2026-12-28 20:26, Antigravity, T57 (repository analysis screen)
+
+Done:
+- Built `frontend/src/components/RepoAnalysisPage.tsx` and wired it into `frontend/src/App.tsx` (operator-only nav link **Repo analysis**).
+- Added `RepoAnalysisResponse` type in `frontend/src/api/types.ts`, `retryAt` on `ApiError` (with FastAPI list `detail` formatting on `422`), and `analyseRepository(appId, url)` in `frontend/src/api/client.ts` (HTTP + mock).
+- Follows all T57 rules:
+  - Sends `{"url": "..."}` to `POST /apps/{id}/repo-analysis` with 120s timeout; disables submit while running with elapsed seconds counter.
+  - Keeps result strictly in React component state (never `localStorage`/`sessionStorage`) and tells the owner leaving clears it.
+  - Shows warnings first (**Possible secrets found**, **Concerns to check**, incomplete read banner), then all other findings in plain English (**System prompts**, **Private instructions & sections**, **Tools & actions**, **Chat endpoints**, **Model settings**, **Knowledge documents**, **AI & data services**, **Libraries used**), and always shows **What was not read** and **What these checks never do**.
+  - Every repository string is rendered strictly as plain text (never HTML/Markdown/links). Only the single link `https://github.com/{owner}/{repo}` is built from `repository`.
+  - Shows `429` `retry_at` in local time and `422`/`403`/`502`/`504` error messages cleanly.
+- Added `frontend/src/test/RepoAnalysisPage.test.tsx` (warnings ordering, `429` + `retry_at`, button disable while running, hostile XSS strings, operator-only nav hiding).
+
+Not done / known issues:
+- Will note live run result against `college_bot` URL and screenshot availability in PR report.
+
+Next agent must know:
+- `T56` (PR #95) is marked `done` in `docs/STATUS.md`. `demo_apps/stop_demo.ps1` was left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-27 19:28, Antigravity, T44b (dashboard screens for #81–#86)
 
 Done:

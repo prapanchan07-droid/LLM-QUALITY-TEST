@@ -51,6 +51,7 @@ import {
   ProfileConfirmResponse,
   ProfileDraftRequest,
   ProfileDraftResponse,
+  RepoAnalysisResponse,
   Run,
   RunReport,
   RunResult,
@@ -107,11 +108,13 @@ export function isMockMode(): boolean {
 
 export class ApiError extends Error {
   status: number;
+  retryAt?: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, retryAt?: string | null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.retryAt = retryAt ?? null;
   }
 }
 
@@ -165,15 +168,29 @@ async function requestJson<T>(
         response.status === 401
           ? "Enter the admin key"
           : `Request failed with status ${response.status}`;
+      let retryAt: string | null = null;
       try {
         const data = await response.json();
+        if (data && typeof data.retry_at === "string" && data.retry_at.trim()) {
+          retryAt = data.retry_at;
+        }
         if (data && typeof data.detail === "string" && data.detail.trim()) {
           detail = data.detail;
+        } else if (data && Array.isArray(data.detail)) {
+          detail = data.detail
+            .map((item: { msg?: string; loc?: unknown[] }) => {
+              const loc = Array.isArray(item?.loc)
+                ? item.loc.map(String).join(".")
+                : "";
+              const msg = typeof item?.msg === "string" ? item.msg : JSON.stringify(item);
+              return loc ? `${loc}: ${msg}` : msg;
+            })
+            .join("; ");
         }
       } catch {
         // Keep default status message.
       }
-      throw new ApiError(detail, response.status);
+      throw new ApiError(detail, response.status, retryAt);
     }
     return (await response.json()) as T;
   } catch (err: unknown) {
@@ -791,6 +808,21 @@ export function createHttpApiClient(
         baseUrl,
         `/suites/${encodeURIComponent(suiteId)}/generation`,
         getAdminKey
+      );
+    },
+    analyseRepository(
+      appId: string,
+      url: string
+    ): Promise<RepoAnalysisResponse> {
+      return requestJson<RepoAnalysisResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/repo-analysis`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
       );
     },
   };
@@ -1529,6 +1561,88 @@ export function createMockApiClient(): ApiClient {
             metrics: { contains: { passed: 104, failed: 4 } },
           },
         },
+      };
+    },
+    async analyseRepository(
+      _appId: string,
+      _url: string
+    ): Promise<RepoAnalysisResponse> {
+      return {
+        repository: {
+          owner: "example-org",
+          repo: "demo-chatbot",
+          ref: "main",
+          commit: "0123456789abcdef0123456789abcdef01234567",
+          folder: "bot",
+        },
+        files: { in_folder: 8, read: 7 },
+        secrets: [{ kind: "api_key_assignment", file: "config.py", line: 12 }],
+        libraries: [{ name: "fastapi", file: "requirements.txt" }],
+        services: [{ name: "groq", file: "main.py" }],
+        prompts: [
+          {
+            file: "main.py",
+            line: 24,
+            name: "SYSTEM_PROMPT",
+            characters: 412,
+            built_in_code: false,
+            also: [],
+          },
+        ],
+        private_phrases: [
+          { phrase: "INTERNAL-CODE…", file: "facts.md", line: 95 },
+        ],
+        private_unclear: [{ file: "main.py", line: 31 }],
+        private_sections: [{ file: "facts.md", line: 92, last_line: 98 }],
+        settings: [
+          {
+            setting: "model",
+            value: "openai/gpt-oss-120b",
+            file: "main.py",
+            line: 18,
+          },
+        ],
+        tools: [
+          {
+            name: "cancel_booking",
+            file: "tools.py",
+            line: 44,
+            changes: true,
+            asks_first: false,
+          },
+        ],
+        documents: [{ file: "facts.md", bytes: 4200, not_to_send: null }],
+        documents_not_listed: 0,
+        routes: [
+          {
+            file: "main.py",
+            line: 120,
+            method: "POST",
+            path: "/chat",
+            body_field: "message",
+            reply_path: "reply",
+          },
+        ],
+        concerns: [
+          {
+            check:
+              "A tool that changes data does not clearly ask for confirmation first.",
+            file: "tools.py",
+            line: 44,
+          },
+        ],
+        not_read: {
+          complete: false,
+          could_not_be_checked: ["binary.dat"],
+          skipped: [
+            { reason: "binary file", files: 1, examples: ["binary.dat"] },
+          ],
+        },
+        not_done: [
+          "Does not run or install anything in the repository.",
+          "Does not send repository code to any AI model.",
+        ],
+        analyses_left_today: 9,
       };
     },
     async getRunReport(runId: string): Promise<RunReport> {

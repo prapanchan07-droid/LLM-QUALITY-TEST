@@ -17,6 +17,7 @@ import { ComparePage } from "./components/ComparePage";
 import { GatePage } from "./components/GatePage";
 import { GenerateSuitePage } from "./components/GenerateSuitePage";
 import { ProfilePage } from "./components/ProfilePage";
+import { RepoAnalysisPage } from "./components/RepoAnalysisPage";
 import { ReportPage } from "./components/ReportPage";
 import { RunDetailPage } from "./components/RunDetailPage";
 import { RunsPage } from "./components/RunsPage";
@@ -36,7 +37,8 @@ type View =
   | { name: "compare" }
   | { name: "gate" }
   | { name: "profile" }
-  | { name: "generate" };
+  | { name: "generate" }
+  | { name: "repo" };
 
 export function App({ client, mockMode, supabaseClient }: AppProps) {
   const usingMock = mockMode ?? isMockMode();
@@ -283,6 +285,17 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 >
                   Apps
                 </button>
+                {operator && (
+                  <button
+                    type="button"
+                    className={
+                      view.name === "repo" ? "nav-btn active" : "nav-btn"
+                    }
+                    onClick={() => setView({ name: "repo" })}
+                  >
+                    Repo analysis
+                  </button>
+                )}
               </nav>
             )}
           </div>
@@ -369,6 +382,12 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 key={`apps-${refreshTick}`}
                 client={apiClient}
                 operator={operator}
+              />
+            )}
+            {view.name === "repo" && operator && (
+              <RepoAnalysisPage
+                key={`repo-${refreshTick}`}
+                client={apiClient}
               />
             )}
           </>
