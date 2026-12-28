@@ -99,4 +99,5 @@ Status values: todo, in progress, review, done.
 | T57 | done | Antigravity | t57-repo-analysis-ui (merged, PR #96) | 2026-12-28 |
 | T56b | done | Claude Code | t56b-github-token | 2026-12-28 |
 | T58 | done | Claude Code | t58-take-findings (merged, PR #99) | 2026-12-28 |
+| T58b | done | Antigravity | t58b-repo-apply-ui (merged, PR #100) | 2026-12-28 |
 | T61 | review | Claude Code | t61-checker-fixes | 2026-12-28 |

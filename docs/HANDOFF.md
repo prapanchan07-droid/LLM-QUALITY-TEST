@@ -13,6 +13,33 @@ Fixed after a read-only run on a public repository of the user's:
 
 **For Antigravity (small):** nothing breaks. `secrets[].test_file` is new, if you want to set those apart; `kind` already says it.
 
+## 2026-12-28 23:25, Antigravity, T58b (taking repository findings over UI)
+
+Done:
+- Built `frontend/src/components/RepoTakePanel.tsx` and wired it into `frontend/src/components/RepoAnalysisPage.tsx`:
+  - Nothing is picked beforehand; confirmation step lists everything to save before calling `POST /apps/{id}/repo-analysis/take` with `confirmed: true`.
+  - Side-by-side old and new values for differing facts (`replaces`, `old_answer`) and connection choices (`old_message_field`, `old_reply_path`); `"same"` marked with no action needed.
+  - Shows `own_template` note when only `reply_path` changes; offers manual `"Test connection"` button after connection changes (never auto-run).
+  - Displays returned `agent_pack` in an editable textarea with `"EDIT THIS"` reminder and `"Create agent suite"` upload button.
+  - Reminds owner that private phrases are never taken over and must be typed on the **Profile** screen.
+  - Handles `409` with `"Run analysis again"` button and `429` with local-time `retry_at`.
+  - All repository strings rendered strictly as plain text (no HTML/Markdown/links).
+- Updated heading in `RepoAnalysisPage.tsx` to **`Libraries used (recognised only)`**.
+- Fixed narrow-width & keyboard accessibility in `RepoAnalysisPage.tsx` and `frontend/src/index.css`: replaced inline `gridColumn: "span 2"` with responsive `.repo-url-label`, added `.diff-grid` 1-column mobile collapse, and added `:focus-visible` outline styles.
+- Added `frontend/src/test/RepoTakePanel.test.tsx`.
+
+Not done / known issues:
+- No live browser check against a real database (by request: do not save anything on real DB).
+
+Next agent must know:
+- `T58` (PR #99) is marked `done` in `docs/STATUS.md`. `demo_apps/stop_demo.ps1` was left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-28 20:26, Antigravity, T57 (repository analysis screen)
 
 Done:
