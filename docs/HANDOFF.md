@@ -2497,3 +2497,7 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - `frontend/src/components/RunDetailPage.tsx`, the Claude consent box (`claude-consent-label`): remove "Claude verdicts are reported only and do not block releases." Suggested text: "My replies are synthetic or public and may be sent to Claude (paid, Anthropic). With the default model, Claude Haiku 5.5, a drop in faithfulness can block a release; correctness is reported only."
 - `frontend/src/test/DashboardT44ToT49.test.tsx` expects `/reported only/i` in that box (line 110): change it with the text.
 - Nothing else needs a change: the dashboard names no Claude model and no price, and the "reported only" badge on a metric follows the API's `calibrated` field.
+
+## 2026-12-28, Claude Code, T53 (design: repository analysis and NVIDIA)
+- [REPO_ANALYSIS.md](REPO_ANALYSIS.md) is a design only. Nothing is built, and no code or `.env` changed.
+- Nothing to do yet for Antigravity: T57 and T60 there wait for the user's decisions and for the API.
