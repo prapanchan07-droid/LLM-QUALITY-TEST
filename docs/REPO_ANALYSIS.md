@@ -64,6 +64,13 @@ Python files are read with Python's own parser, which does not run them. JavaScr
 
 **Not done:** the git history is not read, so a secret deleted in a later commit is not seen. "No secrets found" does not mean there are none, and the report says so.
 
+### As built (T55)
+- Secrets are masked first, and every other check sees only the masked text. A found value is never part of a result or an error.
+- A knowledge file is also a document that the code opens by name, or one named like `facts`, `faq`, `handbook` or `policy`, in any folder.
+- Test files are searched for secrets only.
+- The result says where each system prompt is and how long it is, not what it says. Showing the text belongs to the preview of T59, after its removals.
+- PDF and Word files are listed but not searched for secrets.
+
 ## 4. What AI adds (only with permission)
 
 Off unless the owner ticks a box for this analysis, as `allow_external_llm` does today.
