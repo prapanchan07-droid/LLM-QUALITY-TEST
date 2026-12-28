@@ -52,6 +52,7 @@ How to run / test: ...
 
 ## Rules
 1. **Secrets:** never write real keys, tokens or database URLs into any file or commit. Read them from `.env` (git-ignored). Keep `.env.example` with empty placeholders, and update it when you add a variable.
+   The application and its start scripts may load `.env`. An agent must not read, copy or pass any value from any `.env` in its own commands or scripts unless the user allows that variable for that task. If a check needs a key you were not allowed, ask, or ask the user to do the check.
 2. **Cost:** never call a paid API in tests or development. Use the mock app and recorded replies. Platform LLM calls go only through `llm_client`, which caches, retries on HTTP 429, and enforces a request budget. Only suite generation falls back to a second provider; replies the judge cannot get a verdict for stay unjudged.
 3. **Data:** send only synthetic data to free-tier LLM providers.
 4. **Tests:** every task adds tests and they must pass before you mark it done. Run them and paste the result summary in `HANDOFF.md`.
