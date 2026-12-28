@@ -25,12 +25,13 @@ class Fetched:
     snapshot: Snapshot
 
 
-def fetch(url: str, *, limits: Limits = Limits(), transport: httpx.BaseTransport | None = None) -> Fetched:
+def fetch(url: str, *, limits: Limits = Limits(), transport: httpx.BaseTransport | None = None,
+          token: str | None = None) -> Fetched:
     """The files of the repository or folder that `url` names, at one commit.
     RepoError, with words that are safe to show, if that cannot be done. Blocks."""
     link = parse_link(url)
     ends = time.monotonic() + limits.seconds
-    with GitHub(ends, transport) as github:
+    with GitHub(ends, transport, token) as github:
         commit = github.resolve(link)
         data = github.download(link, commit.sha, limits.download)
     return Fetched(link, commit, read_archive(data, commit.folder, commit.sha, limits, ends))
