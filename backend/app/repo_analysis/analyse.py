@@ -12,15 +12,18 @@ import re
 import time
 
 from app.core.single_failures import _masked
+from app.repo_analysis import private
 from app.repo_analysis.archive import Snapshot
-from app.repo_analysis.code import MAX_CONFIG, Found, config_file, manifest, python_file, script_file, shared_names
+from app.repo_analysis.code import MAX_CONFIG, MIN_PROMPT, Found, config_file, manifest, python_file, script_file, shared_names
 from app.repo_analysis.github import TOO_SLOW
 from app.repo_analysis.link import RepoError
-from app.repo_analysis.masking import COMMITTED_ENV, MASK, MAX_VALUES, find_secrets, is_committed_env, mask
+from app.repo_analysis.masking import COMMITTED_ENV, MASK, MAX_VALUES, find_secrets, is_committed_env, mask, mask_spans
 
 MAX_DOCUMENTS = 20
 MAX_DOCUMENT = 5_000_000
 MAX_LISTED = 200  # of each kind of finding
+MAX_PHRASES = 500  # past this, no document may be sent
+TOO_MUCH_PRIVATE = "too much in the repository is marked private to check"
 
 _SCRIPTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 _DOCUMENT_KINDS = (".md", ".markdown", ".txt", ".rst", ".pdf", ".docx", ".csv", ".json")
@@ -73,6 +76,57 @@ def _private(prompts: list[dict]) -> tuple[list[dict], list[dict], set[str]]:
                     phrases.add(phrase)
                     named.append({"phrase": _masked(phrase), **where})
     return named, unclear, phrases
+
+
+def _one_each(prompts: list[dict], made: set) -> list[dict]:
+    """A prompt that is defined, added to and sent is listed once, where it is
+    defined. `also` names the other places."""
+    groups: list[dict] = []
+    for prompt in sorted((p for p in prompts if p["text"]), key=lambda p: len(p["text"])):
+        for group in groups:
+            if len(group["base"]) >= MIN_PROMPT and group["base"] in prompt["text"]:
+                group["also"].append(prompt)
+                group["text"] = prompt["text"]  # the longest, which is checked
+                break
+        else:
+            groups.append({**prompt, "base": prompt["text"], "also": []})
+    unknown = []
+    for prompt in (p for p in prompts if not p["text"]):
+        for group in groups:
+            names = {p["name"] for p in [group, *group["also"]]}
+            # The variable that is sent has the name of the prompt, or was returned by its function.
+            if prompt["ref"] and (prompt["ref"].lower() in {n.lower() for n in names}
+                                  or any((prompt["file"], prompt["ref"], n) in made for n in names)):
+                group["also"].append(prompt)
+                break
+        else:
+            unknown.append({**prompt, "also": []})
+    return sorted(groups + unknown, key=lambda p: (p["file"], p["line"]))
+
+
+def _private_documents(texts: dict, paths: list[str], phrases: set, in_time) -> tuple[list, list, dict]:
+    """(private sections, named phrases, {path: why it may not be sent}). The
+    phrases found are added to `phrases`."""
+    sections, named, blocked = [], [], {}
+    readable = [p for p in paths if p in texts and not p.lower().endswith((".pdf", ".docx"))]
+    for path in readable:
+        found = private.find(path, texts[path])
+        lines = [(start + 1, end) for start, end in found.spans] + [(line, None) for line in found.unclear]
+        sections += [{"file": path, "line": line, "last_line": last} for line, last in sorted(lines, key=lambda x: x[0])]
+        for phrase, line in found.phrases.items():
+            if phrase not in phrases:
+                phrases.add(phrase)
+                named.append({"phrase": _masked(phrase), "file": path, "line": line})
+        in_time()
+    for path in paths:
+        if len(phrases) > MAX_PHRASES:
+            blocked[path] = TOO_MUCH_PRIVATE
+        else:
+            _, why = private.without_private(path, texts.get(path, ""), phrases)
+            if why:
+                blocked[path] = why
+        in_time()
+    return sections, named, blocked
 
 
 def _documents(texts: dict, sizes: dict, code: str, prompts: list[dict]) -> list[str]:
@@ -144,8 +198,8 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
         if time.monotonic() > ends:
             raise RepoError(TOO_SLOW)
 
-    raw = {path: content.decode("utf-8-sig", "replace") for path, content in snapshot.files.items()
-           if not path.lower().endswith((".pdf", ".docx"))}
+    raw = {path: content.decode("utf-8-sig", "replace").replace("\r\n", "\n").replace("\r", "\n")
+           for path, content in snapshot.files.items() if not path.lower().endswith((".pdf", ".docx"))}
     secrets = find_secrets(raw)
     values = {s.value for s in secrets}
     if len(values) > MAX_VALUES:
@@ -153,7 +207,7 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
     in_time()
     texts = {}
     for path, text in raw.items():
-        texts[path] = mask(text, values)
+        texts[path] = mask(mask_spans(text, [s for s in secrets if s.file == path]), values)
         in_time()
 
     found, unread, shared, models, guards = Found(), [], {}, {}, set()
@@ -192,8 +246,12 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
     found.settings.sort(key=lambda lead: (lead[2], lead[3], lead[0]))
     found.concerns.sort(key=lambda lead: (lead[1], lead[2], lead[0]))
     code = "\n".join(texts[p] for p in code_files if p.endswith((".py", *_SCRIPTS)))
-    private, unclear, phrases = _private(found.prompts)
     documents = _documents(texts, {p: len(c) for p, c in snapshot.files.items()}, code, found.prompts)
+    prompt_documents = [p["file"] for p in found.prompts if not p["file"].lower().endswith((".py", *_SCRIPTS))]
+    found.prompts = _one_each(found.prompts, found.made)
+    named, unclear, phrases = _private(found.prompts)
+    sections, in_documents, blocked = _private_documents(
+        texts, sorted({*documents, *prompt_documents}), phrases, in_time)
     tools = [{"name": t["name"], "file": t["file"], "line": t["line"], "changes": bool(_CHANGES.search(t["name"])),
               "asks_first": "confirm" in t["words"].lower()} for t in found.tools]
     chats = _chat(found.routes)
@@ -205,13 +263,16 @@ def _analyse(snapshot: Snapshot, seconds: float) -> dict:
         "libraries": [{"name": n, "file": f} for n, f in dict.fromkeys(found.libraries)],
         "services": [{"name": n, "file": f} for n, f in found.services.items()],
         "prompts": [{"file": p["file"], "line": p["line"], "name": p["name"],
-                     "characters": len(p["text"]) if p["text"] else None, "built_in_code": p["text"] is None}
+                     "characters": len(p["text"]) if p["text"] else None, "built_in_code": p["text"] is None,
+                     "also": [{"file": o["file"], "line": o["line"], "name": o["name"]} for o in p["also"]]}
                     for p in found.prompts],
-        "private_phrases": private,
+        "private_phrases": named + in_documents,
         "private_unclear": unclear,
+        "private_sections": sections,
         "settings": [{"setting": n, "value": v, "file": f, "line": line} for n, v, f, line in found.settings],
         "tools": tools,
-        "documents": [{"file": p, "bytes": len(snapshot.files[p])} for p in documents[:MAX_DOCUMENTS]
+        "documents": [{"file": p, "bytes": len(snapshot.files[p]), "not_to_send": blocked.get(p)}
+                      for p in documents[:MAX_DOCUMENTS]
                       if len(snapshot.files[p]) <= MAX_DOCUMENT],
         "documents_not_listed": max(0, len(documents) - MAX_DOCUMENTS),
         "routes": [{"file": r["file"], "line": r["line"], "method": r["method"], "path": r["path"],

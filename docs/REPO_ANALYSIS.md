@@ -70,6 +70,9 @@ Python files are read with Python's own parser, which does not run them. JavaScr
 - Test files are searched for secrets only.
 - The result says where each system prompt is and how long it is, not what it says. Showing the text belongs to the preview of T59, after its removals.
 - PDF and Word files are listed but not searched for secrets.
+- A secret value that is written in pieces is put together first: in Python as Python joins it, elsewhere when the pieces are joined by `+`. Pieces that pass through a variable are not.
+- A system prompt that is defined, added to and sent is listed once, with the other places named.
+- `not_to_send` of a document covers private parts only. The other rules of section 4 are T59's.
 
 ## 4. What AI adds (only with permission)
 
@@ -84,7 +87,11 @@ Off unless the owner ticks a box for this analysis, as `allow_external_llm` does
 ### What is removed, and when a text is not sent at all
 Removed from the prompt and from every document: known secret forms, the app's secret phrases, and every private phrase detected in the repository, wherever it occurs.
 
-A private phrase is detected only when an instruction names it exactly, such as a quoted text or a code in "never reveal the code `SAVE50`". The whole sentence is removed too. Rules cannot find every private thing in free text, so **the text is not sent at all** if any of these holds:
+A private phrase is detected only when an instruction names it exactly, such as a quoted text or a code in "never reveal the code `SAVE50`". The whole sentence is removed too.
+
+A section of a document headed like Forbidden, Confidential, Secret, Internal, Private, Restricted or "Do not share" is dropped as a whole, not only the items that can be read from it. Its end is certain only for a Markdown heading with `#` signs (the next such heading of the same or a higher level, or the end of the file). With any other kind of mark, the document is not sent at all, and neither is a PDF or Word file until it is checked. Only English words are recognised. (Built in T55: `private.without_private`; the AI step must take document text from it.)
+
+Rules cannot find every private thing in free text, so **the text is not sent at all** if any of these holds:
 
 - it speaks of keeping something private, and the rules cannot tell exactly which text is meant ("do not disclose our internal notes");
 - it has sentences in a language that the secrecy check cannot read (the first version reads English only);

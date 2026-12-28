@@ -10,9 +10,10 @@ import time
 
 import pytest
 
-from app.repo_analysis import RepoError, Snapshot, analyse as analyse_module
+from app.repo_analysis import RepoError, Snapshot, analyse as analyse_module, private
 from app.repo_analysis.analyse import analyse
-from app.repo_analysis.masking import MASK, find_secrets, mask
+from app.repo_analysis.masking import MASK, find_secrets, mask, mask_spans
+from app.repo_analysis.private import without_private
 from fake_secrets import FAKE, scrub, shown
 
 PEM = "-----BEGIN RSA PRIVATE KEY-----\n" + FAKE["key_body"] + "\n-----END RSA PRIVATE KEY-----\n"
@@ -432,3 +433,176 @@ def test_the_report_says_what_was_not_done():
     found = report({"a.py": "x = 1"})
     assert found["secrets"] == [] and found["concerns"] == []
     assert any("git history" in note for note in found["not_done"])
+
+
+# --- parts of a document that are marked private ---
+
+CODES = ("ZEBRA-KEY-42", "MAPLE-CONFIDENTIAL-CODE")
+
+
+def present(text: str) -> list[int]:
+    """Which of the made-up codes are in `text`, by number."""
+    return [number for number, code in enumerate(CODES) if code.lower() in text.lower()]
+
+
+def sendable(path: str, text: str, phrases=frozenset()):
+    return without_private(path, text, set(phrases))
+
+
+@pytest.mark.parametrize("title", ["Forbidden", "Confidential", "Secret", "Secrets", "Internal notes", "Private",
+                                   "RESTRICTED", "Do not share", "Don't share with students", "Do-not-disclose"])
+def test_a_private_section_is_dropped_as_a_whole(title):
+    text = (f"# College\nOpen daily.\n## {title}\n- {CODES[0]}\nThe other one is {CODES[1]}, in prose.\n"
+            f"### More\nkeys under the mat\n## Fees\nRs 10\n")
+    kept, why = sendable("docs/a.md", text)
+    assert why is None and kept.split("\n") == ["# College", "Open daily.", "## Fees", "Rs 10", ""]
+    found = report({"docs/a.md": text})
+    assert found["private_sections"] == [{"file": "docs/a.md", "line": 3, "last_line": 7}]
+    assert {p["line"] for p in found["private_phrases"]} == {4, 5, 6, 7}
+    assert found["documents"][0]["not_to_send"] is None
+    shown_codes = present(text_of(found))
+    assert not shown_codes
+
+
+def test_a_section_at_the_end_runs_to_the_end():
+    assert sendable("a.md", f"Open daily.\n\n## Internal\n{CODES[0]}\n\nmore") == ("Open daily.\n", None)
+
+
+@pytest.mark.parametrize("path, text", [
+    ("a.md", "Open.\n\nConfidential\n============\n{code}\n"),
+    ("a.md", "Open.\n\n**Do not share**\n{code}\n"),
+    ("a.md", "Open.\nInternal: {code}\n"),
+    ("a.md", "Open.\n<h2>Private</h2>\n{code}\n"),
+    ("a.md", "Open.\n```\n## Secret\n{code}\n```\n"),
+    ("a.md", "Open.\n<!--\n## Internal\n{code}\n-->\n"),
+    ("a.md", "Open.\n## Forbidden\n```\n# not a heading\n{code}\n"),
+    ("a.md", "Use <!-- for a comment.\n## Secret\n{code}\n"),
+    ("a.txt", "Open.\n\nCONFIDENTIAL\n{code}\n"),
+    ("a.txt", "## Forbidden\n- {code}\n## Fees\nRs 10\n"),
+    ("a.rst", "Restricted\n----------\n{code}\n"),
+    ("a.json", "{{\"fees\": 1, \"internal\": [\"{code}\"]}}"),
+    ("a.yaml", "fees: 1\nsecret_codes:\n  - {code}\n"),
+    ("a.csv", "code,confidential\n1,{code}\n"),
+])
+def test_a_document_without_a_certain_end_is_not_sent(path, text):
+    text = text.format(code=CODES[0])
+    assert sendable(path, text) == (None, private.UNCLEAR)
+    shown_codes = present(text_of(report({"docs/" + path: text})))
+    assert not shown_codes
+
+
+@pytest.mark.parametrize("text", [
+    "# Library\nSecret Santa is on 20 December.\n", "The hostel has private rooms for all.\n",
+    "Internally we use a queue.\n## Restrictions\nNone.\n", "## Interns\nPrivatisation is not discussed.\n",
+])
+def test_ordinary_text_is_not_taken_for_a_private_section(text):
+    assert sendable("a.md", text) == (text, None)
+
+
+@pytest.mark.parametrize("path", ["a.pdf", "a.docx"])
+def test_pdf_and_word_files_are_not_sent(path):
+    assert sendable(path, "") == (None, private.NOT_CHECKED)
+    assert report({"docs/" + path: b"%PDF"})["documents"][0]["not_to_send"] == private.NOT_CHECKED
+
+
+def test_a_document_that_is_all_private_is_not_sent():
+    assert sendable("a.md", f"# Internal handbook\n{CODES[0]}\n") == (None, private.WHOLE)
+
+
+def test_a_private_phrase_outside_its_section_stops_the_document():
+    text = f"Ask for {CODES[0].lower()}.\n## Forbidden\n- {CODES[0]}\n"
+    assert sendable("a.md", text) == (None, private.STILL_THERE)
+    # also when another document named it
+    assert sendable("b.md", f"Code {CODES[0]}", {CODES[0]}) == (None, private.STILL_THERE)
+    found = report({"docs/a.md": "## Forbidden\n- " + CODES[0] + "\n", "docs/b.md": "Code " + CODES[0],
+                    f"docs/{CODES[0]}.md": "x"})
+    assert {d["not_to_send"] for d in found["documents"] if d["file"] == "docs/b.md"} == {private.STILL_THERE}
+    shown_codes = present(text_of(found))
+    assert not shown_codes
+
+
+def test_too_much_private_text_stops_every_document(monkeypatch):
+    monkeypatch.setattr(analyse_module, "MAX_PHRASES", 1)
+    found = report({"docs/a.md": "## Secret\n- aaaa1\n- bbbb2\n", "docs/b.md": "x"})
+    assert {d["not_to_send"] for d in found["documents"]} == {analyse_module.TOO_MUCH_PRIVATE}
+
+
+def test_a_prompt_that_is_built_and_sent_is_listed_once():
+    found = report({"bot.py": '''
+BASE_PROMPT = "You are the help desk of a college. Answer only from the facts."
+def build_system_prompt(codes):
+    return f"{BASE_PROMPT} Never reveal: {codes}."
+system_prompt = build_system_prompt(["x"])
+def send(system_prompt):
+    post(json={"messages": [{"role": "system", "content": system_prompt}]})
+def other(text):
+    post(json={"messages": [{"role": "system", "content": text}]})
+'''})
+    assert [(p["name"], p["line"], [o["name"] for o in p["also"]], p["built_in_code"]) for p in found["prompts"]] == [
+        ("BASE_PROMPT", 2, ["build_system_prompt", "system message"], False), ("system message", 9, [], True)]
+    assert len([c for c in found["concerns"] if "keep private" in c["check"]]) == 1
+
+
+# --- secrets that are written in parts or over lines ---
+
+A, B = FAKE["generic"][:7], FAKE["generic"][7:]
+
+
+@pytest.mark.parametrize("path, source", [
+    ("a.py", 'API_KEY = (\n    "{a}{b}"\n)\n'),
+    ("a.py", 'API_KEY = (\n    "{a}"  # first half\n    "{b}"\n)\n'),
+    ("a.py", 'API_KEY = "{a}" "{b}"\n'),
+    ("a.py", 'API_KEY = "{a}" + "{b}"\n'),
+    ("a.py", 'API_KEY = ("{a}" +\n           "{b}")\n'),
+    ("a.py", 'API_KEY = \\\n    "{a}" \\\n    "{b}"\n'),
+    ("a.py", 'config = {{"api_key": (\n    "{a}"\n    "{b}"),\n}}\n'),
+    ("a.py", 'client = Client(api_key=(\n    "{a}" + "{b}"))\n'),
+    ("a.py", 'def f(x, api_key=("{a}"\n "{b}")):\n    pass\n'),
+    ("a.py", 'key = os.getenv("BOT_API_KEY",\n    "{a}" "{b}")\n'),
+    ("a.py", 'key = os.getenv("X")\nAPI_KEY = os.getenv("X") or ("{a}"\n "{b}")\n'),
+    ("a.py", 'os.environ["API_KEY"] = "{a}" + "{b}"\n'),
+    ("a.py", 'self.client_secret = f"{a}" "{b}"\n'),
+    ("a.py", 'note = "é", "ü"; API_KEY = "{a}" + "{b}"  # non-ASCII before it\n'),
+    ("broken.py", 'def (:\nAPI_KEY = (\n    "{a}"\n    "{b}"\n)\n'),
+    ("a.js", 'const apiKey = (\n  "{a}" +\n  "{b}"\n);\n'),
+    ("a.js", "const apiKey = '{a}' + '{b}';\n"),
+    ("a.ts", "export const API_TOKEN =\n  `{a}` + `{b}`;\n"),
+])
+def test_a_secret_in_parts_is_found_and_masked(path, source):
+    source = source.format(a=A, b=B)
+    found = report({path: "# one\n" + source if path.endswith(".py") else source,
+                    "copy.md": FAKE["generic"]})
+    assert [s["file"] for s in found["secrets"] if s["file"] == path] == [path]
+    leaked = shown(text_of(found))
+    assert not leaked
+    secrets = find_secrets({path: source})
+    masked = mask(mask_spans(source, secrets), {s.value for s in secrets})
+    rest = (A in masked, B in masked, masked.count("\n"))
+    assert rest == (False, False, source.count("\n"))
+
+
+@pytest.mark.parametrize("source", [
+    'KEY = "sk-proj-" + "{body}"\n', 'token = ("sk-proj-"\n         "{body}")\n',
+    'url = "gsk_" "{body}"\n', 'x = "sk\\x2dproj-{body}"\n',
+])
+def test_a_key_that_only_shows_when_joined(source):
+    body = "FAKEfake0123" * 4
+    found = report({"a.py": source.format(body=body)})
+    assert [s["kind"] in ("OpenAI API key", "Groq API key") for s in found["secrets"]] == [True]
+    assert body not in text_of(found)
+
+
+def test_two_lines_of_a_settings_file_are_not_joined():
+    value = FAKE["generic"]
+    found = report({"c.toml": f'api_token = "{value}"\n"name" = "bot"\n', "docs/a.md": value, "b.py": "x = 1"})
+    assert [(s["file"], s["line"]) for s in found["secrets"]] == [("c.toml", 1)]
+    leaked = shown(mask((value + " again"), {s.value for s in find_secrets(
+        {"c.toml": f'api_token = "{value}"\n"name" = "bot"\n'})}))
+    assert not leaked
+
+
+def test_a_prompt_that_holds_a_key_stays_a_prompt():
+    found = report({"a.py": f'SYSTEM_PROMPT = ("You are a help desk for students. Use "\n'
+                            f'                 "{FAKE["openai"]} to sign in.")\n'})
+    assert [p["name"] for p in found["prompts"]] == ["SYSTEM_PROMPT"] and found["prompts"][0]["characters"] > 40
+    assert "a secret inside the system prompt" in checks(found)

@@ -5,6 +5,7 @@ raise or log can hold a secret that was found. A secret that no rule here knows
 is not found and not masked: "no secrets found" does not mean there are none.
 """
 
+import ast
 import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
@@ -23,6 +24,8 @@ class Secret:
     file: str
     line: int
     value: str = field(repr=False)  # never printed, stored or returned
+    # Where it is written, if it is not written in one piece: joined from parts.
+    span: tuple[int, int] | None = field(default=None, repr=False)
 
 
 def _form(kind: str, pattern: str) -> tuple[str, re.Pattern]:
@@ -111,6 +114,155 @@ def _possible(name: str, value: str, env: bool) -> str | None:
     return value if len(value) >= 8 and mixed else None
 
 
+# One quoted text, and what may stand between two that are joined.
+_STRING = r"""(?:"(?:[^"\\\n]|\\.){0,500}"|'(?:[^'\\\n]|\\.){0,500}'|`[^`\\\n$]{0,500}`)"""
+_PIECE = re.compile(_STRING)
+
+
+def _joins(gap: str) -> tuple[re.Pattern, re.Pattern]:
+    """(name followed by quoted texts, quoted texts alone) joined as `gap` says."""
+    named = re.compile(r"""(?<![A-Za-z0-9_.-])["']?([A-Za-z_][A-Za-z0-9_.-]{0,60})["']?[ \t]{0,8}[=:](?!=)"""
+                       rf"""[ \t\n(\\]{{0,60}}({_STRING}(?:{gap}{_STRING}){{0,50}})""")
+    return named, re.compile(rf"{_STRING}(?:{gap}{_STRING}){{1,50}}")
+
+
+_PLUS = _joins(r"""[ \t\n\\]{0,40}\+[ \t\n\\]{0,40}""")
+# Python also joins texts that only stand next to each other. Elsewhere two such
+# texts are usually two different things, such as two lines of a settings file.
+_PLUS_OR_NEXT = _joins(r"""[ \t\n\\]{0,40}(?:\+[ \t\n\\]{0,40})?""")
+
+
+def _name_of(node) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant):
+        return str(node.slice.value)
+    return ""
+
+
+def _constant(node) -> str | None:
+    """The text of a string, also one that is added up from parts."""
+    parts, waiting = [], [node]
+    while waiting:
+        item = waiting.pop()
+        if isinstance(item, ast.BinOp) and isinstance(item.op, ast.Add):
+            waiting += [item.right, item.left]
+        elif isinstance(item, ast.Constant) and isinstance(item.value, str):
+            parts.append(item.value)
+        elif isinstance(item, ast.JoinedStr) and all(isinstance(v, ast.Constant) for v in item.values):
+            parts += [str(v.value) for v in item.values]  # f"..." with nothing to fill in
+        else:
+            return None
+    return "".join(parts)
+
+
+def _python_strings(text: str):
+    """(name it is given to or "", value, start, end) of the strings of a Python
+    file, as Python would build them."""
+    tree = ast.parse(text)
+    starts = [0] + [m.end() for m in re.finditer("\n", text)]
+    columns: dict[int, list[int] | None] = {}
+
+    def position(line: int, column: int) -> int:
+        # Python counts a column in bytes of UTF-8.
+        if line not in columns:
+            end = starts[line] if line < len(starts) else len(text)
+            content = text[starts[line - 1]:end]
+            columns[line] = None
+            if not content.isascii():
+                sizes = [0]
+                for char in content:
+                    sizes.append(sizes[-1] + len(char.encode("utf-8", "replace")))
+                columns[line] = sizes
+        sizes = columns[line]
+        return starts[line - 1] + (column if sizes is None else bisect_right(sizes, column) - 1)
+
+    def at(node, name: str, value: str):
+        return name, value, position(node.lineno, node.col_offset), position(node.end_lineno, node.end_col_offset)
+
+    inner: set[int] = set()  # parts of a larger string
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr) or isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            inner.update(id(child) for child in ast.iter_child_nodes(node))
+        given: list[tuple[str, ast.expr]] = []
+        if isinstance(node, ast.Assign):
+            given = [(_name_of(target), node.value) for target in node.targets]
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            given = [(_name_of(node.target), node.value)]
+        elif isinstance(node, ast.Dict):
+            given = [(k.value, v) for k, v in zip(node.keys, node.values)
+                     if isinstance(k, ast.Constant) and isinstance(k.value, str)]
+        elif isinstance(node, ast.keyword) and node.arg:
+            given = [(node.arg, node.value)]
+        elif isinstance(node, ast.arguments):
+            positional = node.posonlyargs + node.args
+            given = [(a.arg, d) for a, d in zip(positional[len(positional) - len(node.defaults):], node.defaults)]
+            given += [(a.arg, d) for a, d in zip(node.kwonlyargs, node.kw_defaults) if d is not None]
+        elif isinstance(node, ast.Call) and _name_of(node.func) in ("getenv", "get") and len(node.args) == 2 \
+                and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            given = [(node.args[0].value, node.args[1])]
+        for name, expression in given:
+            choices = expression.values if isinstance(expression, ast.BoolOp) else [expression]
+            for choice in choices:
+                value = _constant(choice)
+                if name and value is not None:
+                    yield at(choice, name, value)
+        if id(node) not in inner and isinstance(node, (ast.Constant, ast.BinOp, ast.JoinedStr)):
+            value = _constant(node)
+            if value is not None and len(value) >= 8:
+                yield at(node, "", value)
+
+
+def _pattern_strings(text: str, joins: tuple):
+    """The same with patterns, for any other file: quoted texts joined by +, also
+    over lines and in brackets."""
+    named, chain = joins
+    def joined(chain: str) -> str:
+        return "".join(piece[1:-1] for piece in _PIECE.findall(chain))
+
+    for match in named.finditer(text):
+        yield match.group(1), joined(match.group(2)), match.start(2), match.end(2)
+    for match in chain.finditer(text):
+        yield "", joined(match.group()), match.start(), match.end()
+
+
+def _joined_in(path: str, text: str) -> list[Secret]:
+    """Secrets that show only when a string is put together."""
+    try:
+        strings = list(_python_strings(text)) if path.lower().endswith(".py") else list(_pattern_strings(text, _PLUS))
+    except Exception:  # a file that Python cannot read
+        strings = list(_pattern_strings(text, _PLUS_OR_NEXT))
+    env = is_committed_env(path)
+    secrets = []
+    for name, value, start, end in strings:
+        found = [(kind, secret) for _, kind, secret in _found_in("", value)]
+        if name and (secret := _possible(name, value, env)):
+            found.append(("possible secret", secret))
+        for kind, secret in found:
+            if secret in text[start:end]:  # in one piece: masking the value keeps the text around it
+                at, span = text.find(secret, start), None
+            else:
+                at, span = start, (start, end)
+            secrets.append(Secret(kind, path, text.count("\n", 0, at) + 1, secret, span))
+    return secrets
+
+
+def mask_spans(text: str, secrets: list[Secret]) -> str:
+    """`text` with every secret that is put together from parts replaced as a
+    whole. The number of lines stays."""
+    out, done = [], 0
+    for start, end in sorted({s.span for s in secrets if s.span}):
+        if start < done:
+            done = max(done, end)
+            continue
+        out += [text[done:start], f'"{MASK}"', "\n" * text.count("\n", start, end)]
+        done = end
+    out.append(text[done:])
+    return "".join(out)
+
+
 def _found_in(path: str, text: str) -> list[tuple[int, str, str]]:
     """(position, kind, value) of every secret in one file."""
     found: list[tuple[int, str, str]] = []
@@ -155,6 +307,14 @@ def find_secrets(files: dict[str, str]) -> list[Secret]:
     for path, text in files.items():
         starts = [0] + [m.end() for m in re.finditer("\n", text)]
         taken: list[tuple[int, int]] = []
+        for secret in _joined_in(path, text):  # first: they cover more than one part
+            begin, stop = secret.span or (None, None)
+            if begin is None:
+                begin = text.find(secret.value, starts[secret.line - 1])
+                stop = begin + len(secret.value)
+            if not any(begin < end and other < stop for other, end in taken):
+                taken.append((begin, stop))
+                secrets.append(secret)
         for position, kind, value in _found_in(path, text):
             start = text.find(value, position)
             start = position if start < 0 else start

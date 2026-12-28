@@ -41,16 +41,17 @@ LIBRARIES = {"openai": "OpenAI", "anthropic": "Anthropic", "google-genai": "Goog
 class Found:
     libraries: list = field(default_factory=list)  # (name, file)
     services: dict = field(default_factory=dict)  # name: file
-    prompts: list = field(default_factory=list)  # {file, line, name, text or None}
+    prompts: list = field(default_factory=list)  # {file, line, name, text or None, ref}
+    made: set = field(default_factory=set)  # (file, variable, function that returns its value)
     settings: list = field(default_factory=list)  # (setting, value, file, line)
     tools: list = field(default_factory=list)  # {name, file, line, words}
     routes: list = field(default_factory=list)  # {file, line, method, path, inputs, outputs, login, bounded}
     concerns: list = field(default_factory=list)  # (check, file, line)
     seen: set = field(default_factory=set)  # "model call", "max_tokens", "timeout", "rate limit", "length limit", "login"
 
-    def prompt(self, file: str, line: int, name: str, text: str | None) -> None:
+    def prompt(self, file: str, line: int, name: str, text: str | None, ref: str = "") -> None:
         if not any((p["file"], p["line"]) == (file, line) or (text and p["text"] == text) for p in self.prompts):
-            self.prompts.append({"file": file, "line": line, "name": name, "text": text})
+            self.prompts.append({"file": file, "line": line, "name": name, "text": text, "ref": ref})
 
     def setting(self, name: str, value, file: str, line: int) -> None:
         if isinstance(value, bool) or not isinstance(value, (str, int, float)):
@@ -262,9 +263,12 @@ def python_file(file: str, text: str, found: Found, shared: dict, models: dict, 
         built = _text(node, everywhere, inserted)
         if any(_USER_TEXT.match(name) for name in inserted):
             found.concerns.append(("user text joined into the system prompt", file, line))
-        found.prompt(file, line, label, built.strip() if built and built.strip() else None)
+        found.prompt(file, line, label, built.strip() if built and built.strip() else None,
+                     node.id if isinstance(node, ast.Name) else "")
 
     for name, value, line in _assignments(tree):
+        if isinstance(value, ast.Call):
+            found.made.add((file, name, _name(value.func)))
         if _PROMPT_NAME.search(name) and not _USER_NAME.search(name):
             inserted: set = set()
             built = _text(value, everywhere, inserted)
@@ -391,7 +395,8 @@ def script_file(file: str, text: str, found: Found) -> None:
             found.prompt(file, line(match), match.group(1), match.group(2)[1:-1].strip())
     for match in _JS_MESSAGE.finditer(text):
         if not any(p["name"] == match.group(2) for p in found.prompts):  # a variable that is listed already
-            found.prompt(file, line(match), "system message", match.group(1)[1:-1].strip() if match.group(1) else None)
+            found.prompt(file, line(match), "system message", match.group(1)[1:-1].strip() if match.group(1) else None,
+                         match.group(2) or "")
     for match in _JS_ARGUMENT.finditer(text):
         if len(match.group(2)) > MIN_PROMPT:
             found.prompt(file, line(match), match.group(1), match.group(2)[1:-1].strip())
