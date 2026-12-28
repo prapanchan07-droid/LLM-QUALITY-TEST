@@ -313,3 +313,27 @@ def test_a_broken_facts_file_does_not_stop_the_rest(client, repo, github):
     offered = look(client, make_app(repo))
     assert "docs/broken.md" in {d["file"] for d in offered["documents_without_facts"]}
     assert len(offered["facts"]) == 2
+
+
+@pytest.mark.parametrize("name", ["suggestions", "plan"])
+def test_an_unexpected_error_logs_only_its_kind(client, repo, monkeypatch, caplog, name):
+    app_id = make_app(repo)
+    offered = look(client, app_id)
+
+    def fail(*args, **kwargs):
+        raise ValueError(PRIVATE_PHRASE)
+
+    monkeypatch.setattr(api, name, fail)
+    response = client.post(f"/apps/{app_id}/repo-analysis", json={"url": LINK}) if name == "suggestions" \
+        else take(client, app_id, offered, tools=["cancel_booking"])
+    assert response.status_code == 500 and response.json()["detail"] == api.FAILED
+    assert "ValueError" in caplog.text
+    clean(caplog.text + response.text)
+
+
+def test_a_saved_list_that_cannot_be_read_is_not_overwritten(client, repo):
+    app_id = make_app(repo)
+    repo.apps[app_id]["profile"] = {"tools": "my own notes"}
+    response = take(client, app_id, look(client, app_id), tools=["cancel_booking"])
+    assert response.status_code == 422 and "not overwritten" in response.json()["detail"]
+    assert repo.apps[app_id]["profile"] == {"tools": "my own notes"}

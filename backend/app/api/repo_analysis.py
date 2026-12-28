@@ -9,6 +9,7 @@ only what is safe to show.
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -132,9 +133,23 @@ def analyse_repository(  # not async: it blocks, so FastAPI gives it a thread
         return read
     result, keep, left = read
     app = require_app(repo, app_id)
-    offered = suggestions(result, keep["documents"], keep["hidden"], app, repo.list_facts(str(app_id)))
+    facts = repo.list_facts(str(app_id))
+    with _quiet(app_id):
+        offered = suggestions(result, keep["documents"], keep["hidden"], app, facts)
     response.headers["Cache-Control"] = "no-store"
     return {**result, "suggestions": offered, "analyses_left_today": left}
+
+
+@contextmanager
+def _quiet(app_id: UUID):
+    """An unexpected error can hold words of the repository: only its kind is logged."""
+    try:
+        yield
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("repository analysis of app %s failed: %s", app_id, type(exc).__name__)
+        raise HTTPException(500, FAILED) from None
 
 
 def _read(app_id: UUID, url: str, caller: Caller, turns: Turns, transport, token) -> tuple | JSONResponse:
@@ -225,13 +240,14 @@ def take(  # not async, as above
         return read
     result, keep, left = read
     app = require_app(repo, app_id)  # as it is now
-    try:
-        changes = plan(body.model_dump(), result, keep["documents"], keep["hidden"], app,
-                       repo.list_facts(str(app_id)))
-    except Changed as exc:
-        raise HTTPException(409, str(exc)) from None
-    except GeneratorError as exc:
-        raise HTTPException(422, str(exc)) from None
+    facts = repo.list_facts(str(app_id))
+    with _quiet(app_id):
+        try:
+            changes = plan(body.model_dump(), result, keep["documents"], keep["hidden"], app, facts)
+        except Changed as exc:
+            raise HTTPException(409, str(exc)) from None
+        except GeneratorError as exc:
+            raise HTTPException(422, str(exc)) from None
     fields = dict(changes.profile)
     if changes.http:  # checked like a change on the connection screen, before anything is saved
         stored = (app.get("profile") or {}).get("http")

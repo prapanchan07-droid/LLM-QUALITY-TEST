@@ -249,6 +249,9 @@ def plan(picks: dict, found: dict, documents: dict, hidden: set[str], app: dict,
     if questions:
         lists["off_topic_questions"] = [*about.off_topic_questions, *questions]
     for name, entries in lists.items():
+        if (app.get("profile") or {}).get(name) and not getattr(about, name):  # saved, but it cannot be shown
+            raise GeneratorError(f"the saved {name.replace('_', ' ')} cannot be read, so it is not overwritten. "
+                                 "Correct it on the profile screen first")
         if len(entries) > MAX_ENTRIES:
             raise GeneratorError(f"the profile has room for {MAX_ENTRIES} {name.replace('_', ' ')}")
     if lists:
