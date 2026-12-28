@@ -1083,4 +1083,73 @@ export interface ApiClient {
     payload: GenerateSuiteRequest
   ): Promise<GenerateSuiteResponse>;
   getSuiteGeneration(suiteId: string): Promise<SuiteGenerationStatus>;
+  analyseRepository(appId: string, url: string): Promise<RepoAnalysisResponse>;
+}
+
+export interface RepoAnalysisResponse {
+  repository: {
+    owner: string;
+    repo: string;
+    ref: string;
+    commit: string;
+    folder: string;
+  };
+  files: { in_folder: number; read: number };
+  secrets: Array<{ kind: string; file: string; line: number }>;
+  libraries: Array<{ name: string; file: string }>;
+  services: Array<{ name: string; file: string }>;
+  prompts: Array<{
+    file: string;
+    line: number;
+    name: string;
+    characters: number | null;
+    built_in_code: boolean;
+    also: Array<{ file: string; line: number; name: string }>;
+  }>;
+  private_phrases: Array<{ phrase: string; file: string; line: number }>;
+  private_unclear: Array<{ file: string; line: number }>;
+  private_sections: Array<{
+    file: string;
+    line: number;
+    last_line: number | null;
+  }>;
+  settings: Array<{
+    setting: string;
+    value: string | number;
+    file: string;
+    line: number;
+  }>;
+  tools: Array<{
+    name: string;
+    file: string;
+    line: number;
+    changes: boolean;
+    asks_first: boolean;
+  }>;
+  documents: Array<{
+    file: string;
+    bytes: number;
+    not_to_send: string | null;
+  }>;
+  documents_not_listed: number;
+  routes: Array<{
+    file: string;
+    line: number;
+    method: "POST" | "WEBSOCKET" | string;
+    path: string;
+    body_field: string | null;
+    reply_path: string | null;
+  }>;
+  concerns: Array<{
+    check: string;
+    file: string | null;
+    line: number | null;
+  }>;
+  not_read: {
+    complete: boolean;
+    could_not_be_checked: string[];
+    skipped: Array<{ reason: string; files: number; examples: string[] }>;
+  };
+  not_done: string[];
+  analyses_left_today: number;
 }
