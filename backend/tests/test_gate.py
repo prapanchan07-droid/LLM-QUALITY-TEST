@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_adapter_factory, get_repository
-from app.core.comparator import MIN_CASES, MIN_GROUPS
+from app.core.comparator import MIN_CASES, MIN_GROUPS, compare_metric
 from app.core.evaluator import evaluate_run
 from app.core.runner import run_suite
 from app.gate import gate as gate_module
@@ -482,3 +482,59 @@ def test_a_judge_marked_as_not_calibrated_never_blocks():
     metric = {"cases_scored": 100, "groups_scored": 100}
     assert judge_can_block("faithfulness", metric, DEFAULT_POLICY)
     assert not judge_can_block("faithfulness", {**metric, "calibrated": False}, DEFAULT_POLICY)
+
+
+# --- a range that allows no larger drop is not inconclusive (T51)
+
+def compared(before, after, total=40, groups=None):
+    """A real comparison of one gated metric: `before` and `after` of `total` pass."""
+    run = lambda passing: {f"c{i:03}": [i < passing] for i in range(total)}
+    # The first cases share one group; the last, which changes, is alone.
+    keys = {f"c{i:03}": f"g{max(0, i - (total - groups))}" for i in range(total)} if groups else None
+    return compare_metric(run(before), run(after), groups=keys)
+
+
+def test_one_reply_that_got_better_does_not_block():
+    # college_bot, 28 December: non_empty 39/40 then 40/40, about 38 facts or topics.
+    found = compared(39, 40, groups=38)
+    assert found["verdict"] == "inconclusive"  # the comparison says what it did before
+    assert found["delta_ci"][0] == 0 and round(found["delta_ci"][1], 3) == 0.079
+
+    result = evaluate(report({"non_empty": found, "contains": metric()}, cases=40))
+
+    assert (result["verdict"], result["reasons"]) == ("pass", [])
+    # Also when it is the only gated metric of the report.
+    assert evaluate(report({"non_empty": found}, cases=40))["verdict"] == "pass"
+
+
+def test_one_newly_failed_reply_in_40_still_blocks():
+    found = compared(40, 39)
+    assert found["delta_ci"][0] < -0.05
+
+    result = evaluate(report({"non_empty": found, "contains": metric()}, cases=40))
+
+    assert [r["code"] for r in result["reasons"]] == ["inconclusive"]
+    assert "non_empty (40 comparable cases" in result["reasons"][0]["message"]
+
+
+@pytest.mark.parametrize("found", [
+    compared(8, 9, total=9),                  # too few cases
+    compared(39, 40, groups=9),               # too few groups
+    {**compared(39, 40), "cases_scored": 9},  # too few that are not flaky
+    {**compared(39, 40), "groups_scored": 9},
+    {**compared(39, 40), "note": "judged by different models"},
+    {**compared(39, 40), "delta_ci": None},
+], ids=["cases", "groups", "steady cases", "steady groups", "note", "no range"])
+def test_without_enough_to_go_on_a_rise_still_blocks(found):
+    result = evaluate(report({"non_empty": found, "contains": metric()}, cases=40))
+
+    assert [r["code"] for r in result["reasons"]] == ["inconclusive"]
+
+
+def test_the_allowed_drop_is_the_comparisons_min_effect():
+    found = {**compared(39, 40), "delta_ci": [-0.06, 0.08]}
+    wide = report({"non_empty": found}, cases=40)
+    assert evaluate(wide)["verdict"] == "block"
+    assert evaluate({**wide, "min_effect": 0.10})["verdict"] == "pass"
+    exactly = report({"non_empty": {**found, "delta_ci": [-0.05, 0.08]}}, cases=40)
+    assert evaluate(exactly)["verdict"] == "pass"

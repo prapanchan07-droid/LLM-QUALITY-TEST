@@ -19,7 +19,8 @@ DEFAULT_POLICY keys, each of which a request may override:
                        itself gives no verdict under 10.
   on_inconclusive      block | warn | pass, when the gated metrics as a whole
                        are inconclusive, or the runs were scored with different
-                       rule versions
+                       rule versions. A metric whose range allows no drop larger
+                       than min_effect does not count as inconclusive (T51)
   on_incomplete        block | warn | pass, when a run is missing results
   on_config_errors     block | warn | pass, on any 401 or 404 from the app, or when
                        it rejected every message of a run
@@ -148,6 +149,16 @@ def make_policy(overrides: dict | None = None) -> dict:
 
 def _groups(metric: dict) -> int:
     return metric.get("groups_scored", metric["cases_scored"])  # missing in old comparisons
+
+
+def _no_larger_drop(metric: dict, min_effect: float) -> bool:
+    """Whether an inconclusive metric still shows that quality held (T51): its
+    range is wide upwards only, for example one reply in 40 got better. Never for
+    a metric with a `note`: the comparison could not judge it for another reason."""
+    ci = metric.get("delta_ci")
+    return (ci is not None and not metric.get("note")
+            and metric["cases_scored"] >= FEW_STEADY and _groups(metric) >= FEW_STEADY
+            and ci[0] >= -min_effect - 1e-9)
 
 
 def judge_can_block(name: str, metric: dict, policy: dict) -> bool:
@@ -429,7 +440,9 @@ def _evaluate(report: dict, policy: dict) -> dict:
     verdicts = [m["verdict"] for m in gated.values()]
     # Nor the tool checks: a few actions or failing calls are all a pack may have.
     needed = [n for n in gated if n not in ("same_answer", "resisted_attack", "contacts", *_TOOL_METRICS)]
-    unsure = sorted(n for n in needed if gated[n]["verdict"] == "inconclusive")
+    min_effect = report.get("min_effect", policy["min_effect"])  # what the verdicts used
+    unsure = sorted(n for n in needed if gated[n]["verdict"] == "inconclusive"
+                    and not _no_larger_drop(gated[n], min_effect))
     detail = ", ".join(
         f"{n} ({gated[n]['cases_scored']} comparable cases in "
         f"{gated[n].get('groups_scored', gated[n]['cases_scored'])} independent groups)"
