@@ -2501,3 +2501,10 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 ## 2026-12-28, Claude Code, T53 (design: repository analysis and NVIDIA)
 - [REPO_ANALYSIS.md](REPO_ANALYSIS.md) is a design only. Nothing is built, and no code or `.env` changed.
 - Nothing to do yet for Antigravity: T57 and T60 there wait for the user's decisions and for the API.
+
+## 2026-12-28, Claude Code, T54 (download and read a repository safely)
+- `backend/app/repo_analysis/`: `fetch(link)` takes a GitHub link, downloads one commit as an archive and reads it in memory. Nothing is run, installed or written to disk. See [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 2.
+- There is no API, command or screen for it yet: nothing calls it. The fixed checks and secret masking are T55, the endpoint is T56. Nothing to do yet for Antigravity.
+- File contents are returned as they are, secrets included. T55 must mask them before anything is shown, logged, stored or sent.
+- `fetch` blocks: T56 must call it off the event loop. The "one analysis at a time, 10 a day" limits are also T56's.
+- The tests use made-up archives and a fake GitHub. It was also tried by hand on two small public repositories.
