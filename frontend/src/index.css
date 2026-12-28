@@ -767,6 +767,10 @@ th {
     grid-template-columns: 1fr;
   }
 
+  .diff-grid {
+    grid-template-columns: 1fr;
+  }
+
   .controls {
     flex-direction: column;
     align-items: stretch;
@@ -775,4 +779,53 @@ th {
   .compare-controls {
     align-items: stretch;
   }
+}
+
+.repo-url-label {
+  min-width: 0;
+}
+
+@media (min-width: 641px) {
+  .repo-url-label {
+    grid-column: span 2;
+  }
+}
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+  margin-left: 1.5rem;
+}
+
+.diff-box {
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  padding: 0.45rem 0.6rem;
+  background: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.diff-box p {
+  margin: 0.2rem 0 0;
+}
+
+.diff-new {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.take-item {
+  border-bottom: 1px solid #f3f4f6;
+  padding-bottom: 0.45rem;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }

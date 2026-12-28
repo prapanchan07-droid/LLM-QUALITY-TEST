@@ -52,6 +52,8 @@ import {
   ProfileDraftRequest,
   ProfileDraftResponse,
   RepoAnalysisResponse,
+  RepoTakeRequest,
+  RepoTakeResponse,
   Run,
   RunReport,
   RunResult,
@@ -821,6 +823,21 @@ export function createHttpApiClient(
         {
           method: "POST",
           body: JSON.stringify({ url }),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    takeRepoFindings(
+      appId: string,
+      payload: RepoTakeRequest
+    ): Promise<RepoTakeResponse> {
+      return requestJson<RepoTakeResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/repo-analysis/take`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
         },
         SLOW_REQUEST_TIMEOUT_MS
       );
@@ -1643,6 +1660,77 @@ export function createMockApiClient(): ApiClient {
           "Does not send repository code to any AI model.",
         ],
         analyses_left_today: 9,
+        suggestions: {
+          link: "https://github.com/example-org/demo-chatbot/tree/0123456789abcdef0123456789abcdef01234567/bot",
+          facts: [
+            {
+              key: "fact-1",
+              file: "facts.md",
+              question: "What is your return policy?",
+              answer: "Returns accepted within 30 days.",
+              required: ["30 days"],
+              language: "en",
+              status: "new",
+              current: null,
+            },
+          ],
+          off_topic_questions: [],
+          documents_without_facts: [],
+          tools: [
+            {
+              name: "cancel_booking",
+              changes: true,
+              asks_first: false,
+              in_profile: false,
+            },
+          ],
+          connection: {
+            current: {
+              message_field: "message",
+              reply_path: "reply",
+              own_template: false,
+            },
+            choices: [
+              {
+                key: "route-chat",
+                method: "POST",
+                path: "/chat",
+                file: "main.py",
+                line: 120,
+                message_field: "message",
+                reply_path: "reply",
+              },
+            ],
+          },
+        },
+      };
+    },
+    async takeRepoFindings(
+      _appId: string,
+      payload: RepoTakeRequest
+    ): Promise<RepoTakeResponse> {
+      return {
+        saved: {
+          facts_added: payload.facts?.length ?? 0,
+          facts_replaced: 0,
+          tools_added: payload.tools ?? [],
+          off_topic_questions_added: payload.off_topic_questions?.length ?? 0,
+          connection: null,
+        },
+        agent_pack:
+          payload.agent_pack && payload.agent_pack.length > 0
+            ? {
+                name: "Draft agent pack",
+                actions: payload.agent_pack,
+                cases: [
+                  {
+                    message: `EDIT THIS: test ${payload.agent_pack[0]}`,
+                    tools: [{ name: payload.agent_pack[0] }],
+                  },
+                ],
+              }
+            : null,
+        analyses_left_today: 8,
       };
     },
     async getRunReport(runId: string): Promise<RunReport> {

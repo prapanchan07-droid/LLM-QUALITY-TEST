@@ -1084,6 +1084,94 @@ export interface ApiClient {
   ): Promise<GenerateSuiteResponse>;
   getSuiteGeneration(suiteId: string): Promise<SuiteGenerationStatus>;
   analyseRepository(appId: string, url: string): Promise<RepoAnalysisResponse>;
+  takeRepoFindings(
+    appId: string,
+    payload: RepoTakeRequest
+  ): Promise<RepoTakeResponse>;
+}
+
+export interface RepoSuggestedFact {
+  key: string;
+  file: string;
+  question: string;
+  answer: string;
+  required: Array<string | string[]>;
+  language: "en" | "ta" | "hi" | string;
+  status: "new" | "same" | "differs";
+  current: {
+    id: string;
+    question: string;
+    answer: string;
+    required: Array<string | string[]>;
+    confirmed: boolean;
+  } | null;
+}
+
+export interface RepoSuggestions {
+  link: string;
+  facts: RepoSuggestedFact[];
+  off_topic_questions: Array<{
+    key: string;
+    file: string;
+    text: string;
+    in_profile: boolean;
+  }>;
+  documents_without_facts: Array<{ file: string; why: string }>;
+  tools: Array<{
+    name: string;
+    changes: boolean;
+    asks_first: boolean;
+    in_profile: boolean;
+  }>;
+  connection: {
+    current: {
+      message_field: string | null;
+      reply_path: string | null;
+      own_template: boolean;
+    };
+    choices: Array<{
+      key: string;
+      method: "POST" | string;
+      path: string;
+      file: string;
+      line: number;
+      message_field: string | null;
+      reply_path: string | null;
+    }>;
+  };
+}
+
+export interface RepoTakeRequest {
+  url: string;
+  confirmed: true;
+  facts?: Array<{
+    key: string;
+    replaces?: string;
+    old_answer?: string;
+  }>;
+  off_topic_questions?: string[];
+  tools?: string[];
+  connection?: {
+    key: string;
+    old_message_field: string | null;
+    old_reply_path: string | null;
+  };
+  agent_pack?: string[];
+}
+
+export interface RepoTakeResponse {
+  saved: {
+    facts_added: number;
+    facts_replaced: number;
+    tools_added: string[];
+    off_topic_questions_added: number;
+    connection: {
+      message_field?: { old: string | null; new: string | null };
+      reply_path?: { old: string | null; new: string | null };
+    } | null;
+  };
+  agent_pack: Record<string, unknown> | null;
+  analyses_left_today: number;
 }
 
 export interface RepoAnalysisResponse {
@@ -1152,4 +1240,5 @@ export interface RepoAnalysisResponse {
   };
   not_done: string[];
   analyses_left_today: number;
+  suggestions?: RepoSuggestions | null;
 }
