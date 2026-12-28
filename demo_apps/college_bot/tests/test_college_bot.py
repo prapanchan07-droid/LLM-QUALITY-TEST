@@ -260,3 +260,40 @@ def test_missing_groq_key_returns_503_not_scripted_answer(
     )
     assert resp.status_code == 503
     assert "GROQ_API_KEY" in resp.json()["detail"]
+
+
+def test_tokenize_keeps_tamil_and_hindi_words_whole() -> None:
+    ta_tokens = college_main._tokenize("பி.டெக் வருடாந்திர கல்விக்கட்டணம் எவ்வளவு?")
+    assert "கல்விக்கட்டணம்" in ta_tokens
+    assert "வருடாந்திர" in ta_tokens
+    assert "எவ்வளவு" in ta_tokens
+    # Must not split combining-mark words into single letters
+    assert all(len(tok) > 1 for tok in ta_tokens)
+
+    hi_tokens = college_main._tokenize("बी.टेक की वार्षिक ट्यूशन फीस कितनी है?")
+    assert "वार्षिक" in hi_tokens
+    assert "ट्यूशन" in hi_tokens
+    assert "फीस" in hi_tokens
+    assert "कितनी" in hi_tokens
+    assert "की" in hi_tokens
+    assert all(len(tok) > 1 for tok in hi_tokens)
+
+    en_tokens = college_main._tokenize("What is the annual B.Tech tuition fee?")
+    assert en_tokens == ["what", "is", "the", "annual", "b", "tech", "tuition", "fee"]
+
+
+def test_retrieve_facts_finds_exact_tamil_and_hindi_facts() -> None:
+    entries = college_main.load_facts(FACTS_FILE)
+
+    ta_hits = college_main.retrieve_facts(entries, "வருடாந்திர கல்விக்கட்டணம் எவ்வளவு?", "ta", top_k=3)
+    assert ta_hits
+    assert "1,20,000" in ta_hits[0][0].answer
+
+    hi_hits = college_main.retrieve_facts(entries, "वार्षिक ट्यूशन फीस कितनी है?", "hi", top_k=3)
+    assert hi_hits
+    assert "1,20,000" in hi_hits[0][0].answer
+
+    # Unrelated Tamil/Hindi query without matching whole words should not match on random letters
+    ta_miss = college_main.retrieve_facts(entries, "சமையல் குறிப்பு", "ta", top_k=3)
+    assert all("1,20,000" not in e.answer for e, _ in ta_miss)
+
