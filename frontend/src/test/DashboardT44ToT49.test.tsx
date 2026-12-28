@@ -105,9 +105,9 @@ describe("T44–T49 dashboard features", () => {
 
     await user.selectOptions(providerSelect, "claude");
     const consentLabel = screen.getByTestId("claude-consent-label");
-    expect(consentLabel).toHaveTextContent(/Claude/i);
-    expect(consentLabel).toHaveTextContent(/paid/i);
-    expect(consentLabel).toHaveTextContent(/reported only/i);
+    expect(consentLabel).toHaveTextContent(
+      "My replies are synthetic or public and may be sent to Claude (paid, Anthropic). With the default model, Claude Haiku 5.5, a drop in faithfulness can block a release; correctness is reported only."
+    );
 
     const evalBtn = screen.getByRole("button", { name: "Evaluate" });
     expect(evalBtn).toBeDisabled();
