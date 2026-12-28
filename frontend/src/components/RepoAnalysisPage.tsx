@@ -7,6 +7,7 @@ import {
   formatApiError,
 } from "../api";
 import { formatLocalTime, pickDefaultAppId } from "../utils/format";
+import { RepoTakePanel } from "./RepoTakePanel";
 
 interface RepoAnalysisPageProps {
   client: ApiClient;
@@ -73,13 +74,12 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
     return () => window.clearInterval(timer);
   }, [analyzing]);
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  async function runAnalysis(targetUrl: string) {
     if (analyzing) return;
     setError(null);
     setRetryAt(null);
 
-    const trimmedUrl = url.trim();
+    const trimmedUrl = targetUrl.trim();
     if (!appId) {
       setError("Choose an app first.");
       return;
@@ -102,6 +102,11 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
     } finally {
       setAnalyzing(false);
     }
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    await runAnalysis(url);
   }
 
   const safeRepoHref = result
@@ -148,7 +153,7 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
             </select>
           </label>
 
-          <label className="control-label" style={{ gridColumn: "span 2" }}>
+          <label className="control-label repo-url-label">
             <span>Public GitHub URL</span>
             <input
               type="text"
@@ -552,7 +557,7 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
           </div>
 
           <div className="compare-section" data-testid="repo-libraries-section">
-            <h3>Libraries used ({result.libraries.length})</h3>
+            <h3>Libraries used (recognised only) ({result.libraries.length})</h3>
             {result.libraries.length === 0 ? (
               <p className="muted small-note">No libraries found.</p>
             ) : (
@@ -566,6 +571,33 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
               </ul>
             )}
           </div>
+
+          {(result.private_phrases.length > 0 ||
+            result.private_unclear.length > 0) &&
+            !result.suggestions && (
+              <div
+                className="warnings-box"
+                role="note"
+                data-testid="repo-private-reminder"
+              >
+                <strong>Private phrases are never taken over.</strong> Type the
+                private texts on the <strong>Profile</strong> screen, or no
+                suite checks them.
+              </div>
+            )}
+
+          {result.suggestions && (
+            <RepoTakePanel
+              client={client}
+              appId={appId}
+              suggestions={result.suggestions}
+              hasPrivateItems={
+                result.private_phrases.length > 0 ||
+                result.private_unclear.length > 0
+              }
+              onRerunAnalysis={() => runAnalysis(url)}
+            />
+          )}
 
           {/* 3. ALWAYS SHOW WHAT WAS NOT READ AND WHAT IS NOT CHECKED */}
           <div
