@@ -90,3 +90,4 @@ Status values: todo, in progress, review, done.
 | T48 | review | Claude Code | t48-streamed-replies | 2026-12-27 |
 | T49 | review | Claude Code | t49-import-records | 2026-12-27 |
 | T44b | review | Antigravity | t44-dashboard-81-to-86 | 2026-12-27 |
+| T51 | review | Claude Code | t45-gate-false-block | 2026-12-28 |

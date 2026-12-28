@@ -2483,3 +2483,9 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - The gate on main (T45) already does what the rule says; no default changed.
 - PR #24 waits for the user's approval to merge.
 
+## 2026-12-28, Claude Code, T51 (gate: a release was blocked because one reply got better)
+- Merged today on the user's approval: PR #24 (judge calibration) and PR #80 (college_bot search).
+- The gate no longer counts a metric as inconclusive if its range allows no drop larger than `min_effect`, with at least 10 steady cases in 10 groups and no `note`. See [API.md](API.md#a-range-that-allows-no-larger-drop-t51).
+- Reply shapes are unchanged: the comparison still says `inconclusive` for such a metric while the gate passes. No dashboard change is needed.
+- The gate was run again on the stored comparison of today's two college_bot runs: it passes (it blocked before), with the same warnings. Nothing was sent to the bot or to an AI.
+- The simulated block rates in the README and API.md were measured before this change and were not measured again. The change can only lower them.
