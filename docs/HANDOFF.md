@@ -2454,3 +2454,9 @@ How to run / test: `pytest tests/test_imports.py` in `backend/`. No new environm
 - `calibrate_judge.py` has `--judge claude`, `--model`, `--set dev|test` and `--env-file`. Gemini's command, progress file and cache entries are as before. See [JUDGE_CALIBRATION.md](JUDGE_CALIBRATION.md).
 - **Claude has not been run on the calibration data.** Tested with fake replies only.
 - The Gemini run of 28 December goes from the older checkout in `qe-ci`. Its results have to be added on top of this branch.
+
+## 2026-12-28, Claude Code, T11 calibration finished
+- Gemini: dev kappa 0.67, test kappa 0.62 (0.46 to 0.78), 30 of 30 repeats the same. 54 of 400 requests. Numbers in [JUDGE_CALIBRATION.md](JUDGE_CALIBRATION.md).
+- The gate on main (T45) already does what the rule says; no default changed.
+- PR #24 waits for the user's approval to merge.
+

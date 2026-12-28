@@ -1,6 +1,6 @@
 # Judge calibration (T11)
 
-**Status (2026-12-28):** Claude Haiku 5.5 is measured on the dev and test sets and Claude Sonnet 5.6 on the dev set, see Results. Gemini's numbers are not written here yet.
+**Status (2026-12-28):** Gemini, the default judge, scores **kappa 0.62 (0.46 to 0.78)** on the test set, so it meets the 0.6 target. Claude Haiku 5.5 and Sonnet 5.6 results are under Results too.
 
 ## Question
 How well does our faithfulness judge agree with people? Target: Cohen's kappa of at least 0.6 on held-out data (NFR-3).
@@ -53,7 +53,29 @@ python scripts/calibrate_judge.py --judge claude --model claude-haiku-5-5 --repo
 ## Results
 
 ### Gemini (`gemini-3.6-flash`)
-Added here when its 30 repeat judgements are finished.
+Test set, prompt `judge-1`. **Kappa 0.62 (0.46 to 0.78).** All 90 answers judged (2026-12-26).
+
+| Set | Answers | Kappa (95%) | Accuracy | Precision | Recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 90 | 0.62 (0.46 to 0.78) | 0.81 | 0.85 | 0.76 | 0.80 | 34 | 6 | 11 | 39 |
+| QA | 30 | 0.47 (0.13 to 0.74) | 0.73 | 0.77 | 0.67 | 0.71 | 10 | 3 | 5 | 12 |
+| Summary | 30 | 0.53 (0.21 to 0.80) | 0.77 | 0.83 | 0.67 | 0.74 | 10 | 2 | 5 | 13 |
+| Data2txt | 30 | 0.87 (0.66 to 1.00) | 0.93 | 0.93 | 0.93 | 0.93 | 14 | 1 | 1 | 14 |
+
+Judge against itself: 100% equal verdicts on 30 answers, kappa 1.00 (1.00 to 1.00). The 30 repeats were judged on 2026-12-26 and 28.
+
+Dev set (2026-12-25), all 60 answers judged:
+
+| Set | Answers | Kappa (95%) | Accuracy | Precision | Recall | F1 | TP | FP | FN | TN |
+|---|---|---|---|---|---|---|---|---|---|---|
+| All | 60 | 0.67 (0.46 to 0.83) | 0.83 | 0.81 | 0.87 | 0.84 | 26 | 6 | 4 | 24 |
+| QA | 20 | 0.70 (0.35 to 1.00) | 0.85 | 0.82 | 0.90 | 0.86 | 9 | 2 | 1 | 8 |
+| Summary | 20 | 0.50 (0.10 to 0.80) | 0.75 | 0.78 | 0.70 | 0.74 | 7 | 2 | 3 | 8 |
+| Data2txt | 20 | 0.80 (0.50 to 1.00) | 0.90 | 0.83 | 1.00 | 0.91 | 10 | 2 | 0 | 8 |
+
+- False alarms (a supported answer failed): 6 of 45 on test, 6 of 30 on dev. Misses (an unsupported answer passed): 11 of 45 and 4 of 30.
+- 54 requests of the 400 allowed, on Gemini's free tier.
+- **The rule agreed before the test (faithfulness may block only at a test kappa of at least 0.6): met.** The lower end of the interval, 0.46, is also above 0.4.
 
 ### Claude Haiku 5.5 (`claude-haiku-5-5`)
 Test set, run once on 2026-12-28, prompt `judge-1`. **Kappa 0.62 (0.45 to 0.78).** All 90 answers judged.
@@ -124,7 +146,7 @@ With 60 test answers the lower end would sit exactly on the 0.4 limit proposed b
 
 | Version | Judge | Dev kappa | Test kappa |
 |---|---|---|---|
-| `judge-1` (T05, unchanged) | `gemini-3.6-flash` | to be added | to be added |
+| `judge-1` (T05, unchanged) | `gemini-3.6-flash` | 0.67 | 0.62 |
 | `judge-1` | `claude-haiku-5-5` | 0.63 | 0.62 |
 | `judge-1` | `claude-sonnet-5-6` | 0.47 | not run |
 
@@ -136,15 +158,7 @@ With 60 test answers the lower end would sit exactly on the 0.4 limit proposed b
 - News, web passages and business records may not transfer to other apps. A small labelled set from the app itself would be needed to know.
 - The human labels are not perfect either, which limits the kappa any judge can reach.
 
-## Proposed gate rule
-A proposal for a person to decide (Q12 in `docs/QUESTIONS.md`). The default policy is unchanged.
-
-A judge metric may block only when both hold:
-1. **The judge is calibrated for that metric:** on held-out human labels, with the same model and prompt version, kappa is at least 0.6 and the lower end of its 95% interval is at least 0.4.
-2. **There is enough evidence:** at least 30 judged groups in both runs (today: 10 judged cases).
-
-Otherwise it is reported and does not block. A new judge model or prompt loses its calibration.
+## Gate rule
+Agreed before any test result (`docs/DECISIONS.md`, 2026-12-25): faithfulness may block only if test kappa is at least 0.6; correctness only reports, because this calibration does not measure it. The gate does this (`app/gate/gate.py`, T45): a faithfulness regression blocks only if the judge is in `CALIBRATED` (today `gemini-3.6-flash` only), with at least 10 judged cases about at least 30 facts or topics. Gemini's test kappa of 0.62 meets the rule, so the default needs no change. A new judge model or prompt loses its calibration.
 
 Why 30 groups: judge mistakes shrink the difference that can be seen. If the judge finds 80% of hallucinations and wrongly flags 20% of clean answers, a real drop of 10 points looks like 6 (10 x (0.8 - 0.2)), so more evidence is needed than for a rule check.
-
-Consequences today: faithfulness would be reported only until the test set is measured, and correctness until it has labelled data.
