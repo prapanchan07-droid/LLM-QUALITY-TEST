@@ -73,6 +73,15 @@ _NOT_A_VALUE_NAME = re.compile(r"_(header|name|env|env_var|var|variable|field|ur
                                r"type|label|hint|pattern|regex|len|length|limit|column|param|params|expiry|ttl)$|"
                                r"(sort|cache|primary|foreign|partition|unique|dict|map|group|lookup|index|public|"
                                r"idempotency)_key")
+# The name under which something is kept, such as a browser's storage key, and a
+# value made of words joined by . or :, such as "shop.chatHistory". All three
+# must hold: the name says where something is kept, it does not speak of a secret,
+# an API or signing, and the value is such a name. A key of a known form is found
+# by its form, whatever it is called.
+_STORAGE_NAME = re.compile(r"(storage|cache|cookie|session)\w*_key$")
+_GUARDED_NAME = re.compile(r"secret|passw|token|private|api|auth|encrypt|sign|master|access|account|client")
+_WORD = r"(?:[a-z]+(?:[A-Z][a-z]+)*\d{0,2}|[A-Z][a-z]+(?:[A-Z][a-z]+)*\d{0,2}|[A-Z]{2,12}|v?\d{1,2})"
+_STORAGE_VALUE = re.compile(rf"{_WORD}(?:[_-]{_WORD})*(?:[.:]{_WORD}(?:[_-]{_WORD})*)+")
 _PLACEHOLDER = re.compile(r"^[<\[{$*]|^%\w+%$|\$\{|\{\{|your|xxxx|placeholder|example|change[_-]?me|replace|\.\.\.|\*\*\*", re.I)
 _DULL = {"password", "passwd", "pass", "secret", "postgres", "root", "admin", "user", "test", "redis", "guest", "token",
          "apikey", "api_key", "none", "null", "true", "false"}
@@ -106,6 +115,8 @@ def _possible(name: str, value: str, env: bool) -> str | None:
         return None
     if env:
         return value
+    if _STORAGE_NAME.search(snake) and not _GUARDED_NAME.search(snake) and _STORAGE_VALUE.fullmatch(value):
+        return None
     if re.fullmatch(r"[A-Z0-9]*_[A-Z0-9_]*", value):  # the name of an environment variable
         return None
     if _PASSWORD_NAME.search(snake):

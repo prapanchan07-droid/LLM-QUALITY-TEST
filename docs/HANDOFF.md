@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-28, Claude Code, T61 (what the checks got wrong on a real repository)
+Fixed after a read-only run on a public repository of the user's:
+- The name of a storage place (a `…storage_key`, `…cache_key` or `…session_key` with a dotted name as its value) is no longer a possible secret. A random value, a known key form, or a name that speaks of a secret, API or signing is still reported.
+- A secret in a test file is still reported, listed last, with `", in a test file"` after `kind` and `test_file: true`.
+- Route paths carry the prefixes of their routers, also from another file.
+- New concern: `no login on the route {METHOD} {path}: not found`, for uploads, websockets and other routes that take something. Sign-in, token, webhook, health and password routes are left out.
+- ElevenLabs, Sarvam and Serper are listed under `services`.
+- A prompt that is only placeholders has no length: `built_in_code: true`.
+
+**For Antigravity (small):** nothing breaks. `secrets[].test_file` is new, if you want to set those apart; `kind` already says it.
+
 ## 2026-12-28 23:25, Antigravity, T58b (taking repository findings over UI)
 
 Done:
@@ -2588,7 +2599,8 @@ The reply (`?` means the field can be `null`; `line` numbers start at 1; `file` 
   repository: { owner: string, repo: string, ref: string, commit: string,  // 40 hex characters
                 folder: string },                  // "" for the whole repository
   files: { in_folder: number, read: number },
-  secrets: { kind: string, file: string, line: number }[],   // never the value
+  secrets: { kind: string, file: string, line: number,
+             test_file: boolean }[],               // never the value; test files last (T61)
   libraries: { name: string, file: string }[],
   services: { name: string, file: string }[],               // AI and data services used
   prompts: { file: string, line: number, name: string,
