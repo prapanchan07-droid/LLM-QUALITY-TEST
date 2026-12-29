@@ -175,6 +175,11 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
           >
             {analyzing ? "Analyzing…" : "Analyze repository"}
           </button>
+          {!appId && (
+            <span className="muted small-note">
+              Add or select an app first.
+            </span>
+          )}
           <span className="muted small-note">
             Every finding is a lead for you to check, not a verdict. An empty
             list means nothing was found, not that nothing is there.

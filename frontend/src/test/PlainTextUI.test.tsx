@@ -1,10 +1,12 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import App from "../App";
 import { ApiClient, AppConnectionSettings, createMockApiClient } from "../api";
 import { AppsPage } from "../components/AppsPage";
 import { RunDetailPage } from "../components/RunDetailPage";
 import { ReportPage } from "../components/ReportPage";
+import { RunsPage } from "../components/RunsPage";
 
 describe("Plain text UI (no raw JSON)", () => {
   it("shows RunDetail debug and connection settings as plain sections", async () => {
@@ -161,5 +163,114 @@ describe("Plain text UI (no raw JSON)", () => {
       temperature: 0.2,
       messages: nestedMessages,
     });
+  });
+
+  it("keeps null fields as null and non-text model untouched when saving Connection settings", async () => {
+    const user = userEvent.setup();
+    const nonTextModel = { name: "custom-model", version: 2 };
+    const initialConn: AppConnectionSettings = {
+      body: {
+        model: nonTextModel,
+        stop: null,
+        max_tokens: 256,
+        message: "{{question}}",
+      },
+      request: { message: "message", language: "language" },
+      response: { reply: "reply", debug: "debug" },
+      key_header: "Authorization",
+      key_prefix: "Bearer",
+      headers: {},
+      max_parallel: 4,
+      requests_per_minute: null,
+      timeout_s: 30,
+      key_is_set: true,
+      daily_limit: 100,
+      sent_today: 0,
+      left_today: 100,
+    };
+
+    const updateAppConnection = vi.fn().mockResolvedValue(initialConn);
+    const client = {
+      listApps: vi.fn().mockResolvedValue([
+        { id: "app-nulls", name: "Null Bot", created_at: "2026-12-01T00:00:00Z" },
+      ]),
+      getAppConnection: vi.fn().mockResolvedValue(initialConn),
+      updateAppConnection,
+      testAppConnection: vi.fn().mockResolvedValue({
+        ok: true,
+        problem: null,
+        message: "OK",
+        http_status: 200,
+        latency_ms: 50,
+        reply: "ok",
+        fields: [],
+        answer: null,
+      }),
+    } as unknown as ApiClient;
+
+    render(<AppsPage client={client} operator />);
+    await user.click(await screen.findByRole("button", { name: "Connection settings" }));
+
+    expect(await screen.findByTestId("nested-body-preserved-note")).toHaveTextContent(
+      "model"
+    );
+    const maxTokensInput = screen.getByLabelText("Request max tokens");
+    await user.clear(maxTokensInput);
+    await user.type(maxTokensInput, "512");
+
+    await user.click(screen.getByRole("button", { name: "Save and test" }));
+    await waitFor(() => {
+      expect(updateAppConnection).toHaveBeenCalledTimes(1);
+    });
+    expect(updateAppConnection.mock.calls[0][1].body).toEqual({
+      model: nonTextModel,
+      stop: null,
+      max_tokens: 512,
+      message: "{{question}}",
+    });
+  });
+
+  it("keeps Repo analysis edits when switching tabs without using browser storage", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    render(<App client={base} mockMode />);
+
+    await user.click(screen.getByRole("button", { name: "Repo analysis" }));
+    const urlInput = await screen.findByLabelText("GitHub repository URL");
+    await user.type(urlInput, "https://github.com/example/my-bot");
+
+    await user.click(screen.getByRole("button", { name: "Runs" }));
+    await user.click(screen.getByRole("button", { name: "Repo analysis" }));
+
+    expect(screen.getByLabelText("GitHub repository URL")).toHaveValue(
+      "https://github.com/example/my-bot"
+    );
+  });
+
+  it("shows a fallback message for failed runs with no error and explains disabled Start run", async () => {
+    const base = createMockApiClient();
+    vi.spyOn(base, "listRuns").mockResolvedValue([
+      {
+        id: "run-failed-empty",
+        status: "failed",
+        app_version_id: "ver-1",
+        suite_id: "suite-1",
+        model: "mock",
+        created_at: "2026-12-29T00:00:00Z",
+        counts: { results: 0, errors: 1 },
+        error: null,
+      },
+    ]);
+    vi.spyOn(base, "listAppVersions").mockResolvedValue([]);
+    vi.spyOn(base, "listAppSuites").mockResolvedValue([]);
+
+    render(<RunsPage client={base} onSelectRun={() => {}} />);
+
+    expect(await screen.findByTestId("run-error-run-failed-empty")).toHaveTextContent(
+      "No error message recorded."
+    );
+    expect(
+      await screen.findByText("Create a version and make a suite first.")
+    ).toBeInTheDocument();
   });
 });

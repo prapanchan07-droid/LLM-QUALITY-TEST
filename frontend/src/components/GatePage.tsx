@@ -540,6 +540,11 @@ export function GatePage({ client }: GatePageProps) {
             >
               {running ? "Running gate…" : "Run gate"}
             </button>
+            {!running && (!baselineId || !candidateId) && (
+              <span className="muted small-note">
+                Select a baseline and candidate run from the same suite.
+              </span>
+            )}
           </div>
 
           <details

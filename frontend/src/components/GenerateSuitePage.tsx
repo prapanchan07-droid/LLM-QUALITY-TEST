@@ -532,7 +532,7 @@ export function GenerateSuitePage({
           </div>
         )}
 
-        <div>
+        <div className="controls">
           <button
             type="submit"
             className="btn-primary"
@@ -540,6 +540,11 @@ export function GenerateSuitePage({
           >
             {submitting || isPolling ? "Generating…" : "Generate suite"}
           </button>
+          {!appId && (
+            <span className="muted small-note">
+              Create or choose an app first.
+            </span>
+          )}
         </div>
       </form>
 
@@ -720,7 +725,7 @@ export function GenerateSuitePage({
             />
           </div>
 
-          <div>
+          <div className="controls">
             <button
               type="submit"
               className="btn-primary"
@@ -728,6 +733,11 @@ export function GenerateSuitePage({
             >
               {agentSubmitting ? "Creating…" : "Create agent suite"}
             </button>
+            {!appId && (
+              <span className="muted small-note">
+                Create or choose an app first.
+              </span>
+            )}
           </div>
         </form>
       </div>
@@ -828,7 +838,7 @@ export function GenerateSuitePage({
               }}
             />
           </div>
-          <div>
+          <div className="controls">
             <button
               type="submit"
               className="btn-primary"
@@ -836,6 +846,11 @@ export function GenerateSuitePage({
             >
               {convSubmitting ? "Creating…" : "Create conversation suite"}
             </button>
+            {!appId && (
+              <span className="muted small-note">
+                Create or choose an app first.
+              </span>
+            )}
           </div>
         </form>
       </div>

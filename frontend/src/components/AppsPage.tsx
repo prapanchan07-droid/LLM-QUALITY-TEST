@@ -20,7 +20,11 @@ const NON_OPERATOR_MAX_DAILY_LIMIT = 2000;
 type PresetKey = "simple" | "openai" | "x-api-key";
 
 type HeaderRow = { name: string; value: string };
-type ExtraBodyRow = { name: string; value: string; kind: "string" | "number" | "boolean" };
+type ExtraBodyRow = {
+  name: string;
+  value: string;
+  kind: "string" | "number" | "boolean" | "null";
+};
 
 function parseBodyIntoFields(body: Record<string, unknown> | null): {
   questionField: string;
@@ -56,7 +60,24 @@ function parseBodyIntoFields(body: Record<string, unknown> | null): {
   const nestedKeys: string[] = [];
 
   for (const [k, v] of Object.entries(body)) {
-    if (k === "model" || k === "max_tokens" || k === "stream") continue;
+    if (k === "model") {
+      if (typeof v !== "string") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
+    if (k === "max_tokens") {
+      if (typeof v !== "number") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
+    if (k === "stream") {
+      if (typeof v !== "boolean") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
     if (v === "{{question}}" && !questionField) {
       questionField = k;
       continue;
@@ -69,12 +90,14 @@ function parseBodyIntoFields(body: Record<string, unknown> | null): {
       nestedKeys.push(k);
       continue;
     }
-    if (typeof v === "number") {
+    if (v === null) {
+      extraRows.push({ name: k, value: "", kind: "null" });
+    } else if (typeof v === "number") {
       extraRows.push({ name: k, value: String(v), kind: "number" });
     } else if (typeof v === "boolean") {
       extraRows.push({ name: k, value: String(v), kind: "boolean" });
     } else {
-      extraRows.push({ name: k, value: v == null ? "" : String(v), kind: "string" });
+      extraRows.push({ name: k, value: String(v), kind: "string" });
     }
   }
 
@@ -82,12 +105,18 @@ function parseBodyIntoFields(body: Record<string, unknown> | null): {
     questionField,
     languageField,
     modelValue: typeof body.model === "string" ? body.model : "",
-    hasModel: Object.prototype.hasOwnProperty.call(body, "model"),
+    hasModel:
+      Object.prototype.hasOwnProperty.call(body, "model") &&
+      typeof body.model === "string",
     maxTokensValue:
       typeof body.max_tokens === "number" ? String(body.max_tokens) : "",
-    hasMaxTokens: Object.prototype.hasOwnProperty.call(body, "max_tokens"),
+    hasMaxTokens:
+      Object.prototype.hasOwnProperty.call(body, "max_tokens") &&
+      typeof body.max_tokens === "number",
     streamValue: Boolean(body.stream),
-    hasStream: Object.prototype.hasOwnProperty.call(body, "stream"),
+    hasStream:
+      Object.prototype.hasOwnProperty.call(body, "stream") &&
+      typeof body.stream === "boolean",
     extraRows,
     nestedKeys,
     original: body,
@@ -142,7 +171,9 @@ function buildBodyFromFields(state: {
   if (lField) next[lField] = "{{language}}";
   for (const row of cleanExtras) {
     const name = row.name.trim();
-    if (row.kind === "number") {
+    if (row.kind === "null") {
+      next[name] = null;
+    } else if (row.kind === "number") {
       const n = Number(row.value);
       next[name] = row.value.trim() && !Number.isNaN(n) ? n : row.value;
     } else if (row.kind === "boolean") {
@@ -934,6 +965,15 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                     Remove key
                   </button>
                 </div>
+                {!keyWorking && (!chatbotKey.trim() || !settings.key_is_set) && (
+                  <p className="muted small-note" style={{ margin: "0.35rem 0 0" }}>
+                    {!chatbotKey.trim()
+                      ? "Type a key above to enable Save key."
+                      : ""}
+                    {!chatbotKey.trim() && !settings.key_is_set ? " " : ""}
+                    {!settings.key_is_set ? "No key is saved yet to remove." : ""}
+                  </p>
+                )}
                 {keyError && (
                   <div
                     className="state-box state-error"
@@ -1344,12 +1384,16 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                           <input
                             type="text"
                             aria-label={`Extra field value ${idx + 1}`}
-                            placeholder="Value"
+                            placeholder={row.kind === "null" ? "null (not set)" : "Value"}
                             value={row.value}
                             onChange={(e) => {
                               const val = e.target.value;
                               setExtraBodyRows((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, value: val } : r))
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? { ...r, value: val, kind: r.kind === "null" ? "string" : r.kind }
+                                    : r
+                                )
                               );
                               setDirty(true);
                             }}

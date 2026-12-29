@@ -281,6 +281,9 @@ function FactRow({
           >
             Add value
           </button>
+          {!busy && !quickValue.trim() && (
+            <span className="muted small-note">Enter a value first.</span>
+          )}
         </div>
       )}
     </div>
@@ -999,6 +1002,11 @@ export function ProfilePage({
                   >
                     Add secret phrase
                   </button>
+                  {!savingAbout && !newSecretPhrase.trim() && (
+                    <span className="muted small-note">
+                      Type a phrase first.
+                    </span>
+                  )}
                 </div>
               </div>
               <form className="gen-form" onSubmit={handleSaveAbout}>
