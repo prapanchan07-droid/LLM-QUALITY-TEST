@@ -9,6 +9,8 @@ import {
 } from "../api";
 import {
   AI_STEP_POLL_MS,
+  MAX_POLL_ERRORS,
+  MAX_TOPICS,
   RepoAiStepPanel,
 } from "../components/RepoAiStepPanel";
 
@@ -338,5 +340,382 @@ describe("T60: RepoAiStepPanel (AI step screen)", () => {
     expect(await screen.findByTestId("ai-send-error")).toHaveTextContent(
       "Texts changed since preview. Preview again."
     );
+  });
+
+  it("merges about lists with existing profile, enforces limits, saves off_topic only when ticked, and shows current vs suggested side by side", async () => {
+    vi.useFakeTimers();
+    try {
+      const existingAllowed = Array.from({ length: MAX_TOPICS - 1 }, (_, i) => `topic-${i}`);
+      const existingProfile = {
+        about: {
+          purpose: "Old purpose",
+          users: "Old users",
+          off_topic: "refuse",
+          languages: ["en", "ta"],
+          allowed_topics: existingAllowed,
+          forbidden_topics: ["politics"],
+          off_topic_questions: ["Existing Q"],
+        },
+      };
+      const richResult: RepoAiResult = {
+        ...SAMPLE_RESULT,
+        about: {
+          purpose: "New purpose",
+          users: "New users",
+          off_topic: "answer",
+          languages: ["en", "hi", "fr"],
+          allowed_topics: ["topic-0", "returns", "billing"],
+          forbidden_topics: ["Politics", "medical"],
+        },
+      };
+
+      const updateAppProfile = vi.fn().mockResolvedValue(existingProfile);
+      const getAppProfile = vi.fn().mockResolvedValue(existingProfile);
+
+      const client = {
+        previewRepoAi: vi.fn().mockResolvedValue(SAMPLE_PREVIEW),
+        startRepoAi: vi.fn().mockResolvedValue({
+          job: "job-about",
+          llm_requests_at_most: 1,
+          analyses_left_today: 5,
+        }),
+        getRepoAiJob: vi
+          .fn()
+          .mockResolvedValueOnce({ status: "done", result: richResult }),
+        addAppFact: vi.fn().mockResolvedValue({}),
+        getAppProfile,
+        updateAppProfile,
+      } as unknown as ApiClient;
+
+      render(
+        <RepoAiStepPanel
+          client={client}
+          appId="app-1"
+          url="https://github.com/example/bot"
+        />
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Preview AI step" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        within(screen.getByTestId("ai-text-card-t-clean"))
+          .getByRole("checkbox")
+          .click();
+        screen.getByTestId("ai-send-permission").click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        screen.getByRole("button", { name: "Send" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      // All about ticks start unticked
+      expect(screen.getByTestId("ai-about-tick-purpose")).not.toBeChecked();
+      expect(screen.getByTestId("ai-about-tick-users")).not.toBeChecked();
+      expect(screen.getByTestId("ai-about-tick-off_topic")).not.toBeChecked();
+      expect(screen.getByTestId("ai-about-tick-languages")).not.toBeChecked();
+      expect(screen.getByTestId("ai-about-tick-allowed_topics")).not.toBeChecked();
+      expect(screen.getByTestId("ai-about-tick-forbidden_topics")).not.toBeChecked();
+
+      // Current and suggested values appear side by side
+      const aboutSection = screen.getByTestId("ai-about-section");
+      expect(aboutSection).toHaveTextContent("Old purpose");
+      expect(aboutSection).toHaveTextContent("New purpose");
+      expect(aboutSection).toHaveTextContent("refuse");
+      expect(aboutSection).toHaveTextContent("answer");
+
+      // Overflow warnings shown for languages (>3) and allowed_topics (>50)
+      expect(screen.getByTestId("ai-about-overflow-languages")).toHaveTextContent("fr");
+      expect(screen.getByTestId("ai-about-overflow-allowed_topics")).toHaveTextContent("billing");
+
+      // Tick only off_topic and the three lists (leave purpose & users unticked)
+      await act(async () => {
+        screen.getByTestId("ai-about-tick-off_topic").click();
+        screen.getByTestId("ai-about-tick-languages").click();
+        screen.getByTestId("ai-about-tick-allowed_topics").click();
+        screen.getByTestId("ai-about-tick-forbidden_topics").click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        screen.getByRole("button", { name: /Save ticked suggestions \(4\)/ }).click();
+        await Promise.resolve();
+      });
+
+      expect(updateAppProfile).toHaveBeenCalledTimes(1);
+      const sentPayload = updateAppProfile.mock.calls[0][1];
+      expect(sentPayload).toEqual({
+        off_topic: "answer",
+        languages: ["en", "ta", "hi"],
+        allowed_topics: [...existingAllowed, "returns"],
+        forbidden_topics: ["politics", "medical"],
+      });
+      expect(sentPayload).not.toHaveProperty("purpose");
+      expect(sentPayload).not.toHaveProperty("users");
+      expect(screen.getByTestId("ai-save-success")).toHaveTextContent("fr");
+      expect(screen.getByTestId("ai-save-success")).toHaveTextContent("billing");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling after transient errors, pauses after MAX_POLL_ERRORS with Check again, and stops on 404", async () => {
+    vi.useFakeTimers();
+    try {
+      const startRepoAi = vi.fn().mockResolvedValue({
+        job: "job-retry",
+        llm_requests_at_most: 1,
+        analyses_left_today: 5,
+      });
+      const getRepoAiJob = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("Network down"))
+        .mockRejectedValueOnce(new ApiError("Server busy", 502))
+        .mockRejectedValueOnce(new ApiError("Server busy", 502))
+        .mockRejectedValueOnce(new ApiError("Server busy", 502))
+        .mockRejectedValueOnce(new ApiError("Server busy", 502))
+        .mockResolvedValueOnce({ status: "done", result: SAMPLE_RESULT });
+
+      const client = {
+        previewRepoAi: vi.fn().mockResolvedValue(SAMPLE_PREVIEW),
+        startRepoAi,
+        getRepoAiJob,
+        getAppProfile: vi.fn().mockResolvedValue({ about: {} }),
+      } as unknown as ApiClient;
+
+      render(
+        <RepoAiStepPanel
+          client={client}
+          appId="app-1"
+          url="https://github.com/example/bot"
+        />
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Preview AI step" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        within(screen.getByTestId("ai-text-card-t-clean"))
+          .getByRole("checkbox")
+          .click();
+        screen.getByTestId("ai-send-permission").click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        screen.getByRole("button", { name: "Send" }).click();
+        await Promise.resolve();
+      });
+
+      // Error 1: still running with retry message
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS);
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("ai-job-running")).toBeInTheDocument();
+      expect(screen.getByTestId("ai-job-poll-error")).toHaveTextContent(
+        `error 1 of ${MAX_POLL_ERRORS}`
+      );
+
+      // Errors 2..5 -> pauses with "Check again"
+      for (let i = 2; i <= MAX_POLL_ERRORS; i += 1) {
+        await act(async () => {
+          vi.advanceTimersByTime(AI_STEP_POLL_MS);
+          await Promise.resolve();
+        });
+      }
+      expect(screen.getByTestId("ai-job-poll-paused")).toBeInTheDocument();
+      expect(startRepoAi).toHaveBeenCalledTimes(1);
+
+      // Click "Check again" -> resumes without calling startRepoAi again
+      await act(async () => {
+        screen.getByRole("button", { name: "Check again" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(startRepoAi).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId("ai-result-section")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("unticks already-saved facts when saving stops halfway so retrying does not add duplicates", async () => {
+    vi.useFakeTimers();
+    try {
+      const twoFactsResult: RepoAiResult = {
+        ...SAMPLE_RESULT,
+        about: {},
+        off_topic_questions: [],
+        facts: [
+          {
+            id: "f-1",
+            question: "First question?",
+            answer: "First answer.",
+            required: ["First"],
+            language: "en",
+            source_name: "faq.md",
+            sentence: "First answer.",
+            conflicts_with: [],
+          },
+          {
+            id: "f-2",
+            question: "Second question?",
+            answer: "Second answer.",
+            required: ["Second"],
+            language: "en",
+            source_name: "faq.md",
+            sentence: "Second answer.",
+            conflicts_with: [],
+          },
+        ],
+      };
+
+      const addAppFact = vi
+        .fn()
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new ApiError("Temporary DB error", 503))
+        .mockResolvedValueOnce({});
+
+      const client = {
+        previewRepoAi: vi.fn().mockResolvedValue(SAMPLE_PREVIEW),
+        startRepoAi: vi.fn().mockResolvedValue({
+          job: "job-half",
+          llm_requests_at_most: 1,
+          analyses_left_today: 5,
+        }),
+        getRepoAiJob: vi
+          .fn()
+          .mockResolvedValueOnce({ status: "done", result: twoFactsResult }),
+        addAppFact,
+        getAppProfile: vi.fn().mockResolvedValue({ about: {} }),
+      } as unknown as ApiClient;
+
+      render(
+        <RepoAiStepPanel
+          client={client}
+          appId="app-1"
+          url="https://github.com/example/bot"
+        />
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Preview AI step" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        within(screen.getByTestId("ai-text-card-t-clean"))
+          .getByRole("checkbox")
+          .click();
+        screen.getByTestId("ai-send-permission").click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        screen.getByRole("button", { name: "Send" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const f1Box = screen.getByLabelText(/First question\?/);
+      const f2Box = screen.getByLabelText(/Second question\?/);
+      await act(async () => {
+        f1Box.click();
+        f2Box.click();
+        await Promise.resolve();
+      });
+
+      // First save: f-1 succeeds and is unticked, f-2 fails and stays ticked
+      await act(async () => {
+        screen.getByRole("button", { name: /Save ticked suggestions \(2\)/ }).click();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(f1Box).not.toBeChecked();
+      expect(f2Box).toBeChecked();
+      expect(screen.getByRole("alert")).toHaveTextContent("Saved 1 fact(s)");
+
+      // Retry saves ONLY f-2
+      await act(async () => {
+        screen.getByRole("button", { name: /Save ticked suggestions \(1\)/ }).click();
+        await Promise.resolve();
+      });
+      expect(addAppFact).toHaveBeenCalledTimes(3);
+      expect(addAppFact.mock.calls[2][1].question).toBe("Second question?");
+      expect(screen.getByTestId("ai-save-success")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops polling immediately on 404 (job not found)", async () => {
+    vi.useFakeTimers();
+    try {
+      const getRepoAiJob = vi
+        .fn()
+        .mockRejectedValueOnce(new ApiError("No such job", 404));
+      const client = {
+        previewRepoAi: vi.fn().mockResolvedValue(SAMPLE_PREVIEW),
+        startRepoAi: vi.fn().mockResolvedValue({
+          job: "job-404",
+          llm_requests_at_most: 1,
+          analyses_left_today: 5,
+        }),
+        getRepoAiJob,
+      } as unknown as ApiClient;
+
+      render(
+        <RepoAiStepPanel
+          client={client}
+          appId="app-1"
+          url="https://github.com/example/bot"
+        />
+      );
+
+      await act(async () => {
+        screen.getByRole("button", { name: "Preview AI step" }).click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        within(screen.getByTestId("ai-text-card-t-clean"))
+          .getByRole("checkbox")
+          .click();
+        screen.getByTestId("ai-send-permission").click();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        screen.getByRole("button", { name: "Send" }).click();
+        await Promise.resolve();
+      });
+
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS);
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("ai-job-failed")).toHaveTextContent(
+        "not found"
+      );
+
+      await act(async () => {
+        vi.advanceTimersByTime(AI_STEP_POLL_MS * 2);
+        await Promise.resolve();
+      });
+      expect(getRepoAiJob).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

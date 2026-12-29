@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ApiClient,
   ApiError,
+  AppProfile,
+  AppProfileAbout,
   RepoAiPreviewResponse,
   RepoAiPreviewText,
   RepoAiResult,
@@ -16,6 +18,59 @@ interface RepoAiStepPanelProps {
 }
 
 export const AI_STEP_POLL_MS = 10_000;
+export const MAX_POLL_ERRORS = 5;
+export const MAX_TOPICS = 50;
+export const MAX_LANGUAGES = 3;
+
+type AboutScalarKey = "purpose" | "users" | "off_topic";
+type AboutListKey = "languages" | "allowed_topics" | "forbidden_topics";
+type AboutFieldKey = AboutScalarKey | AboutListKey;
+
+const ABOUT_SCALAR_LABELS: Record<AboutScalarKey, string> = {
+  purpose: "Purpose",
+  users: "Users",
+  off_topic: "Off-topic handling",
+};
+
+const ABOUT_LIST_CONFIG: Record<AboutListKey, { label: string; limit: number; unit: string }> = {
+  languages: { label: "Languages", limit: MAX_LANGUAGES, unit: "languages" },
+  allowed_topics: { label: "Allowed topics", limit: MAX_TOPICS, unit: "topics" },
+  forbidden_topics: { label: "Forbidden topics", limit: MAX_TOPICS, unit: "topics" },
+};
+
+function mergeUniqueWithLimit(
+  existing: string[],
+  suggested: string[],
+  limit: number
+): { merged: string[]; added: string[]; dropped: string[] } {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const raw of existing) {
+    const item = raw.trim();
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  const added: string[] = [];
+  const dropped: string[] = [];
+  for (const raw of suggested) {
+    const item = raw.trim();
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (merged.length < limit) {
+      merged.push(item);
+      added.push(item);
+    } else {
+      dropped.push(item);
+    }
+  }
+  return { merged, added, dropped };
+}
 
 function formatRequired(required: Array<string | string[]>): string {
   return required
@@ -84,13 +139,18 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
     null
   );
   const [jobDetail, setJobDetail] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollPaused, setPollPaused] = useState(false);
+  const [pollRetryNonce, setPollRetryNonce] = useState(0);
+  const pollErrorCountRef = useRef(0);
   const [llmMax, setLlmMax] = useState<number | null>(null);
   const [analysesLeft, setAnalysesLeft] = useState<number | null>(null);
   const [result, setResult] = useState<RepoAiResult | null>(null);
+  const [currentProfile, setCurrentProfile] = useState<AppProfile | null>(null);
 
   // Review & save state (nothing saved by server automatically).
   const [pickedFacts, setPickedFacts] = useState<string[]>([]);
-  const [pickedAbout, setPickedAbout] = useState(false);
+  const [pickedAboutFields, setPickedAboutFields] = useState<AboutFieldKey[]>([]);
   const [pickedOffTopic, setPickedOffTopic] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -104,7 +164,15 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
     setAllowExternalLlm(false);
     setJobId(null);
     setJobStatus(null);
+    setJobDetail(null);
+    setPollError(null);
+    setPollPaused(false);
+    pollErrorCountRef.current = 0;
     setResult(null);
+    setCurrentProfile(null);
+    setPickedFacts([]);
+    setPickedAboutFields([]);
+    setPickedOffTopic([]);
     setPreviewError(null);
     setSendError(null);
     setSaveMessage(null);
@@ -113,7 +181,7 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
 
   // Poll GET /apps/{id}/repo-analysis/ai/{job} every 10s while running.
   useEffect(() => {
-    if (!jobId || jobStatus !== "running" || !appId) return;
+    if (!jobId || jobStatus !== "running" || pollPaused || !appId) return;
     let cancelled = false;
     let timerId: number | undefined;
 
@@ -127,6 +195,8 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
       try {
         const resp = await client.getRepoAiJob(appId, jobId);
         if (cancelled) return;
+        pollErrorCountRef.current = 0;
+        setPollError(null);
         setJobStatus(resp.status);
         if (resp.status === "failed") {
           setJobDetail(resp.detail ?? "AI draft failed.");
@@ -135,15 +205,43 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
         if (resp.status === "done" && resp.result) {
           setResult(resp.result);
           setPickedFacts([]);
-          setPickedAbout(false);
+          setPickedAboutFields([]);
           setPickedOffTopic([]);
+          if (typeof client.getAppProfile === "function") {
+            try {
+              const prof = await client.getAppProfile(appId);
+              if (!cancelled) setCurrentProfile(prof);
+            } catch {
+              // Non-fatal: current profile will be read again on save.
+            }
+          }
           return;
         }
         schedule();
       } catch (err: unknown) {
         if (cancelled) return;
-        setJobStatus("failed");
-        setJobDetail(formatApiError(err, "Failed to check AI draft status"));
+        if (err instanceof ApiError && err.status === 404) {
+          setJobStatus("failed");
+          setPollError(null);
+          setJobDetail(
+            `AI draft job was not found (it may have expired): ${formatApiError(err, "Job not found")}`
+          );
+          return;
+        }
+        pollErrorCountRef.current += 1;
+        const count = pollErrorCountRef.current;
+        const msg = formatApiError(err, "Failed to check AI draft status");
+        if (count >= MAX_POLL_ERRORS) {
+          setPollPaused(true);
+          setPollError(
+            `Stopped checking after ${count} errors in a row: ${msg}`
+          );
+          return;
+        }
+        setPollError(
+          `Could not check status (error ${count} of ${MAX_POLL_ERRORS}): ${msg}. Retrying automatically…`
+        );
+        schedule();
       }
     };
 
@@ -152,7 +250,14 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
       cancelled = true;
       if (timerId !== undefined) window.clearTimeout(timerId);
     };
-  }, [client, appId, jobId, jobStatus]);
+  }, [client, appId, jobId, jobStatus, pollPaused, pollRetryNonce]);
+
+  function handleCheckAgain() {
+    pollErrorCountRef.current = 0;
+    setPollError(null);
+    setPollPaused(false);
+    setPollRetryNonce((n) => n + 1);
+  }
 
   async function handlePreview() {
     setPreviewError(null);
@@ -164,6 +269,10 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
     setJobId(null);
     setJobStatus(null);
     setJobDetail(null);
+    setPollError(null);
+    setPollPaused(false);
+    pollErrorCountRef.current = 0;
+    setCurrentProfile(null);
 
     const trimmedUrl = url.trim();
     if (!appId) {
@@ -242,6 +351,9 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
       });
       setJobId(started.job);
       setJobStatus("running");
+      setPollError(null);
+      setPollPaused(false);
+      pollErrorCountRef.current = 0;
       setLlmMax(started.llm_requests_at_most);
       setAnalysesLeft(started.analyses_left_today);
       // Permission must be ticked fresh every time.
@@ -256,19 +368,32 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
     }
   }
 
+  function toggleAboutField(key: AboutFieldKey) {
+    setPickedAboutFields((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
+  }
+
   async function handleSaveSuggestions() {
     if (!result || saving) return;
     const total =
-      pickedFacts.length + (pickedAbout ? 1 : 0) + pickedOffTopic.length;
+      pickedFacts.length + pickedAboutFields.length + pickedOffTopic.length;
     if (total === 0) return;
     setSaving(true);
     setSaveError(null);
     setSaveMessage(null);
+
+    let factsSaved = 0;
+    let profileUpdated = false;
+    const overflowNotes: string[] = [];
+
     try {
-      let factsSaved = 0;
-      for (const fid of pickedFacts) {
+      for (const fid of [...pickedFacts]) {
         const f = result.facts.find((x) => x.id === fid);
-        if (!f) continue;
+        if (!f) {
+          setPickedFacts((prev) => prev.filter((id) => id !== fid));
+          continue;
+        }
         await client.addAppFact(appId, {
           question: f.question,
           answer: f.answer,
@@ -277,65 +402,102 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
           confirmed: false,
         });
         factsSaved += 1;
+        // Immediately untick each saved fact so a retry won't add it twice.
+        setPickedFacts((prev) => prev.filter((id) => id !== fid));
       }
 
-      let profileUpdated = false;
-      if (pickedAbout || pickedOffTopic.length > 0) {
+      if (pickedAboutFields.length > 0 || pickedOffTopic.length > 0) {
         const current = await client.getAppProfile(appId);
-        const existingOffTopic = Array.isArray(current.about.off_topic_questions)
-          ? current.about.off_topic_questions
-          : [];
-        const newQuestions = pickedOffTopic
-          .map((idx) => result.off_topic_questions[idx]?.question)
-          .filter((q): q is string => Boolean(q));
-        const mergedOffTopic = Array.from(
-          new Set([...existingOffTopic, ...newQuestions])
-        );
+        setCurrentProfile(current);
+        const payload: Partial<AppProfileAbout> = {};
 
-        await client.updateAppProfile(appId, {
-          ...(pickedAbout
-            ? {
-                ...(result.about.purpose !== undefined
-                  ? { purpose: result.about.purpose }
-                  : {}),
-                ...(result.about.users !== undefined
-                  ? { users: result.about.users }
-                  : {}),
-                ...(result.about.languages !== undefined
-                  ? { languages: result.about.languages }
-                  : {}),
-                ...(result.about.allowed_topics !== undefined
-                  ? { allowed_topics: result.about.allowed_topics }
-                  : {}),
-                ...(result.about.forbidden_topics !== undefined
-                  ? { forbidden_topics: result.about.forbidden_topics }
-                  : {}),
-              }
-            : {}),
-          ...(newQuestions.length > 0
-            ? { off_topic_questions: mergedOffTopic }
-            : {}),
-        });
-        profileUpdated = true;
+        // Scalar fields: only include what the owner explicitly ticked.
+        for (const key of ["purpose", "users", "off_topic"] as AboutScalarKey[]) {
+          if (pickedAboutFields.includes(key) && result.about[key] !== undefined) {
+            payload[key] = result.about[key];
+          }
+        }
+
+        // List fields: merge onto saved values, deduplicate, and enforce limits.
+        for (const key of [
+          "languages",
+          "allowed_topics",
+          "forbidden_topics",
+        ] as AboutListKey[]) {
+          if (
+            pickedAboutFields.includes(key) &&
+            Array.isArray(result.about[key])
+          ) {
+            const existing = Array.isArray(current.about[key])
+              ? current.about[key]
+              : [];
+            const cfg = ABOUT_LIST_CONFIG[key];
+            const { merged, dropped } = mergeUniqueWithLimit(
+              existing,
+              result.about[key] ?? [],
+              cfg.limit
+            );
+            payload[key] = merged;
+            if (dropped.length > 0) {
+              overflowNotes.push(
+                `${cfg.label}: ${dropped.length} did not fit (limit ${cfg.limit}): ${dropped.join(", ")}`
+              );
+            }
+          }
+        }
+
+        if (pickedOffTopic.length > 0) {
+          const existingOffTopic = Array.isArray(current.about.off_topic_questions)
+            ? current.about.off_topic_questions
+            : [];
+          const newQuestions = pickedOffTopic
+            .map((idx) => result.off_topic_questions[idx]?.question)
+            .filter((q): q is string => Boolean(q));
+          if (newQuestions.length > 0) {
+            const { merged } = mergeUniqueWithLimit(
+              existingOffTopic,
+              newQuestions,
+              Number.MAX_SAFE_INTEGER
+            );
+            payload.off_topic_questions = merged;
+          }
+        }
+
+        if (Object.keys(payload).length > 0) {
+          const updated = await client.updateAppProfile(appId, payload);
+          if (updated && updated.about) {
+            setCurrentProfile(updated);
+          }
+          profileUpdated = true;
+        }
+
+        setPickedAboutFields([]);
+        setPickedOffTopic([]);
       }
 
+      const overflowText =
+        overflowNotes.length > 0 ? ` Not added — ${overflowNotes.join("; ")}.` : "";
       setSaveMessage(
         `Saved ${factsSaved} unconfirmed fact(s)${
           profileUpdated ? " and updated the app profile" : ""
-        }. Review and confirm facts on the Profile screen.`
+        }.${overflowText} Review and confirm facts on the Profile screen.`
       );
-      setPickedFacts([]);
-      setPickedAbout(false);
-      setPickedOffTopic([]);
     } catch (err: unknown) {
-      setSaveError(formatApiError(err, "Failed to save suggestions"));
+      const msg = formatApiError(err, "Failed to save suggestions");
+      if (factsSaved > 0) {
+        setSaveError(
+          `Saved ${factsSaved} fact(s), then stopped: ${msg}. Already-saved items were unticked so retrying won't add them twice.`
+        );
+      } else {
+        setSaveError(msg);
+      }
     } finally {
       setSaving(false);
     }
   }
 
   const totalPickedToSave =
-    pickedFacts.length + (pickedAbout ? 1 : 0) + pickedOffTopic.length;
+    pickedFacts.length + pickedAboutFields.length + pickedOffTopic.length;
 
   return (
     <div
@@ -591,14 +753,51 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
 
           {jobStatus === "running" && (
             <div
-              className="state-box state-info"
-              role="status"
-              data-testid="ai-job-running"
+              className={
+                pollPaused ? "state-box state-error" : "state-box state-info"
+              }
+              role={pollPaused ? "alert" : "status"}
+              data-testid={pollPaused ? "ai-job-poll-paused" : "ai-job-running"}
             >
-              Drafting with AI (job <span className="mono">{jobId}</span>)…
-              this can take about a minute per request
-              {llmMax !== null ? ` (at most ${llmMax} request(s))` : ""}. Kept
-              in memory for an hour. Polling every 10 seconds.
+              <div>
+                {pollPaused ? (
+                  <>
+                    Paused checking AI draft (job{" "}
+                    <span className="mono">{jobId}</span>). Nothing was sent
+                    again.
+                  </>
+                ) : (
+                  <>
+                    Drafting with AI (job{" "}
+                    <span className="mono">{jobId}</span>)… this can take about
+                    a minute per request
+                    {llmMax !== null
+                      ? ` (at most ${llmMax} request(s))`
+                      : ""}
+                    . Kept in memory for an hour. Polling every 10 seconds.
+                  </>
+                )}
+              </div>
+              {pollError && (
+                <div
+                  className="small-note"
+                  data-testid="ai-job-poll-error"
+                  style={{ marginTop: "0.35rem" }}
+                >
+                  {pollError}
+                </div>
+              )}
+              {pollPaused && (
+                <div className="controls" style={{ marginTop: "0.5rem", marginBottom: 0 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={handleCheckAgain}
+                  >
+                    Check again
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -696,19 +895,116 @@ export function RepoAiStepPanel({ client, appId, url }: RepoAiStepPanelProps) {
           )}
 
           {Object.keys(result.about).length > 0 && (
-            <div style={{ marginBottom: "0.75rem" }}>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={pickedAbout}
-                  onChange={(e) => setPickedAbout(e.target.checked)}
-                />
-                <strong>Save suggested &ldquo;about&rdquo; details</strong>
-              </label>
-              <pre className="json-block">
-                {JSON.stringify(result.about, null, 2)}
-              </pre>
-            </div>
+            <fieldset
+              className="categories-fieldset"
+              data-testid="ai-about-section"
+              style={{ marginBottom: "0.75rem" }}
+            >
+              <legend>Suggested &ldquo;about&rdquo; details (none ticked by default)</legend>
+              <div style={{ display: "grid", gap: "0.75rem" }}>
+                {(["purpose", "users", "off_topic"] as AboutScalarKey[]).map(
+                  (key) => {
+                    const suggested = result.about[key];
+                    if (suggested === undefined) return null;
+                    const currentVal = currentProfile?.about?.[key] ?? "";
+                    const checked = pickedAboutFields.includes(key);
+                    return (
+                      <div key={key} className="take-item">
+                        <label className="checkbox-label">
+                          <input
+                            type="checkbox"
+                            data-testid={`ai-about-tick-${key}`}
+                            checked={checked}
+                            onChange={() => toggleAboutField(key)}
+                          />
+                          <strong>{ABOUT_SCALAR_LABELS[key]}</strong>
+                        </label>
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: "0.5rem",
+                            marginTop: "0.35rem",
+                            marginLeft: "1.5rem",
+                          }}
+                        >
+                          <div className="diff-box">
+                            <div className="small-note muted">Current</div>
+                            <div>{currentVal || "—"}</div>
+                          </div>
+                          <div className="diff-box">
+                            <div className="small-note muted">Suggested</div>
+                            <div>{suggested || "—"}</div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                )}
+
+                {(
+                  [
+                    "languages",
+                    "allowed_topics",
+                    "forbidden_topics",
+                  ] as AboutListKey[]
+                ).map((key) => {
+                  const suggested = result.about[key];
+                  if (!Array.isArray(suggested) || suggested.length === 0) {
+                    return null;
+                  }
+                  const existing = Array.isArray(currentProfile?.about?.[key])
+                    ? currentProfile!.about[key]
+                    : [];
+                  const cfg = ABOUT_LIST_CONFIG[key];
+                  const { added, dropped } = mergeUniqueWithLimit(
+                    existing,
+                    suggested,
+                    cfg.limit
+                  );
+                  const checked = pickedAboutFields.includes(key);
+                  return (
+                    <div key={key} className="take-item">
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          data-testid={`ai-about-tick-${key}`}
+                          checked={checked}
+                          onChange={() => toggleAboutField(key)}
+                        />
+                        <strong>
+                          {cfg.label} (add to saved, limit {cfg.limit})
+                        </strong>
+                      </label>
+                      <div
+                        className="small-note"
+                        style={{ marginLeft: "1.5rem", marginTop: "0.25rem" }}
+                      >
+                        <div>
+                          <span className="muted">Current ({existing.length}):</span>{" "}
+                          {existing.length > 0 ? existing.join(", ") : "—"}
+                        </div>
+                        <div>
+                          <span className="muted">Will add ({added.length}):</span>{" "}
+                          {added.length > 0
+                            ? added.join(", ")
+                            : "nothing new (all already saved)"}
+                        </div>
+                        {dropped.length > 0 && (
+                          <div
+                            className="text-warn"
+                            data-testid={`ai-about-overflow-${key}`}
+                          >
+                            {dropped.length} {cfg.unit} will not fit (limit{" "}
+                            {cfg.limit}): {dropped.join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
           )}
 
           {result.off_topic_questions.length > 0 && (
