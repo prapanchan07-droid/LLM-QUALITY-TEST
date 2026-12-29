@@ -20,6 +20,9 @@ describe("GenerateSuitePage", () => {
     expect(
       screen.queryByTestId("external-llm-warning")
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId("no-external-llm-note")).toHaveTextContent(
+      "nothing is sent to an AI provider"
+    );
 
     await user.click(
       screen.getByLabelText("Allow external LLM (discovery mode)")
@@ -30,6 +33,12 @@ describe("GenerateSuitePage", () => {
     expect(screen.getByTestId("external-llm-warning")).toHaveTextContent(
       "Never use real user data"
     );
+    expect(screen.getByTestId("external-llm-warning")).toHaveTextContent(
+      "Your seed file or profile facts"
+    );
+    expect(
+      screen.queryByTestId("no-external-llm-note")
+    ).not.toBeInTheDocument();
   });
 
   it("validates seed file or external LLM flag before submitting", async () => {
