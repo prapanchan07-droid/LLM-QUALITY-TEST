@@ -83,7 +83,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 
 **Not built**
 - Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but the judge does not score it.
-- AI suggestions from a repository (facts from its documents, questions to refuse), and NVIDIA as a provider. Neither is in this version.
+- AI suggestions from a repository (facts from its documents, questions to refuse) are not in this version.
+- NVIDIA as a provider is built but **off and unused**: nothing in the app asks it, and it has never called the real service.
 - Voice or audio.
 - Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.

@@ -3,7 +3,10 @@
 Newest first.
 
 ## 2026-12-28, Claude Code, T62 (README and demo script)
-README and DEMO.md now describe what is on main: repository analysis (with an optional demo step), and the screens for the final check, judge corrections, recorded answers and conversation suites that README still called missing. Screens were read in the code, not clicked through. When T59 or N2 is merged, the "Not built" line about them needs a change.
+README and DEMO.md now describe what is on main: repository analysis (with an optional demo step), and the screens for the final check, judge corrections, recorded answers and conversation suites that README still called missing. Screens were read in the code, not clicked through. README says NVIDIA (N2) is built but off and unused; when T59 is merged, its "Not built" line about the AI step needs a change.
+
+## 2026-12-28, Claude Code, N2 (NVIDIA provider, off)
+The provider class and its `models.yaml` entry, with `NVIDIA_API_KEY` in `.env.example` (empty). Used only when code names it, never to judge; nothing names it yet, and it has never called the real service. Nothing to do for Antigravity: the choice on screen (N4) waits for the trial (N3).
 
 ## 2026-12-28, Claude Code, T61 (what the checks got wrong on a real repository)
 Fixed after a read-only run on a public repository of the user's:

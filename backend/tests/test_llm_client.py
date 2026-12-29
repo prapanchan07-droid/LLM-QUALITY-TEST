@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from app.config import get_settings
 from app.core import providers
 from app.core.llm_client import (
     CONFIG_PATH,
@@ -392,3 +393,64 @@ def test_another_failure_changes_nothing(make):
     fake = FakeProvider([limited(1), "ok"], tokens_per_minute=6000)
     make(fake).complete("p", effort="medium")
     assert [request.effort for request in fake.calls] == ["medium", "medium"]
+
+
+# --- NVIDIA: off without a key, and only when a caller names it (N2) ---
+
+OK_SCHEMA = {"type": "object", "required": ["ok"], "properties": {"ok": {"type": "integer"}}}
+
+
+def nvidia(tmp_path, monkeypatch, key="nvapi-made-up", change=lambda text: text):
+    """The client of models.yaml with a made-up key, and the requests that leave it."""
+    monkeypatch.setenv("NVIDIA_API_KEY", key)
+    get_settings.cache_clear()
+    sent = []
+
+    def post(name, url, headers, body):
+        sent.append((name, url, headers, body))
+        return {"choices": [{"message": {"content": '{"ok": 1}'}}]}
+
+    monkeypatch.setattr(providers, "_post", post)
+    try:
+        return config(tmp_path, change), sent
+    finally:
+        get_settings.cache_clear()
+
+
+def test_nvidia_is_in_no_order(tmp_path, monkeypatch):
+    client, _ = nvidia(tmp_path, monkeypatch)
+    for purpose in ("judge", "generate"):
+        assert "nvidia" not in [p.name for p in client._providers_for(purpose)]
+
+
+
+def test_nvidia_stays_unused_also_when_it_is_put_into_an_order(tmp_path, monkeypatch):
+    client, _ = nvidia(tmp_path, monkeypatch,
+                       change=lambda text: text.replace("[groq, openrouter]", "[nvidia, groq]"))
+    assert [p.name for p in client._providers_for("generate")] == ["groq"]
+
+
+def test_nvidia_named_by_a_caller(tmp_path, monkeypatch):
+    client, sent = nvidia(tmp_path, monkeypatch)
+    result = client.complete("Write one.", json_schema=OK_SCHEMA, purpose="generate", provider="nvidia", seed=7)
+    assert (result.provider, result.model, result.data) == ("nvidia", "qwen/qwen4-35b-a3b", {"ok": 1})
+    name, url, headers, body = sent[0]
+    assert url == "https://integrate.api.nvidia.com/v1/chat/completions"
+    assert headers == {"Authorization": "Bearer nvapi-made-up"}
+    assert set(body) == {"model", "messages", "temperature", "max_tokens"} and body["max_tokens"] == 4000
+    assert "JSON Schema" in body["messages"][0]["content"]
+
+
+def test_nvidia_is_never_a_judge(tmp_path, monkeypatch):
+    client, sent = nvidia(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="nvidia is not used to judge"):
+        client.complete("Is it right?", purpose="judge", provider="nvidia")
+    assert sent == []
+
+
+def test_nvidia_without_a_key_sends_nothing(tmp_path, monkeypatch):
+    client, sent = nvidia(tmp_path, monkeypatch, key="")
+    assert not client.ready("nvidia")
+    with pytest.raises(AllProvidersFailed, match="nvidia: no API key"):
+        client.complete("Write one.", purpose="generate", provider="nvidia")
+    assert sent == []

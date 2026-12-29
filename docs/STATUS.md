@@ -100,5 +100,6 @@ Status values: todo, in progress, review, done.
 | T56b | done | Claude Code | t56b-github-token | 2026-12-28 |
 | T58 | done | Claude Code | t58-take-findings (merged, PR #99) | 2026-12-28 |
 | T58b | done | Antigravity | t58b-repo-apply-ui (merged, PR #100) | 2026-12-28 |
-| T61 | review | Claude Code | t61-checker-fixes | 2026-12-28 |
-| T62 | review | Claude Code | docs-readme-demo | 2026-12-28 |
+| T61 | done | Claude Code | t61-checker-fixes (merged, PR #101) | 2026-12-28 |
+| T62 | done | Claude Code | docs-readme-demo (PR #104) | 2026-12-28 |
+| N2 | done | Claude Code | n2-nvidia (merged, PR #103) | 2026-12-28 |
