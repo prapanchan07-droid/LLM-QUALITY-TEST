@@ -356,6 +356,28 @@ export function ProfilePage({
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setProfile(null);
+    setLeftOut([]);
+    setNotice(null);
+    setFiles([]);
+    setSystemPrompt("");
+    setToolsText("");
+    setAllowExternalLlm(false);
+    setDiscoveryEstimate(null);
+    setPurpose("");
+    setUsers("");
+    setLanguagesText("");
+    setOffTopic("refuse");
+    setNewSecretPhrase("");
+    setShowAddFact(false);
+    setNewFactQuestion("");
+    setNewFactAnswer("");
+    setNewFactRequired("");
+    setNewFactLanguage("");
+    setAddFactError(null);
+  }, []);
+
   const refreshAppsQuietly = useCallback(async () => {
     try {
       const list = await client.listApps();
@@ -363,8 +385,9 @@ export function ProfilePage({
       if (list.length === 0) {
         setAppId((prev) => {
           if (prev) {
+            clearAppState();
             setAppRemovedNote(
-              "The previously selected app is no longer in the list."
+              "The previously selected app is no longer in the list. Its unsaved drafts were cleared so they cannot be saved to another app."
             );
           }
           return "";
@@ -376,15 +399,16 @@ export function ProfilePage({
           setAppRemovedNote(null);
           return prev || list[0].id;
         }
+        clearAppState();
         setAppRemovedNote(
-          "The previously selected app is no longer in the list."
+          "The previously selected app is no longer in the list. Its unsaved drafts were cleared so they cannot be saved to another app."
         );
         return list[0].id;
       });
     } catch {
       // Keep existing app list and edits intact if background refresh fails.
     }
-  }, [client]);
+  }, [client, clearAppState]);
 
   useEffect(() => {
     loadApps();

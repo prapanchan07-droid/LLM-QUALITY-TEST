@@ -1412,7 +1412,7 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                       ))}
                     </div>
                   )}
-                  <div style={{ marginTop: "0.4rem" }}>
+                  <div style={{ marginTop: "0.4rem", display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       className="btn-secondary"
@@ -1426,6 +1426,45 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                     >
                       Add extra field
                     </button>
+                    {!hasModelField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasModelField(true);
+                          setModelValue("");
+                          setDirty(true);
+                        }}
+                      >
+                        Add model field
+                      </button>
+                    )}
+                    {!hasMaxTokensField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasMaxTokensField(true);
+                          setMaxTokensValue("500");
+                          setDirty(true);
+                        }}
+                      >
+                        Add max tokens
+                      </button>
+                    )}
+                    {!hasStreamField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasStreamField(true);
+                          setStreamValue(false);
+                          setDirty(true);
+                        }}
+                      >
+                        Add stream option
+                      </button>
+                    )}
                   </div>
                 </fieldset>
 

@@ -96,6 +96,22 @@ export function GenerateSuitePage({
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setSeedText("");
+    setName("");
+    setSuiteId(null);
+    setGeneration(null);
+    setEstimate(null);
+    setProfileCounts(null);
+    setAgentPackText("");
+    setAgentError(null);
+    setAgentResult(null);
+    setConvPackText("");
+    setConvError(null);
+    setConvResult(null);
+    setError(null);
+  }, []);
+
   const refreshAppsQuietly = useCallback(async () => {
     try {
       const list = await client.listApps();
@@ -103,8 +119,9 @@ export function GenerateSuitePage({
       if (list.length === 0) {
         setAppId((prev) => {
           if (prev) {
+            clearAppState();
             setAppRemovedNote(
-              "The previously selected app is no longer in the list."
+              "The previously selected app is no longer in the list. Its drafts and results were cleared."
             );
           }
           return "";
@@ -116,15 +133,16 @@ export function GenerateSuitePage({
           setAppRemovedNote(null);
           return prev || list[0].id;
         }
+        clearAppState();
         setAppRemovedNote(
-          "The previously selected app is no longer in the list."
+          "The previously selected app is no longer in the list. Its drafts and results were cleared."
         );
         return list[0].id;
       });
     } catch {
       // Keep existing app list, edits, and running jobs intact.
     }
-  }, [client]);
+  }, [client, clearAppState]);
 
   useEffect(() => {
     loadApps();

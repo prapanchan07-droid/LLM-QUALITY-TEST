@@ -462,24 +462,26 @@ export function CasesPage({ client }: CasesPageProps) {
                 <span className="muted mono" data-testid="cases-page-info">
                   Showing {startItem}–{endItem} of {total}
                 </span>
-                <div className="pager-buttons">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={!canPrev}
-                    onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
-                  >
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={!canNext}
-                    onClick={() => setOffset(offset + PAGE_SIZE)}
-                  >
-                    Next
-                  </button>
-                </div>
+                {total > PAGE_SIZE && (
+                  <div className="pager-buttons">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={!canPrev}
+                      onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={!canNext}
+                      onClick={() => setOffset(offset + PAGE_SIZE)}
+                    >
+                      Next
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { ApiClient, AppConnectionSettings, createMockApiClient } from "../api";
+import { ApiClient, ApiError, AppConnectionSettings, createMockApiClient, formatApiError } from "../api";
 import { AppsPage } from "../components/AppsPage";
 import { RunDetailPage } from "../components/RunDetailPage";
 import { ReportPage } from "../components/ReportPage";
@@ -306,16 +306,58 @@ describe("Plain text UI (no raw JSON)", () => {
       "https://github.com/example/keep-me"
     );
 
-    // Hide and show again when Alpha is removed -> falls back cleanly with note, edits preserved.
+    // Hide and show again when Alpha is removed -> falls back cleanly with note, clears stale drafts so they cannot be saved to Beta.
     rerender(<RepoAnalysisPage client={base} active={false} />);
     rerender(<RepoAnalysisPage client={base} active />);
     expect(await screen.findByTestId("repo-app-removed-note")).toHaveTextContent(
-      "no longer in the list"
+      "drafts and results were cleared"
     );
-    expect(screen.getByLabelText("GitHub repository URL")).toHaveValue(
-      "https://github.com/example/keep-me"
-    );
+    expect(screen.getByLabelText("GitHub repository URL")).toHaveValue("");
     expect(listAppsSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("formats common HTTP status errors with friendly plain-English messages", () => {
+    expect(formatApiError(new ApiError("", 403), "fallback")).toContain("permission");
+    expect(formatApiError(new ApiError("", 404), "fallback")).toContain("not found");
+    expect(formatApiError(new ApiError("HTTP 429", 429), "fallback")).toContain("Too many requests");
+    expect(formatApiError(new ApiError("HTTP 502", 502), "fallback")).toContain("temporarily unavailable");
+    expect(formatApiError(new ApiError("HTTP 500", 500), "fallback")).toContain("unexpected error");
+    expect(formatApiError(new ApiError("Custom server reason", 409), "fallback")).toBe("Custom server reason");
+  });
+
+  it("allows adding model, max_tokens, and stream fields on a Simple app without a preset", async () => {
+    const user = userEvent.setup();
+    const initialConn: AppConnectionSettings = {
+      body: null,
+      request: { message: "message", language: "language" },
+      response: { reply: "reply", debug: "debug" },
+      key_header: "Authorization",
+      key_prefix: "Bearer",
+      headers: {},
+      max_parallel: 4,
+      requests_per_minute: null,
+      timeout_s: 30,
+      key_is_set: true,
+      daily_limit: 100,
+      sent_today: 0,
+      left_today: 100,
+    };
+    const client = {
+      listApps: vi.fn().mockResolvedValue([
+        { id: "app-simple", name: "Simple Bot", created_at: "2026-12-01T00:00:00Z" },
+      ]),
+      getAppConnection: vi.fn().mockResolvedValue(initialConn),
+    } as unknown as ApiClient;
+
+    render(<AppsPage client={client} operator />);
+    await user.click(await screen.findByRole("button", { name: "Connection settings" }));
+    await user.click(await screen.findByRole("button", { name: "Add model field" }));
+    await user.click(screen.getByRole("button", { name: "Add max tokens" }));
+    await user.click(screen.getByRole("button", { name: "Add stream option" }));
+
+    expect(screen.getByLabelText("Request model")).toBeInTheDocument();
+    expect(screen.getByLabelText("Request max tokens")).toHaveValue(500);
+    expect(screen.getByLabelText("Request stream")).not.toBeChecked();
   });
 
   it("renders plain-English labels for PR #109-#111 gate reasons and policy options without sending defaults", async () => {

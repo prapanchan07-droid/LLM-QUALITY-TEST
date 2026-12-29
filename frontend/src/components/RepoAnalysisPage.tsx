@@ -65,6 +65,13 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setUrl("");
+    setResult(null);
+    setError(null);
+    setRetryAt(null);
+  }, []);
+
   const refreshAppsQuietly = useCallback(async () => {
     try {
       const list = await client.listApps();
@@ -72,8 +79,9 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
       if (list.length === 0) {
         setAppId((prev) => {
           if (prev) {
+            clearAppState();
             setAppRemovedNote(
-              "The previously selected app is no longer in the list."
+              "The previously selected app is no longer in the list. Its drafts and results were cleared."
             );
           }
           return "";
@@ -85,15 +93,16 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
           setAppRemovedNote(null);
           return prev || list[0].id;
         }
+        clearAppState();
         setAppRemovedNote(
-          "The previously selected app is no longer in the list."
+          "The previously selected app is no longer in the list. Its drafts and results were cleared."
         );
         return list[0].id;
       });
     } catch {
       // Keep existing app list, results, and running jobs intact.
     }
-  }, [client]);
+  }, [client, clearAppState]);
 
   useEffect(() => {
     loadApps();
