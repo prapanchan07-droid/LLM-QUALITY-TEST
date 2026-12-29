@@ -703,6 +703,15 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 f"{len(metric['cases'])} questions, about {about} facts or topics, because the "
                 "answers to the others vary. Only large changes can be seen")
 
+    lost = report.get("lost_questions")
+    if lost and not reasons:  # a block has its own reasons; a pass must not be silent
+        first = lost[0]
+        example = f"“{first['question']}”" if first["question"] else "one that is not quoted here"
+        warnings.insert(0, (
+            f"{len(lost)} question(s) that the old version answered correctly every time and the new version "
+            f"never does, and no rule blocks for it: for example {example} (failed: "
+            f"{', '.join(first['metrics'])}). Read these replies before you release"))
+
     return {
         "verdict": "block" if reasons else "pass",
         "reasons": reasons,
