@@ -112,3 +112,4 @@ Status values: todo, in progress, review, done.
 | Unanswered check blocks | review | Claude Code | a6c-unanswered-check | 2026-12-29 |
 | AUDIT A4, C1-C3, D1-D5, D7-D10 | review | Claude Code | night-2-usability | 2026-12-29 |
 | Gate scenarios (night part 3) | review | Claude Code | night-3-scenarios | 2026-12-29 |
+| Security review (night part 4) | review | Claude Code | night-4-security | 2026-12-29 |

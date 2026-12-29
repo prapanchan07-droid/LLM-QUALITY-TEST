@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -84,6 +85,17 @@ def from_this_computer(host: str | None, headers: dict[bytes, bytes]) -> bool:
     if not name.endswith("]"):  # without the port
         name = name.rsplit(":", 1)[0]
     return name in THIS_COMPUTER
+
+
+def from_this_computers_page(origin: bytes) -> bool:
+    """A browser names the page that sends a request in Origin. Another website
+    can send a POST to this computer: it cannot read the answer, but it must not
+    start anything either."""
+    try:
+        parts = urlsplit(origin.decode("latin-1"))
+        return parts.scheme in ("http", "https") and parts.hostname in ("localhost", "127.0.0.1", "::1")
+    except ValueError:
+        return False
 
 
 def warn_if_open() -> None:
@@ -155,6 +167,8 @@ def identify(header: bytes, host: str | None, headers: dict[bytes, bytes]) -> Ca
     if not supabase_url():
         if not from_this_computer(host, headers):
             return "sign-in is not set up, so this server accepts requests from its own computer only"
+        if b"origin" in headers and not from_this_computers_page(headers[b"origin"]):
+            return "a web page of another site may not use this server"
         return LOCAL if has_key or not key else "missing or wrong admin key"
     if has_key:
         owner = operator_id()
