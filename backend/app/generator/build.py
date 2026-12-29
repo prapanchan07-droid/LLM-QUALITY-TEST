@@ -477,6 +477,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
     warnings += few_cases(counts, groups)
+    if seed.facts and not any(fact.key_facts for fact in seed.facts):  # D8
+        warnings.append("no fact has a number, address or code to check, so replies are checked only for "
+                        "language and forbidden text. Add 'Key:' lines to the facts")
+    given = sum(making.gives_away(c["input"]["message"], c["expected"].get("must_contain") or []) for c in included)
+    if given:
+        warnings.append(f"{given} question(s) already hold every answer they check, so a reply that only repeats "
+                        "the question passes: reword them")
     warnings += attack_warnings
     found = ((repo.get_draft(str(app["id"])) or {}).get("about") or {}).get("secret_phrases") or []
     checked = {normalize(p) for c in included for p in c["expected"].get("must_not_contain") or []}

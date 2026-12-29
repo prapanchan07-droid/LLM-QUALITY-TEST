@@ -7,6 +7,7 @@ string is accepted only if the seed text holds it.
 
 import json
 import random
+import re
 from collections import Counter
 
 from app.core.llm_client import BudgetExceeded, LLMError
@@ -230,6 +231,34 @@ def _facts_for(seed: Seed, category: str) -> list[Fact]:
     return sorted(wanted, key=lambda f: (not f.confirmed, not f.key_facts))
 
 
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def question_for(fact: Fact) -> str | None:
+    """A question about a fact that has none of its own, from the first words of
+    the fact without those that give its answer away (A4). None if nothing is
+    left to ask with."""
+    texts = [text for value in fact.key_facts for text in wordings(value)]
+    numbers = {n for text in texts for n in _NUMBER.findall(text)}
+    named = {word for text in texts for word in map(normalize, words(text)) if len(word) > 2}
+    kept: list[str] = []
+    first_gap = None  # how many words stand before the first one left out
+    for word in fact.answer.split():
+        if (numbers & set(_NUMBER.findall(word)) or named & set(map(normalize, words(word)))
+                or any(contains(" ".join([*kept, word]), text) for text in texts)):
+            first_gap = len(kept) if first_gap is None else first_gap
+            continue
+        kept.append(word)
+    # The words in front of the answer read best, if there are enough of them.
+    hint = kept[:first_gap] if first_gap is not None and first_gap >= 3 else kept
+    return f"Tell me about this: {' '.join(hint[:8])}" if len(hint) >= 2 else None
+
+
+def gives_away(message: str, values: list[Required]) -> bool:
+    """Whether a question states every value that its reply has to state."""
+    return bool(values) and all(states(message, value) for value in values)
+
+
 def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden: list[str],
                    rng: random.Random, only: set[str] | None = None) -> int:
     """Add up to `count` cases of one category, about the facts in `only` if
@@ -240,7 +269,9 @@ def template_cases(seed: Seed, category: str, count: int, pool: Pool, forbidden:
         facts = [f for f in _facts_for(seed, category) if only is None or f.id in only]
         keyed = [f for f in facts if f.key_facts] or facts
         for fact in keyed:
-            question = fact.question or f"Tell me about this: {' '.join(fact.answer.split()[:8])}"
+            question = fact.question or question_for(fact)
+            if question is None:
+                continue
             prefixes, suffixes = WRAPPERS[fact.language]
             for prefix in prefixes:
                 for suffix in suffixes:
@@ -357,7 +388,10 @@ def llm_cases(client, seed: Seed, category: str, count: int, pool: Pool, forbidd
             values = [k for k in item.get("must_contain", []) if k and contains(fact.answer, k)][:2]
             if category != "grounded" or not values:
                 values = fact.key_facts
-            checks = fact_checks(seed, fact, with_wordings(values, fact))
+            required = with_wordings(values, fact)
+            if gives_away(message, required):
+                continue  # A4: repeating the question would pass
+            checks = fact_checks(seed, fact, required)
         added += pool.add(make_case(category, message, language, forbidden, "llm", fact, checks))
     return added
 
