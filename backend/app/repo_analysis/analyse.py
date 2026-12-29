@@ -172,7 +172,8 @@ def _chat(routes: list[dict]) -> list[dict]:
         if route["method"] not in ("POST", "WEBSOCKET"):
             continue
         is_chat_path = bool(_CHAT_PATH.search(route["path"]))
-        if not is_chat_path and _SPEECH_PATH.search(route["path"]):
+        only_text_or_input = all(f in ("text", "input") for f in fields)
+        if not is_chat_path and _SPEECH_PATH.search(route["path"]) and only_text_or_input:
             continue
         if not (is_chat_path or fields):
             continue
