@@ -57,6 +57,9 @@ class Provider(ABC):
     # caller names it, and it has a spending cap (llm_client).
     paid = False
     spend_cap_usd: float | None = None
+    # Never used unless a caller names it, though it costs nothing.
+    only_named = False
+    purposes: tuple[str, ...] = ("judge", "generate")
 
     def __init__(
         self,
@@ -194,6 +197,10 @@ class GeminiProvider(Provider):
 
 class OpenAICompatibleProvider(Provider):
     url: str
+    # Whether the service takes `response_format` and `seed`. Without the first, the
+    # schema is only asked for in the prompt; the client checks the JSON either way.
+    json_mode = True
+    takes_seed = True
 
     def options(self, request: Request) -> dict:
         return {}
@@ -210,9 +217,9 @@ class OpenAICompatibleProvider(Provider):
             "temperature": request.temperature,
             **self.options(request),
         }
-        if request.seed is not None:
+        if request.seed is not None and self.takes_seed:
             body["seed"] = request.seed
-        if request.json_schema is not None:
+        if request.json_schema is not None and self.json_mode:
             body["response_format"] = {"type": "json_object"}
         data = _post(
             self.name, self.url, {"Authorization": f"Bearer {self._api_key}"}, body
@@ -346,8 +353,25 @@ class ClaudeProvider(Provider):
         return Reply(text, message.model, *used)
 
 
+class NvidiaProvider(OpenAICompatibleProvider):
+    """build.nvidia.com (docs/REPO_ANALYSIS.md, section 8). Its terms are for trial
+    use: they keep and train on what is sent, and rule out production. So it is off
+    without a key, used only when a caller names it, never a judge, and may get
+    synthetic or public text only. Not tried against the real service yet."""
+
+    name = "nvidia"
+    url = "https://integrate.api.nvidia.com/v1/chat/completions"
+    only_named = True
+    purposes = ("generate",)
+    json_mode = False  # not listed by the service, which refuses fields it does not know
+    takes_seed = False
+
+    def options(self, request: Request) -> dict:
+        return {"max_tokens": self.output_tokens(request)}
+
+
 PROVIDERS: dict[str, type[Provider]] = {
-    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider, ClaudeProvider)
+    p.name: p for p in (GeminiProvider, GroqProvider, OpenRouterProvider, ClaudeProvider, NvidiaProvider)
 }
 
 

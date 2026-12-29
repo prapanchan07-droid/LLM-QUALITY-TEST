@@ -2,6 +2,9 @@
 
 Newest first.
 
+## 2026-12-28, Claude Code, N2 (NVIDIA provider, off)
+The provider class and its `models.yaml` entry, with `NVIDIA_API_KEY` in `.env.example` (empty). Used only when code names it, never to judge; nothing names it yet, and it has never called the real service. Nothing to do for Antigravity: the choice on screen (N4) waits for the trial (N3).
+
 ## 2026-12-28, Claude Code, T61 (what the checks got wrong on a real repository)
 Fixed after a read-only run on a public repository of the user's:
 - The name of a storage place (a `…storage_key`, `…cache_key` or `…session_key` with a dotted name as its value) is no longer a possible secret. A random value, a known key form, or a name that speaks of a secret, API or signing is still reported.
