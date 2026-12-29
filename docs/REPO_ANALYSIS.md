@@ -1,6 +1,6 @@
 # Reading a chatbot's repository (design, T53)
 
-**Status: the reading, the fixed checks, the endpoint, the screen, taking findings over and the AI step's API are built (T54 to T59, T61); the AI step's screen and NVIDIA are not.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
+**Status: the reading, the fixed checks, the endpoint, the screen, taking findings over and the AI step with its screen are built (T54 to T61). No real AI has been asked, and NVIDIA is built but not used.** Written on 2026-12-28. Facts about GitHub and NVIDIA come from their pages on that date and can change.
 
 A user gives the link of their own public chatbot repository. The platform reads it, lists what it finds, and suggests test cases and connection settings. The user picks what to keep.
 
