@@ -3,7 +3,7 @@
 Newest first.
 
 ## 2026-12-28, Claude Code, T59 (the AI step of repository analysis: API)
-Built, tested with a made-up provider only; no real AI was asked. Not merged yet.
+Built, tested with a made-up provider only; no real AI was asked. Merged (PR #102); the screen (T60) is next.
 
 **Changed after review (2026-12-29).** A text that only speaks of passwords, codes or secrecy is no longer held back: it carries `warnings`, and is sent only if it is also named in `confirmed_warnings`. Recognised values and codes are removed from the text.
 
