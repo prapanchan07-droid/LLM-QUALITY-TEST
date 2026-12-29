@@ -467,7 +467,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       )}
 
       {!loading && !error && runs.length === 0 && (
-        <div className="state-box">No runs yet.</div>
+        <div className="state-box">
+          No runs yet. To start one: add a chatbot on <strong>Apps</strong>,
+          confirm facts on <strong>Profile</strong>, make a suite on{" "}
+          <strong>Generate suite</strong>, then create a version and click{" "}
+          <strong>Start run</strong> above.
+        </div>
       )}
 
       {!loading && !error && runs.length > 0 && (

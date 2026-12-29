@@ -176,8 +176,8 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
             Checks a public GitHub repository with fixed rules (no AI, nothing
             is run or installed).{" "}
             <strong>
-              Nothing is stored on the server — leaving this page clears the
-              result.
+              Nothing is stored on the server — switching tabs keeps the result;
+              reloading the page clears it.
             </strong>
           </p>
         </div>
