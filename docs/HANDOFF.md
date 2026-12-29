@@ -2836,3 +2836,7 @@ No PASS or BLOCK rule changed. What a screen may see that is new:
 ## 2026-12-29, Claude Code, night part 4 (security review)
 
 Findings: [SECURITY_REVIEW.md](SECURITY_REVIEW.md). With sign-in off, the API now refuses a request whose `Origin` is not on this computer; the dashboard on localhost is not affected.
+
+## 2026-12-30, Claude Code, night part 5 (reliability)
+
+See [RELIABILITY.md](RELIABILITY.md). `POST /runs/{id}/evaluate` now answers `409` while the run is being evaluated. For Antigravity: disable the Evaluate button while `evaluation_status` is `running`, and show the `detail` of a `409`.
