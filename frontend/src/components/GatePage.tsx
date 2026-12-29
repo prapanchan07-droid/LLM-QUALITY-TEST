@@ -14,6 +14,7 @@ import {
   pickComparablePair,
   shortId,
 } from "../utils/format";
+import { toLabelValuePairs } from "../utils/plainText";
 import {
   ComparisonReportView,
   normalizeJudgeWarnings,
@@ -859,9 +860,21 @@ export function GatePage({ client }: GatePageProps) {
                     style={{ marginTop: "0.75rem" }}
                   >
                     <summary>Gate settings used</summary>
-                    <pre className="json-block">
-                      {JSON.stringify(selected.policy, null, 2)}
-                    </pre>
+                    <dl
+                      className="plain-kv-list"
+                      style={{ margin: "0.35rem 0 0", display: "grid", gap: "0.2rem" }}
+                    >
+                      {toLabelValuePairs(selected.policy).map((row) => (
+                        <div key={row.key}>
+                          <dt style={{ display: "inline", fontWeight: 600 }}>
+                            {row.label}:{" "}
+                          </dt>
+                          <dd style={{ display: "inline", margin: 0 }}>
+                            {row.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   </details>
                 )}
               </div>

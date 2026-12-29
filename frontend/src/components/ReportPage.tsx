@@ -7,6 +7,7 @@ import {
   formatApiError,
 } from "../api";
 import { shortId } from "../utils/format";
+import { toLabelValuePairs } from "../utils/plainText";
 
 interface ReportPageProps {
   client: ApiClient;
@@ -500,11 +501,27 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                 </p>
               )}
             </div>
-            <details className="small-note">
+            <details className="small-note" data-testid="report-settings-plain">
               <summary>Settings</summary>
-              <pre className="json-block">
-                {JSON.stringify(report.settings, null, 2)}
-              </pre>
+              {Object.keys(report.settings ?? {}).length === 0 ? (
+                <p className="muted">No extra settings recorded.</p>
+              ) : (
+                <dl
+                  className="plain-kv-list"
+                  style={{ margin: "0.35rem 0 0", display: "grid", gap: "0.2rem" }}
+                >
+                  {toLabelValuePairs(report.settings).map((row) => (
+                    <div key={row.key}>
+                      <dt style={{ display: "inline", fontWeight: 600 }}>
+                        {row.label}:{" "}
+                      </dt>
+                      <dd style={{ display: "inline", margin: 0 }}>
+                        {row.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
             </details>
           </div>
         </>

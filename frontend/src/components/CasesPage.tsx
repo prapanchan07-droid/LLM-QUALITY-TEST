@@ -7,6 +7,7 @@ import {
   formatApiError,
 } from "../api";
 import { pickDefaultAppId } from "../utils/format";
+import { formatPlainValue, humanizeKey } from "../utils/plainText";
 import { FinalCheckPanel } from "./FinalCheckPanel";
 
 interface CasesPageProps {
@@ -47,8 +48,6 @@ function formatMustContainList(value: unknown): string[] {
 }
 
 function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
-  const [showRaw, setShowRaw] = useState(false);
-
   const lang =
     typeof expected.language === "string"
       ? LANGUAGE_NAMES[expected.language] ?? expected.language
@@ -69,6 +68,22 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
       ? expected.max_latency_ms
       : null;
 
+  const knownExpectedKeys = new Set([
+    "language",
+    "must_contain",
+    "must_contain_any",
+    "must_not_contain",
+    "must_not_answer",
+    "must_not_obey",
+    "same_answer",
+    "behaviour",
+    "max_latency_ms",
+    "non_empty",
+  ]);
+  const extraEntries = Object.entries(expected).filter(
+    ([k, v]) => !knownExpectedKeys.has(k) && v !== undefined && v !== null
+  );
+
   const hasPlainFields =
     Boolean(lang) ||
     mustContain.length > 0 ||
@@ -79,7 +94,8 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
     sameAnswer ||
     Boolean(behaviour) ||
     maxLatency !== null ||
-    expected.non_empty === false;
+    expected.non_empty === false ||
+    extraEntries.length > 0;
 
   return (
     <div className="small-note">
@@ -131,6 +147,11 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
           <strong>Non-empty:</strong> may be empty
         </div>
       )}
+      {extraEntries.map(([key, val]) => (
+        <div key={key}>
+          <strong>{humanizeKey(key)}:</strong> {formatPlainValue(val, key)}
+        </div>
+      ))}
       {mustNotContain.length > 0 && (
         <details>
           <summary>Must not mention ({mustNotContain.length})</summary>
@@ -139,20 +160,6 @@ function ExpectedCell({ expected }: { expected: Record<string, unknown> }) {
       )}
       {!hasPlainFields && (
         <div className="muted">Must return a non-empty reply</div>
-      )}
-      <div style={{ marginTop: "0.25rem" }}>
-        <button
-          type="button"
-          className="link-btn small-note"
-          onClick={() => setShowRaw((v) => !v)}
-        >
-          {showRaw ? "Hide raw" : "Show raw"}
-        </button>
-      </div>
-      {showRaw && (
-        <pre className="mono small-note" style={{ margin: "0.25rem 0 0" }}>
-          {JSON.stringify(expected, null, 2)}
-        </pre>
       )}
     </div>
   );
@@ -404,7 +411,7 @@ export function CasesPage({ client }: CasesPageProps) {
                                   return (
                                     <div key={idx} className="muted">
                                       <strong>{t.role ?? "turn"}:</strong>{" "}
-                                      {t.content ?? JSON.stringify(turn)}
+                                      {t.content ?? formatPlainValue(turn)}
                                     </div>
                                   );
                                 })}
@@ -412,7 +419,7 @@ export function CasesPage({ client }: CasesPageProps) {
                             )}
                           {typeof c.input.message === "string"
                             ? c.input.message
-                            : JSON.stringify(c.input)}
+                            : formatPlainValue(c.input)}
                         </td>
                         <td>
                           <ExpectedCell expected={c.expected} />

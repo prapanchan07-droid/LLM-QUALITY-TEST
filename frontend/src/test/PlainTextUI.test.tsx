@@ -1,0 +1,165 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { ApiClient, AppConnectionSettings, createMockApiClient } from "../api";
+import { AppsPage } from "../components/AppsPage";
+import { RunDetailPage } from "../components/RunDetailPage";
+import { ReportPage } from "../components/ReportPage";
+
+describe("Plain text UI (no raw JSON)", () => {
+  it("shows RunDetail debug and connection settings as plain sections", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const runs = await base.listRuns();
+    const targetRun = runs[0];
+
+    vi.spyOn(base, "getRun").mockResolvedValue({
+      ...targetRun,
+      connection_settings: {
+        key_header: "Authorization",
+        key_prefix: "Bearer",
+        timeout_s: 30,
+        max_parallel: 4,
+      },
+    });
+    vi.spyOn(base, "getRunResults").mockResolvedValue([
+      {
+        id: "res-plain-1",
+        test_case_id: "case-1",
+        repeat_index: 0,
+        latency_ms: 142,
+        error: null,
+        response: {
+          text: "Shipping takes 3 days.",
+          debug: {
+            retrieved_chunks: [
+              { id: "doc-1", text: "Standard shipping is 3 business days.", score: 0.91 },
+            ],
+            language: "en",
+            latency_ms: 142,
+            tool_calls: [
+              { name: "lookup_shipping", arguments: { zip: "10001" }, result: "3 days" },
+            ],
+          },
+        },
+      },
+    ]);
+
+    render(
+      <RunDetailPage
+        client={base}
+        runId={targetRun.id}
+        onBack={() => {}}
+      />
+    );
+
+    const connDetails = await screen.findByTestId("run-connection-settings");
+    expect(connDetails).toHaveTextContent("Key header: Authorization");
+    expect(connDetails).toHaveTextContent("Timeout (seconds): 30 s");
+    expect(connDetails).not.toHaveTextContent('"key_header"');
+
+    // Expand the result row.
+    await user.click(await screen.findByRole("button", { name: /Details/i }));
+    const debugSection = await screen.findByTestId("result-debug-plain");
+    expect(debugSection).toHaveTextContent("Documents the bot looked up (1)");
+    expect(debugSection).toHaveTextContent("Standard shipping is 3 business days.");
+    expect(debugSection).toHaveTextContent("Language: en");
+    expect(debugSection).toHaveTextContent("Reply time: 142 ms");
+    expect(debugSection).toHaveTextContent("lookup_shipping");
+    expect(debugSection).not.toHaveTextContent("Debug JSON");
+    expect(debugSection).not.toHaveTextContent('"retrieved_chunks"');
+  });
+
+  it("shows ReportPage settings as readable label and value pairs", async () => {
+    const base = createMockApiClient();
+    const runs = await base.listRuns();
+    vi.spyOn(base, "getRunReport").mockResolvedValue({
+      ...(await base.getRunReport(runs[0].id)),
+      settings: { repeats: 3, judge: "gemini", min_effect: 0.05 },
+    });
+
+    render(<ReportPage client={base} runId={runs[0].id} onBack={() => {}} />);
+
+    const settings = await screen.findByTestId("report-settings-plain");
+    expect(settings).toHaveTextContent("Repeats per question: 3");
+    expect(settings).toHaveTextContent("Judge: gemini");
+    expect(settings).not.toHaveTextContent('"repeats"');
+  });
+
+  it("preserves nested body templates and edits headers via name/value rows on AppsPage", async () => {
+    const user = userEvent.setup();
+    const nestedMessages = [
+      { role: "system", content: "You are a helpful bot." },
+      { role: "user", content: "{{question}}" },
+    ];
+    const initialConn: AppConnectionSettings = {
+      body: {
+        model: "gpt-4o-mini",
+        temperature: 0.2,
+        messages: nestedMessages,
+      },
+      request: { message: "message", language: "language" },
+      response: { reply: "choices.0.message.content", debug: "debug" },
+      key_header: "Authorization",
+      key_prefix: "Bearer",
+      headers: { "X-Client": "demo" },
+      max_parallel: 4,
+      requests_per_minute: null,
+      timeout_s: 30,
+      key_is_set: true,
+      daily_limit: 100,
+      sent_today: 0,
+      left_today: 100,
+    };
+
+    const updateAppConnection = vi.fn().mockResolvedValue(initialConn);
+    const testAppConnection = vi.fn().mockResolvedValue({
+      ok: true,
+      problem: null,
+      message: "OK",
+      http_status: 200,
+      latency_ms: 80,
+      reply: "Hello!",
+      fields: [],
+      answer: null,
+    });
+    const client = {
+      listApps: vi.fn().mockResolvedValue([
+        { id: "app-nested", name: "Nested Bot", created_at: "2026-12-01T00:00:00Z" },
+      ]),
+      getAppConnection: vi.fn().mockResolvedValue(initialConn),
+      updateAppConnection,
+      testAppConnection,
+    } as unknown as ApiClient;
+
+    render(<AppsPage client={client} operator />);
+    await user.click(await screen.findByRole("button", { name: "Connection settings" }));
+
+    expect(await screen.findByTestId("nested-body-preserved-note")).toHaveTextContent(
+      "messages"
+    );
+    expect(screen.getByLabelText("Header name 1")).toHaveValue("X-Client");
+    expect(screen.getByLabelText("Header value 1")).toHaveValue("demo");
+
+    // Edit model and add a header; nested messages must stay identical.
+    const modelInput = screen.getByLabelText("Request model");
+    await user.clear(modelInput);
+    await user.type(modelInput, "gpt-4.1-mini");
+
+    await user.click(screen.getByRole("button", { name: "Add header" }));
+    await user.type(screen.getByLabelText("Header name 2"), "X-Env");
+    await user.type(screen.getByLabelText("Header value 2"), "staging");
+
+    await user.click(screen.getByRole("button", { name: "Save and test" }));
+    await waitFor(() => {
+      expect(updateAppConnection).toHaveBeenCalledTimes(1);
+    });
+    const sent = updateAppConnection.mock.calls[0][1];
+    expect(sent.headers).toEqual({ "X-Client": "demo", "X-Env": "staging" });
+    expect(sent.body).toEqual({
+      model: "gpt-4.1-mini",
+      temperature: 0.2,
+      messages: nestedMessages,
+    });
+  });
+});

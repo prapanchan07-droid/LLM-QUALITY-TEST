@@ -364,7 +364,7 @@ describe("T20: Apps page, estimates, single failures, wording, and T17b", () => 
       "2026-12-24, 2026-12-25"
     );
     expect(screen.getByTestId("run-connection-settings")).toHaveTextContent(
-      "timeout_s"
+      "Timeout (seconds): 30 s"
     );
 
     await user.click(screen.getByRole("button", { name: "Continue" }));

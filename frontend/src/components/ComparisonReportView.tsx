@@ -8,6 +8,7 @@ import {
   ROOT_CAUSE_NAMES,
 } from "../api";
 import { loadSuiteQuestionsMap, shortId } from "../utils/format";
+import { formatPlainValue } from "../utils/plainText";
 
 const FAILED_CASES_PAGE = 10;
 
@@ -165,8 +166,7 @@ function formatJudges(list: string[]): string {
 }
 
 function formatSettingValue(value: unknown): string {
-  if (value === null || value === undefined) return "not set";
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return formatPlainValue(value);
 }
 
 function SettingsChangedSection({
