@@ -38,6 +38,7 @@ const KNOWN_LABELS: Record<string, string> = {
   on_flaky_drop: "On flaky questions getting worse",
   min_flaky_drop: "Minimum flaky drop",
   max_flaky_chance: "Max flaky chance",
+  untested: "Checks that could not be tested",
   metrics: "Gated checks",
   judge: "Judge",
   judge_model: "Judge model",

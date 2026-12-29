@@ -47,6 +47,7 @@ const REASON_LABELS: Record<string, string> = {
   app_error: "Application error on a question the baseline answered",
   flaky_drop: "Flaky questions got worse",
   small_check_worse: "A question got worse in a check with few questions",
+  untested_check: "A check could not be tested",
 };
 
 const POLICY_ACTION_KEYS = [

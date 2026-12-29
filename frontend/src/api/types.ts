@@ -408,6 +408,7 @@ export interface ComparisonReport {
   failed_parts?: Record<string, number>;
   single_failures?: SingleFailuresReport | null;
   settings_changed?: SettingChangedEntry[] | null;
+  untested?: Array<{ metric: string; questions: number; error: string }>;
   latency_ms: LatencyComparison | null;
 }
 

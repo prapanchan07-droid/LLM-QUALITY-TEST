@@ -363,4 +363,44 @@ describe("Plain text UI (no raw JSON)", () => {
     await waitFor(() => expect(createGateSpy).toHaveBeenCalled());
     expect(createGateSpy.mock.calls[0][0].policy).toBeUndefined();
   });
+
+  it("renders plain-English label for PR #112 untested_check reason and untested comparison field", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const gates = await base.listGates();
+    const sampleGate = await base.getGate(gates[0].id);
+
+    vi.spyOn(base, "listGates").mockResolvedValue([gates[0]]);
+    vi.spyOn(base, "getGate").mockResolvedValue({
+      ...sampleGate,
+      verdict: "block",
+      reasons: [
+        {
+          code: "untested_check",
+          metric: "right_tool",
+          severity: "high",
+          message: "'right_tool' could not be tested.",
+        },
+      ],
+      comparison: {
+        ...sampleGate.comparison,
+        untested: [
+          { metric: "right_tool", questions: 2, error: "HTTP 500" },
+        ],
+      },
+    });
+
+    render(<GatePage client={base} />);
+    const row = await screen.findByTestId(`gate-row-${gates[0].id}`);
+    await user.click(within(row).getByRole("button"));
+
+    expect(
+      await screen.findByText("A check could not be tested")
+    ).toBeInTheDocument();
+    const untestedBox = screen.getByTestId("untested-checks-section");
+    expect(untestedBox).toHaveTextContent("Checks that could not be tested");
+    expect(untestedBox).toHaveTextContent("Right tool");
+    expect(untestedBox).toHaveTextContent("all 2 questions got no reply");
+    expect(untestedBox).toHaveTextContent("HTTP 500");
+  });
 });

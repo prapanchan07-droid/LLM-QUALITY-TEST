@@ -514,6 +514,31 @@ export function ComparisonReportView({
           </div>
         )}
 
+      {report.untested && report.untested.length > 0 && (
+        <div
+          className="warnings-box"
+          data-testid="untested-checks-section"
+          style={{ marginTop: "0.75rem" }}
+        >
+          <strong>Checks that could not be tested</strong>
+          <ul>
+            {report.untested.map((item) => {
+              const label = METRIC_NAMES[item.metric] ?? item.metric;
+              const qText =
+                item.questions === 1
+                  ? "its only question got no reply"
+                  : `all ${item.questions} questions got no reply`;
+              return (
+                <li key={item.metric}>
+                  <strong>{label}:</strong> {qText} in either version (example:{" "}
+                  {item.error}).
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">
           <strong>Warnings</strong>
