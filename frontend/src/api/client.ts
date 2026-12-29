@@ -51,6 +51,10 @@ import {
   ProfileConfirmResponse,
   ProfileDraftRequest,
   ProfileDraftResponse,
+  RepoAiJobStatus,
+  RepoAiPreviewResponse,
+  RepoAiStartRequest,
+  RepoAiStartResponse,
   RepoAnalysisResponse,
   RepoTakeRequest,
   RepoTakeResponse,
@@ -840,6 +844,42 @@ export function createHttpApiClient(
           body: JSON.stringify(payload),
         },
         SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    previewRepoAi(appId: string, url: string): Promise<RepoAiPreviewResponse> {
+      return requestJson<RepoAiPreviewResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/repo-analysis/ai/preview`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    startRepoAi(
+      appId: string,
+      payload: RepoAiStartRequest
+    ): Promise<RepoAiStartResponse> {
+      return requestJson<RepoAiStartResponse>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/repo-analysis/ai`,
+        getAdminKey,
+        {
+          method: "POST",
+          body: JSON.stringify(payload),
+        },
+        SLOW_REQUEST_TIMEOUT_MS
+      );
+    },
+    getRepoAiJob(appId: string, jobId: string): Promise<RepoAiJobStatus> {
+      return requestJson<RepoAiJobStatus>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/repo-analysis/ai/${encodeURIComponent(
+          jobId
+        )}`,
+        getAdminKey
       );
     },
   };
@@ -1731,6 +1771,86 @@ export function createMockApiClient(): ApiClient {
               }
             : null,
         analyses_left_today: 8,
+      };
+    },
+    async previewRepoAi(
+      _appId: string,
+      url: string
+    ): Promise<RepoAiPreviewResponse> {
+      return {
+        link: url,
+        texts: [
+          {
+            id: "txt-1",
+            kind: "document",
+            file: "facts.md",
+            line: 1,
+            name: "facts.md",
+            text: "Line 1: Returns accepted within 30 days.\nLine 2: Ask staff for secret code policy.",
+            removed: [{ why: "recognised secret", count: 1 }],
+            warnings: [
+              {
+                line: 2,
+                sentence: "Line 2: Ask staff for secret code policy.",
+                why: "Mentions secrecy or a code",
+              },
+            ],
+          },
+        ],
+        held_back: [
+          { file: "private_notes.md", line: null, why: "Marked as private" },
+        ],
+        instructions: [
+          { for: "facts", text: "Extract checkable facts only." },
+        ],
+        providers: [
+          { name: "groq", model: "openai/gpt-oss-120b", ready: true },
+        ],
+        notice: "Texts are sent to external free-tier AI providers. Do not send personal data.",
+        fingerprint: "mock-fp-1",
+        analyses_left_today: 7,
+      };
+    },
+    async startRepoAi(
+      _appId: string,
+      _payload: RepoAiStartRequest
+    ): Promise<RepoAiStartResponse> {
+      return {
+        job: "mock-ai-job-1",
+        llm_requests_at_most: 1,
+        analyses_left_today: 6,
+      };
+    },
+    async getRepoAiJob(
+      _appId: string,
+      _jobId: string
+    ): Promise<RepoAiJobStatus> {
+      return {
+        status: "done",
+        result: {
+          facts: [
+            {
+              id: "ai-f1",
+              question: "What is the return window?",
+              answer: "30 days.",
+              required: ["30 days"],
+              language: "en",
+              source_name: "facts.md",
+              sentence: "Returns accepted within 30 days.",
+              conflicts_with: [],
+            },
+          ],
+          about: {
+            purpose: "Answer customer policy questions.",
+          },
+          off_topic_questions: [],
+          dropped: [],
+          dropped_count: 0,
+          warnings: [],
+          incomplete: null,
+          llm_requests: 1,
+          models: ["groq:openai/gpt-oss-120b"],
+        },
       };
     },
     async getRunReport(runId: string): Promise<RunReport> {

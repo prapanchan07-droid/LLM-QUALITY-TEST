@@ -7,6 +7,7 @@ import {
   formatApiError,
 } from "../api";
 import { formatLocalTime, pickDefaultAppId } from "../utils/format";
+import { RepoAiStepPanel } from "./RepoAiStepPanel";
 import { RepoTakePanel } from "./RepoTakePanel";
 
 interface RepoAnalysisPageProps {
@@ -663,6 +664,9 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
             )}
           </div>
         </div>
+      )}
+      {appId && url.trim() && (
+        <RepoAiStepPanel client={client} appId={appId} url={url} />
       )}
     </section>
   );
