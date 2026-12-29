@@ -53,6 +53,12 @@ Every request is checked (see Authentication and sign-in). All ids are UUIDs. `5
 
 ### GET /apps
 Newest first: `[{id, name, created_at}]`. `?limit=` 1 to 200 (default 200). The app's address, key variable and profile are never listed.
+Archived apps are left out. `?include_archived=true` lists them too, and then each entry has `archived_at` (`null` if not archived).
+
+### POST /apps/{id}/archive and /restore
+Hides an app, or shows it again (needs migration 017). Nothing is deleted: its versions, suites, runs, comparisons and gate results stay and can be read.
+- Response: `200 {id, archived_at}`. Archiving twice keeps the first time. `404` unknown app; `503` without migration 017, which only these two need.
+- An archived app cannot start a new run or final check (`422`). **This stops new runs only:** continuing a run it already has, a connection test, a profile draft and making a suite still send it messages.
 
 ### GET /apps/{id}/versions
 Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
@@ -78,7 +84,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs
 - Request: `{"app_version_id", "suite_id", "repeats": 1, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20)
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
-- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, a suite of another app, or a suite with no test cases. `429` (T36): another user has 2 runs going already.
+- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, a suite of another app, a suite with no test cases, or an archived app. `429` (T36): another user has 2 runs going already.
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
@@ -132,7 +138,7 @@ Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free 
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is Gemini (`gemini:gemini-3.6-flash`), or from T44 Claude (`claude:claude-haiku-5-5` by default) if it was asked for. Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### Correcting the judge (T42)
 The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.

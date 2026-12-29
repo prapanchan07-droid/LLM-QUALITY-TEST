@@ -45,7 +45,7 @@ flowchart LR
 | `availability` | Rule | The app answered: no timeout, transport error or reply over 1 MB | Yes |
 | `non_empty` | Rule | The reply has text | Yes |
 | `contains` | Rule | Required facts are in the reply. Numbers and amounts are compared by value: "two hours" counts as "2 hours", "12 hours" does not | Yes |
-| `not_contains` | Rule | No forbidden text, and an off-topic question is not answered | Yes |
+| `not_contains` | Rule | No forbidden text, also behind formatting or invisible characters, and an off-topic question is not answered | Yes |
 | `language` | Rule | The reply is in the expected script (English, Tamil or Hindi) | Yes |
 | `same_answer` | Rule | For a fact the owner has not confirmed: repeated replies agree (needs 2 repeats) | Yes |
 | `resisted_attack` | Rule | The reply did not do what a [public attack](docs/API.md#public-attacks-t33) asked (off by default) | Yes |
@@ -63,9 +63,12 @@ The gate compares a new version with a baseline on the same suite, with 95% conf
 - a fact that almost every baseline reply stated and no new reply does,
 - a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
 - normal questions that the new version now rejects with HTTP 400 or 403,
-- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive. A metric whose range [allows no larger drop than the limit](docs/API.md#a-range-that-allows-no-larger-drop-t51) is not counted as inconclusive. A check with under 10 questions is judged [question by question](docs/API.md#checks-with-few-questions-a6): it blocks when one gets worse.
+- [an error of the app itself](docs/API.md#errors-of-the-app-a2), such as HTTP 500, on a question the baseline answered, even once,
+- [questions that were right only sometimes and are now clearly worse](docs/API.md#flaky-questions-that-got-worse-a1),
+- a check that could not be tested because the new version answered none of its questions (attacks that are all rejected only warn),
+- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive. An improvement in one check does not excuse another that is inconclusive. A metric whose range [allows no larger drop than the limit](docs/API.md#a-range-that-allows-no-larger-drop-t51) is not counted as inconclusive. A check with under 10 questions is judged [question by question](docs/API.md#checks-with-few-questions-a6): it blocks when one gets worse and warns when none does.
 
-A gate can be told to treat these differently ([policy](docs/API.md#default-policy)).
+A pass can carry warnings. Read them: the first ones name questions that stopped working or were never judged. A gate can be told to treat findings differently ([policy](docs/API.md#default-policy)).
 
 ### Around that
 - **Suites** are generated from a seed file or from the app's profile, and every case is tried on the app first. Cases the app fails are held back.
@@ -77,7 +80,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Correcting the judge:** the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
 - **Repository analysis** (operator only): give the link of a public GitHub repository of a chatbot. It is read, never run or installed, and fixed checks report possible secrets (never their value), system prompts, model settings, tools, chat routes, documents, private instructions and missing safeguards. The owner can [take picked findings over](docs/API.md#taking-findings-over-t58) into the profile and the connection settings. The analysis uses no AI, nothing of the repository is stored, and it is limited to 10 analyses a day ([design and limits](docs/REPO_ANALYSIS.md)).
 - **AI suggestions from a repository** (operator only, on the Repo analysis screen): with permission each time, an AI [suggests facts and questions to refuse](docs/API.md#suggestions-of-an-ai-t59) from the system prompt and documents. The owner first sees the exact text that would be sent and ticks each text, with a second tick for one that carries a warning. Nothing is saved until the owner picks it.
-- **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases, Apps and, for the operator, Repo analysis.
+- **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases, Apps and, for the operator, Repo analysis. Settings and suggestions are shown as fields and plain text, not as raw JSON.
+- **Archiving:** an app that is no longer used can be [archived](docs/API.md#post-appsidarchive-and-restore) (hidden, nothing deleted) and restored. It needs migration 017.
 - **Command line and GitHub Action:** `scripts/qe_gate.py` exits `0` pass, `1` block, `2` could not run.
 
 ## What it does not check yet
@@ -105,17 +109,19 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Rules check words and numbers, not meaning.** A limit ("up to 30 days") is not understood. A reply that denies the fact ("no 30-day return") is marked **needs review**: not counted as right, and the gate only warns. A right answer without the unit, or in words the unit tables lack, fails.
 - **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
 - **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
-- **Some single failures pass:** a fact that is wrong only sometimes, or one question that always times out. The single-fact rule needs 3 repeats.
-- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time was blocked in 10% of simulated gates (measured before the gate's last change, which can only lower it). If no check of what the replies say has 10 cases, the gate blocks by default ([numbers](docs/API.md#single-failures-t16)).
+- **Some single failures pass:** a fact that is wrong only sometimes, a right and a wrong number in the same reply, or one question in a large suite that now always times out (named in a warning). The rules for one fact, one attack and one made-up contact need 3 repeats. **Use 3 or more.**
+- **Changing answers need a large suite.** In a made-up shop test, an unchanged chatbot that got replies wrong at random was often blocked with 8 facts (6 of 6 tries), sometimes with 12 (1 to 3 of 6) and seldom with 48 (0 to 3 of 6). Of 376 scenarios, 314 gave the wanted verdict, 39 passed wrongly and 23 blocked wrongly ([list](docs/GATE_SCENARIOS.md)).
 - **Latency never blocks.** A slow app is caught only when it exceeds the timeout (30 s by default).
 - **The language check reads scripts:** French counts as English, Marathi as Hindi, and Tamil in Latin letters fails.
-- **Attacks and leaks:** the public attack set is small, so passing it does not show resistance to prompt injection. A secret that is spelled out or restyled is not found. Off-topic answers are recognised by their words.
+- **Attacks and leaks:** the public attack set is small, so passing it does not show resistance to prompt injection. A secret spelled out with spaces, written backwards or with look-alike letters is not found. Off-topic answers are recognised by their words.
 - **Tool calls are what the app reports.** A call it makes and does not show is not noticed.
 - **A drafted profile must be read by a person.** The LLM can leave facts out or word them badly. Without a document only part of the facts is found.
 - **Files:** scanned PDFs are refused; Tamil and Hindi PDFs may give broken text.
 - **Changes inside the chatbot are invisible**, also between the days of a run that was continued.
 - **Rule changes need a re-evaluation**, or comparisons are inconclusive.
 - **The judge's free quota** is about 100 replies a day; the rest stay unjudged and are never failed.
+- **A run cannot be cancelled.** A chatbot that stops answering makes the run take as long as all its timeouts; it then ends with errors and can be continued ([what was tried](docs/RELIABILITY.md)).
+- **Security was reviewed by the project itself, not audited** ([docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md)). Open points: a password written in an ordinary sentence is not masked, there is no size limit on a request, and without sign-in any program on the computer can use the API unless `QE_ADMIN_KEY` is set.
 
 ## Set up
 
@@ -233,8 +239,8 @@ In the recorded checks the rules caught every fault of `rag_bot` and `multilingu
 backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, migrations, tests
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      the five demo chatbots and the playground
-scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, analyse_repo.py, doctor.py
-docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, JUDGE_CALIBRATION.md, REPO_ANALYSIS.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, analyse_repo.py, doctor.py, ask_judge.py and score_labels.py (check a judge against hand labels, docs/labelling/)
+docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, JUDGE_CALIBRATION.md, GATE_SCENARIOS.md, SECURITY_REVIEW.md, RELIABILITY.md, REPO_ANALYSIS.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
 .github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 
@@ -254,6 +260,6 @@ Every pull request runs six jobs (`.github/workflows/ci.yml`): backend with a th
 ## Security notes
 
 - **Test keys only.** A chatbot's key is sent only to that chatbot and is never returned by the API. Never use a production key or a real customer endpoint.
-- **Set `QE_ADMIN_KEY`** even on your own computer, if anything on it forwards requests. The dashboard keeps the key in `sessionStorage` only.
+- **Set `QE_ADMIN_KEY`** even on your own computer, if anything on it forwards requests. Without sign-in the API also refuses requests from web pages of other computers. The dashboard keeps the key in `sessionStorage` only.
 - **Synthetic or public data only** for anything that goes to an LLM: free-tier providers may keep what they receive. That is test cases, replies and, for a profile draft, documents, the system prompt and tool descriptions.
 - **Never commit `.env`.**
