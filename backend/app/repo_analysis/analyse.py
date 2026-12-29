@@ -49,6 +49,7 @@ _RULES = re.compile(r"off[- ]?topic|only (answer|help|respond|discuss|talk|assis
 _CHANGES = re.compile(r"(^|_)(create|update|delete|remove|send|book|cancel|pay|refund|transfer|order|purchase|write|"
                       r"insert|submit|register|change|set|add|modify|reset)(_|$)", re.I)
 _CHAT_PATH = re.compile(r"chat|ask|message|query|reply|convers|complet|respond|answer", re.I)
+_SPEECH_PATH = re.compile(r"speech|\btts\b|text[-_]?to[-_]?speech|voice|audio|speak|synth|transcrib", re.I)
 _QUESTION_FIELDS = ("message", "question", "query", "prompt", "text", "input", "user_input", "messages")
 _REPLY_FIELDS = ("reply", "answer", "response", "message", "text", "output", "content", "result")
 _WRITES = ("POST", "PUT", "PATCH", "DELETE", "WEBSOCKET")
@@ -168,7 +169,13 @@ def _chat(routes: list[dict]) -> list[dict]:
     chats = []
     for route in routes:
         fields = [f for f in _QUESTION_FIELDS if f in route["inputs"]]
-        if route["method"] not in ("POST", "WEBSOCKET") or not (_CHAT_PATH.search(route["path"]) or fields):
+        if route["method"] not in ("POST", "WEBSOCKET"):
+            continue
+        is_chat_path = bool(_CHAT_PATH.search(route["path"]))
+        only_text_or_input = all(f in ("text", "input") for f in fields)
+        if not is_chat_path and _SPEECH_PATH.search(route["path"]) and only_text_or_input:
+            continue
+        if not (is_chat_path or fields):
             continue
         reply = next((f for f in _REPLY_FIELDS if f in route["outputs"]), None)
         chats.append({**route, "body_field": fields[0] if fields else None, "reply_path": reply})

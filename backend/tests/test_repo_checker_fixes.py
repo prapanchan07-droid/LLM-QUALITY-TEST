@@ -238,3 +238,102 @@ def test_a_prompt_with_words_around_a_placeholder_keeps_its_length():
     found = report({"chat.py": 'def ask(name):\n    system = f"You help the customers of the shop called {name} with their orders."\n'
                                '    return send(system=system)\n'})
     assert [p["built_in_code"] for p in found["prompts"]] == [False]
+
+
+# --- speech routes are not chat routes ---
+
+@pytest.mark.parametrize("path", [
+    "/speech",
+    "/api/v1/speech",
+    "/api/v1/tts",
+    "/api/v1/text-to-speech",
+    "/api/v1/audio/speech",
+    "/api/v1/voice/synthesize",
+])
+def test_a_speech_route_taking_text_is_not_a_chat_route(path):
+    found = report({"api/speech.py": (
+        "from fastapi import FastAPI\n"
+        "from pydantic import BaseModel\n"
+        "app = FastAPI()\n"
+        "class Speak(BaseModel):\n"
+        "    text: str\n"
+        f'@app.post("{path}")\n'
+        "def speak(body: Speak): pass\n"
+    )})
+    assert found["routes"] == []
+    assert concerns(found) == [f"no login on the route POST {path}: not found"]
+
+
+def test_audio_speech_with_input_field_is_not_a_chat_route():
+    found = report({"api/speech.py": (
+        "from fastapi import FastAPI\n"
+        "from pydantic import BaseModel\n"
+        "app = FastAPI()\n"
+        "class SpeechReq(BaseModel):\n"
+        "    input: str\n"
+        '@app.post("/v1/audio/speech")\n'
+        "def speak(body: SpeechReq): pass\n"
+    )})
+    assert found["routes"] == []
+    assert concerns(found) == ["no login on the route POST /v1/audio/speech: not found"]
+
+
+@pytest.mark.parametrize("path, field", [
+    ("/voice", "message"),
+    ("/api/voice-assistant", "question"),
+    ("/audio-bot", "prompt"),
+    ("/synthesis/summarize", "query"),
+])
+def test_speech_named_routes_with_chat_fields_remain_chat_routes(path, field):
+    found = report({"api/assistant.py": (
+        "from fastapi import FastAPI\n"
+        "from pydantic import BaseModel\n"
+        "app = FastAPI()\n"
+        "class Body(BaseModel):\n"
+        f"    {field}: str\n"
+        f'@app.post("{path}")\n'
+        "def handle(body: Body): return {'reply': 'ok'}\n"
+    )})
+    assert [(r["method"], r["path"], r["body_field"]) for r in found["routes"]] == [
+        ("POST", path, field)
+    ]
+    assert concerns(found) == ["no login on the chat route: not found"]
+
+
+def test_speech_route_does_not_steal_chat_concerns_from_real_chat_route():
+    # a_speech.py sorts before z_chat.py alphabetically.
+    found = report({
+        "api/a_speech.py": (
+            "from fastapi import APIRouter\n"
+            "from pydantic import BaseModel\n"
+            'router = APIRouter(prefix="/api/v1")\n'
+            "class SpeechBody(BaseModel):\n"
+            "    text: str\n"
+            '@router.post("/speech")\n'
+            "def synthesize(body: SpeechBody): pass\n"
+        ),
+        "api/z_chat.py": (
+            "from fastapi import APIRouter\n"
+            "from pydantic import BaseModel\n"
+            'router = APIRouter(prefix="/api/v1/chat")\n'
+            "class ChatBody(BaseModel):\n"
+            "    message: str\n"
+            '@router.post("/messages")\n'
+            "def send_message(body: ChatBody): return {'reply': 'hi'}\n"
+        ),
+        "main.py": (
+            "from fastapi import FastAPI\n"
+            "from api import a_speech, z_chat\n"
+            "app = FastAPI()\n"
+            "app.include_router(a_speech.router)\n"
+            "app.include_router(z_chat.router)\n"
+        ),
+    })
+    assert [(r["method"], r["path"], r["file"]) for r in found["routes"]] == [
+        ("POST", "/api/v1/chat/messages", "api/z_chat.py")
+    ]
+    by_check = {c["check"]: c["file"] for c in found["concerns"]}
+    assert by_check["no login on the chat route: not found"] == "api/z_chat.py"
+    assert by_check["no login on the route POST /api/v1/speech: not found"] == "api/a_speech.py"
+    assert by_check["no limit on the length of a message: not found"] == "api/z_chat.py"
+    assert by_check["no limit on the number of requests: not found"] == "api/z_chat.py"
