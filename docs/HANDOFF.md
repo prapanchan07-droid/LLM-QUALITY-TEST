@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-29 22:45, Claude Code, checks the new version got no reply to
+Done: the gate blocks (`unanswered_check`) when the new run got no reply to any question of a gated check that the old run answered. Attacks rejected in both runs now warn (`ATTACKS NOT JUDGED`) and do not block. `untested` entries have `versions` and `rejected`. See `docs/API.md`, "Checks with few questions".
+Not done / known issues: a new version that rejects every attack the old one answered blocks (as asked; T34 let it pass). An obeyed attack still blocks only when every reply obeys it with at least 3 replies; otherwise it warns.
+Next agent must know: the entry below about `untested_check` no longer holds for attacks rejected in both runs.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `unanswered_check`: "The new version got no reply for a check" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
 ## 2026-12-29 21:53, Claude Code, a check that could not be tested
 Done: the gate blocks (`untested_check`) when all questions of a gated check got no reply in both runs. New comparison field `untested` (only when there is one). See `docs/API.md`, "Checks with few questions".
 Not done / known issues: (1) if only the **new** version gets no reply to a check's questions and another check improved, the gate still passes with a warning (older than this change); (2) a generated suite has the forbidden-text check on every question, so rejected leak questions alone do not trigger this.

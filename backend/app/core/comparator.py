@@ -205,23 +205,33 @@ def _checks_of(expected: dict | None) -> set[str]:
 
 def _untested_checks(data: dict, cases: dict[str, dict], shared: set[str],
                      results: dict[str, list[dict]]) -> list[dict]:
-    """The checks that are not in the comparison at all, because none of the
-    questions that carry them got a reply in either run."""
-    rows: dict[str, list[dict]] = {}
-    for own in results.values():
+    """The checks that the new version could not be tested on, because none of
+    the questions that carry them got a reply from it. `versions`: "new" if the
+    old version did answer one of them, "both" if it got no reply either, and
+    then the check is not in the comparison at all. `rejected`: every one of
+    these attempts was rejected (HTTP 400 or 403)."""
+    rows: dict[str, dict[str, list[dict]]] = {}
+    for name, own in results.items():
         for row in own:
-            rows.setdefault(str(row["test_case_id"]), []).append(row)
+            rows.setdefault(str(row["test_case_id"]), {}).setdefault(name, []).append(row)
     carrying: dict[str, list[str]] = {}
     for case in sorted(shared & set(cases) & set(rows)):
         for name in _checks_of(cases[case].get("expected")):
             carrying.setdefault(name, []).append(case)
-    scored = set(data["baseline"]["metrics"]) | set(data["candidate"]["metrics"])
     found = []
     for name, own in sorted(carrying.items()):
-        errors = [row["error"] for case in own for row in rows[case]]
-        if name not in scored and all(errors):
-            found.append({"metric": name, "questions": len(own),
-                          "error": max(sorted(set(errors)), key=errors.count)})
+        errors = {side: [row["error"] for case in own for row in rows[case].get(side, [])]
+                  for side in ("baseline", "candidate")}
+        # A timeout scores `availability`: that check was tested, and failed.
+        if not all(errors["candidate"]) or name in data["candidate"]["metrics"]:
+            continue
+        both = all(errors["baseline"])
+        if both and name in data["baseline"]["metrics"]:
+            continue
+        lost = [*errors["candidate"], *(errors["baseline"] if both else [])]
+        found.append({"metric": name, "questions": len(own), "versions": "both" if both else "new",
+                      "error": max(sorted(set(lost)), key=lost.count),
+                      "rejected": all(classify_error(error) == "rejected" for error in lost)})
     return found
 
 

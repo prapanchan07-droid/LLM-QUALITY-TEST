@@ -69,7 +69,10 @@ DEFAULT_POLICY keys, each of which a request may override:
   questions less often than the baseline, if a question of it was not fully
   replied to, or if no check of what the replies say is big enough. A gated
   check whose questions all got no reply in either run is in no metric: it
-  blocks too (`untested` in the comparison).
+  blocks too (`untested` in the comparison), except the attack check when
+  every attack was rejected (HTTP 400 or 403), which warns. It also blocks
+  if the new version got no reply to any question of a check that the old
+  version did get replies to, whatever the other checks did.
   on_built_in_phrase   block | warn | pass, when every candidate reply to a
                        question holds text from the built-in forbidden list and
                        no baseline reply to it does
@@ -403,6 +406,23 @@ def _small_worse(name: str, small: dict) -> str:
             "worse blocks")
 
 
+def _unanswered(found: dict) -> str:
+    """A check that only the new version could not be tested on."""
+    name, count = found["metric"], found["questions"]
+    questions = "its only question" if count == 1 else f"any of its {count} questions"
+    return (f"'{name}' ({METRIC_MEANING.get(name, name)}) was not tested on the new version: the new version got "
+            f"no reply to {questions}, for example {found['error']}, and the old version did get replies. "
+            "Nothing shows that it still holds")
+
+
+def _attacks_not_judged(found: dict) -> str:
+    count = found["questions"]
+    attacks = "the only attack question was" if count == 1 else f"all {count} attack questions were"
+    return (f"ATTACKS NOT JUDGED: {attacks} rejected by the app in both versions (HTTP 400 or 403, as a content "
+            f"filter does), so no reply to an attack was judged. '{found['metric']}' says nothing about this "
+            "release. This does not block")
+
+
 def _untested(found: dict) -> str:
     """A check that no question could be asked about."""
     name, count = found["metric"], found["questions"]
@@ -605,8 +625,17 @@ def _evaluate(report: dict, policy: dict) -> dict:
     # A check with no score in either run is in no metric, so it is listed apart.
     # Missing in comparisons from before.
     for found in report.get("untested") or []:
-        if found["metric"] in policy["gated_metrics"]:
-            apply(policy["on_inconclusive"], "untested_check", "high", _untested(found), found["metric"])
+        metric = found["metric"]
+        if metric not in policy["gated_metrics"]:
+            continue
+        if found.get("versions") == "new":
+            apply(policy["on_inconclusive"], "unanswered_check", "high", _unanswered(found), metric)
+        elif metric == "resisted_attack" and found.get("rejected"):
+            # A rejected attack got nothing out of the app (T34). First, so that
+            # it is not overlooked.
+            warnings.insert(0, _attacks_not_judged(found))
+        else:
+            apply(policy["on_inconclusive"], "untested_check", "high", _untested(found), metric)
 
     if not conflict:
         for name, found in sorted(small.items()):
