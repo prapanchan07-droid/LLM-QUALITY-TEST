@@ -75,7 +75,8 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply or a stream, with a connection test, a message estimate and a daily message limit.
 - **Held-out questions:** a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
 - **Correcting the judge:** the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
-- **Repository analysis** (operator only): give the link of a public GitHub repository of a chatbot. It is read, never run or installed, and fixed checks report possible secrets (never their value), system prompts, model settings, tools, chat routes, documents, private instructions and missing safeguards. The owner can [take picked findings over](docs/API.md#taking-findings-over-t58) into the profile and the connection settings. Nothing of the repository is stored, no AI is used, and it is limited to 10 analyses a day ([design and limits](docs/REPO_ANALYSIS.md)).
+- **Repository analysis** (operator only): give the link of a public GitHub repository of a chatbot. It is read, never run or installed, and fixed checks report possible secrets (never their value), system prompts, model settings, tools, chat routes, documents, private instructions and missing safeguards. The owner can [take picked findings over](docs/API.md#taking-findings-over-t58) into the profile and the connection settings. The analysis uses no AI, nothing of the repository is stored, and it is limited to 10 analyses a day ([design and limits](docs/REPO_ANALYSIS.md)).
+- **AI suggestions from a repository** (API only, the screen is not built yet): with permission each time, an AI [suggests facts and questions to refuse](docs/API.md#suggestions-of-an-ai-t59) from the system prompt and documents. The owner first sees the exact text that would be sent, and the owner saves what to keep.
 - **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases, Apps and, for the operator, Repo analysis.
 - **Command line and GitHub Action:** `scripts/qe_gate.py` exits `0` pass, `1` block, `2` could not run.
 
@@ -83,7 +84,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 
 **Not built**
 - Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but the judge does not score it.
-- AI suggestions from a repository (facts from its documents, questions to refuse) are not in this version.
+- The screen for AI suggestions from a repository. The API is built.
 - NVIDIA as a provider is built but **off and unused**: nothing in the app asks it, and it has never called the real service.
 - Voice or audio.
 - Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
@@ -94,6 +95,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 
 **Not proven**
 - **Repository analysis gives leads, not a security audit.** It works by known forms and patterns, reads no git history, PDF or Word file, and finds less in JavaScript than in Python. A run on a public repository of the project's owner showed six mistakes (a storage key name taken for a secret, routes without their prefix and others), which were fixed; no other outside repository was checked by hand.
+- **AI suggestions were tested with a made-up provider only; no real AI has been asked.** Before sending, fixed rules remove recognised secrets and warn about text that speaks of them, but **a secret written in ordinary words can be sent**. Reading the preview is what stops it.
 - **The judge's accuracy is moderate, and measured for faithfulness only.** On public human labels Gemini and Claude Haiku 5.5 both reach kappa 0.62 on the test set ([numbers](docs/JUDGE_CALIBRATION.md)). Correctness verdicts were not checked in this way, so they never block.
 - **Sign-in and stored keys** were built and tested with test tokens and a temporary database, not yet against a real Supabase project.
 - **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins. A later comparison with `college_bot` showed a false block (one reply had got better), since fixed.
@@ -129,7 +131,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 | `MOCK_APP_TEST_KEY`, `RAG_APP_TEST_KEY`, `MULTI_APP_TEST_KEY`, `AGENT_APP_TEST_KEY`, `COLLEGE_APP_TEST_KEY` | the demo apps you start |
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
 | `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
-| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
+| `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing, profile drafts and repository suggestions with an LLM (free tiers); `college_bot` uses Groq |
 | `QE_GITHUB_TOKEN` | optional: a higher GitHub limit for repository analysis (without it, 60 requests an hour, about 20 analyses) |
 | `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 

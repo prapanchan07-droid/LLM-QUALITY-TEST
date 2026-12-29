@@ -25,8 +25,9 @@ ID_KINDS = {
     "baseline_run_id": "run", "candidate_run_id": "run", "comparison_id": "comparison",
     "gate_id": "gate", "check_id": "run", "baseline_check_id": "run",
 }
-# The repository looks these up together with their app or suite, which is checked.
-WITHIN_A_PARENT = ("case_id", "fact_id")
+# These are looked up together with their app or suite, which is checked. An AI draft
+# of a repository (job_id) is found only by the user who started it.
+WITHIN_A_PARENT = ("case_id", "fact_id", "job_id")
 NOT_FOUND = {
     "app": "app not found", "app_version": "app version not found", "suite": "suite not found",
     "run": "run not found", "comparison": "comparison not found", "gate": "gate result not found",

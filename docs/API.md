@@ -1021,3 +1021,12 @@ result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=N
 - Request:
 - Response:
 - Error codes:
+
+### Suggestions of an AI (T59)
+For the operator only. Two steps, so that nothing is sent that the owner has not seen. The fields are in [HANDOFF.md](HANDOFF.md) (T59), and the rules of what may be sent in [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 4.
+
+- `POST /apps/{id}/repo-analysis/ai/preview` `{"url": …}`: every text that could be sent, as it would be sent, what was removed, its `warnings` (`line`, `sentence`, `why`), what was held back and why, the fixed instructions, the providers and a `fingerprint`. Sends nothing to an AI.
+- `POST /apps/{id}/repo-analysis/ai` `{"url": link, "fingerprint": …, "texts": [ids], "confirmed_warnings": [ids], "allow_external_llm": true}`: `202` with `job`. Every chosen text that has a warning must be named in `confirmed_warnings`, else `422` and nothing is sent. `409` and nothing sent if the texts are no longer those of the preview, `422` without `allow_external_llm`, `429` while another draft runs, `503` without a provider.
+- `GET /apps/{id}/repo-analysis/ai/{job}`: `running`, `failed` with `detail`, or `done` with `result`. Kept in memory for an hour.
+
+Each of the two posts reads the repository and counts as one of the 10 analyses in 24 hours. Nothing is saved.

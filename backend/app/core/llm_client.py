@@ -266,6 +266,11 @@ class LLMClient:
         # A paid provider, and one that asks for its own consent, only ever on request.
         return [p for p in chosen if not p.paid and not p.only_named and purpose in p.purposes]
 
+    def serving(self, purpose: Purpose) -> list[dict]:
+        """The providers that a request of this purpose may go to, in their order."""
+        return [{"name": p.name, "model": p.models[purpose], "ready": p.available}
+                for p in self._providers_for(purpose)]
+
     def ready(self, provider: str) -> bool:
         """Whether this provider is set up and has a key."""
         return any(p.name == provider and p.available for p in self.providers)
@@ -282,12 +287,15 @@ class LLMClient:
         temperature: float | None = None,
         effort: str | None = None,
         provider: str | None = None,
+        store: bool = True,
     ) -> LLMResult:
         """`variant` only separates cache entries, e.g. for a second judge.
         `cached_only` raises NotCached instead of sending a request.
         `temperature` replaces that of the purpose, and `effort` says how much a
         reasoning model may think. Both are not part of the cache key.
-        `provider` asks that one provider and no other, with a cache of its own."""
+        `provider` asks that one provider and no other, with a cache of its own.
+        `store=False` neither reads nor writes the cache: for text that must not
+        be kept on disk."""
         if purpose not in ("judge", "generate"):
             raise ValueError(f"unknown purpose: {purpose}")
         if json_schema is not None:
@@ -298,7 +306,7 @@ class LLMClient:
         path = self._cache_path(
             prompt, system, json_schema, seed, *([variant] if variant else []), *own
         )
-        cached = self._read_cache(path)
+        cached = self._read_cache(path) if store else None
         # A provider that no longer serves this purpose must not answer from the cache.
         if cached and cached.provider in {p.name for p in providers}:
             return cached
@@ -326,7 +334,8 @@ class LLMClient:
                 failures.append(str(exc))
                 refused = refused or exc.refused
                 continue
-            self._write_cache(path, result)
+            if store:
+                self._write_cache(path, result)
             return result
         if refused:
             raise ModelRefused("; ".join(failures))

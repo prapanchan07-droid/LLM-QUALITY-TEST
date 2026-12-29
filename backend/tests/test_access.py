@@ -75,7 +75,8 @@ def things(repo, owner, name):
         "second_answer": None, "conflicts_with": []}])
     case = next(c["id"] for c in repo.page_cases(suite, True, 1, 0)[1])
     return {"app_id": app_id, "app_version_id": version, "suite_id": suite, "run_id": run,
-            "comparison_id": report, "gate_id": gate["id"], "fact_id": fact, "case_id": case, "check_id": check}
+            "comparison_id": report, "gate_id": gate["id"], "fact_id": fact, "case_id": case, "check_id": check,
+            "job_id": "0" * 32}  # of an AI draft of a repository, which only the operator has
 
 
 @pytest.fixture
@@ -123,7 +124,12 @@ def test_another_users_thing_is_not_found_on_any_route(world, repo, method, path
                                 default=str, sort_keys=True)
 
 
-@pytest.mark.parametrize("method, path", [o for o in operations() if "{" in o[1] and o[0] == "GET"])
+# For the operator only, also on an own app. Tested in test_repo_ai.py.
+OPERATOR_GETS = {("GET", "/apps/{app_id}/repo-analysis/ai/{job_id}")}
+
+
+@pytest.mark.parametrize("method, path", [o for o in operations()
+                                          if "{" in o[1] and o[0] == "GET" and o not in OPERATOR_GETS])
 def test_the_owner_is_not_refused(world, method, path):
     response = as_user(ANNA).request(method, path.format(**world["anna"]))
 
