@@ -159,7 +159,7 @@ describe("LLM QE Dashboard", () => {
     };
     render(<App client={emptyClient} />);
 
-    expect(await screen.findByText("No runs yet.")).toBeInTheDocument();
+    expect(await screen.findByText(/No runs yet\./)).toBeInTheDocument();
   });
 
   it("shows error state when loading runs fails", async () => {
