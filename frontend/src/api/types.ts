@@ -641,6 +641,7 @@ export interface AppListItem {
   id: string;
   name: string;
   created_at: string;
+  archived_at?: string | null;
 }
 
 export interface AppVersionItem {
@@ -950,7 +951,9 @@ export interface RunReport {
 
 export interface ApiClient {
   getMe(): Promise<MeResponse>;
-  listApps(limit?: number): Promise<AppListItem[]>;
+  listApps(limit?: number, includeArchived?: boolean): Promise<AppListItem[]>;
+  archiveApp(appId: string): Promise<{ id: string; archived_at: string | null }>;
+  restoreApp(appId: string): Promise<{ id: string; archived_at: string | null }>;
   getRunReport(runId: string): Promise<RunReport>;
   fetchRunReportBlob(runId: string, format: "html" | "csv"): Promise<Blob>;
   setCaseQuestionWrong(

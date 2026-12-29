@@ -118,8 +118,26 @@ class FakeRepository:
         """Newest first, as the SQL does, with the named fields only."""
         return [{f: r.get(f) for f in ("id", *fields, "created_at")} for r in reversed(list(rows))]
 
-    def list_apps(self, limit, scope=None):
-        return self._listed((a for a in self.apps.values() if self._shown(scope, a)), "name")[:limit]
+    def list_apps(self, limit, scope=None, include_archived=False):
+        fields = ("name", "archived_at") if include_archived else ("name",)
+        return self._listed(
+            (
+                a for a in self.apps.values()
+                if self._shown(scope, a) and (include_archived or not a.get("archived_at"))
+            ),
+            *fields,
+        )[:limit]
+
+    def set_app_archived(self, app_id, archived):
+        app = self.apps.get(app_id)
+        if app is None:
+            return None
+        if archived:
+            from datetime import datetime, timezone
+            app["archived_at"] = app.get("archived_at") or datetime.now(timezone.utc).isoformat()
+        else:
+            app["archived_at"] = None
+        return {"id": app_id, "archived_at": app["archived_at"]}
 
     def list_versions(self, app_id):
         return self._listed((v for v in self.versions.values() if v["app_id"] == app_id),

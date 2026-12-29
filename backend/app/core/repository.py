@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
-from psycopg.errors import UndefinedTable, UniqueViolation
+from psycopg.errors import UndefinedColumn, UndefinedTable, UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
@@ -88,7 +88,9 @@ class Repository(Protocol):
     def update_app(self, app_id: str, fields: dict) -> None: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
-    def list_apps(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
+    def list_apps(self, limit: int, scope: Scope | None = None,
+                  include_archived: bool = False) -> list[dict]: ...
+    def set_app_archived(self, app_id: str, archived: bool) -> dict | bool | None: ...
     def messages_today(self, app_id: str) -> int: ...
     def messages_today_of(self, owner_id: str) -> int: ...
     def add_messages(self, app_id: str, count: int) -> None: ...
@@ -457,13 +459,51 @@ class PostgresRepository:
             "select * from apps where name = %s order by created_at limit 1", (name,)
         )
 
-    def list_apps(self, limit, scope=None):
-        """Newest first. Named columns: nothing about the app's key."""
+    def list_apps(self, limit, scope=None, include_archived=False):
+        """Newest first. Named columns: nothing about the app's key.
+        Hides archived apps by default (and returns id, name, created_at only);
+        includes archived_at when include_archived=true. Falls back if migration 017 is not applied."""
         where, params = _scoped(scope, "owner_id")
-        return self._all(
-            f"select id, name, created_at from apps {where}order by created_at desc, id desc limit %s",
-            (*params, limit),
+        if include_archived:
+            cols = "id, name, created_at, archived_at"
+        else:
+            cols = "id, name, created_at"
+            clause = "archived_at is null"
+            where = f"{where[:-1]} and {clause} " if where else f"where {clause} "
+        try:
+            return self._all(
+                f"select {cols} from apps {where}"
+                "order by created_at desc, id desc limit %s",
+                (*params, limit),
+            )
+        except UndefinedColumn:
+            fallback_where, fallback_params = _scoped(scope, "owner_id")
+            rows = self._all(
+                f"select id, name, created_at from apps {fallback_where}"
+                "order by created_at desc, id desc limit %s",
+                (*fallback_params, limit),
+            )
+            if include_archived:
+                return [{**row, "archived_at": None} for row in rows]
+            return rows
+
+    # The archived_at column is from migration 017: without it only these two say so.
+
+    @_retry_dropped
+    def set_app_archived(self, app_id, archived):
+        """Archive or restore an app. Returns the updated row, None if the app is
+        missing, or False if migration 017 has not been applied."""
+        sql = (
+            "update apps set archived_at = coalesce(archived_at, now()) "
+            "where id = %s returning id, archived_at"
+            if archived
+            else "update apps set archived_at = null where id = %s returning id, archived_at"
         )
+        try:
+            with connection() as conn:
+                return conn.execute(sql, (app_id,)).fetchone()
+        except UndefinedColumn:
+            return False
 
     def list_versions(self, app_id):
         return self._all(
