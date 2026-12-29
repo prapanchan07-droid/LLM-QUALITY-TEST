@@ -5,7 +5,7 @@ Newest first.
 ## 2026-12-28, Claude Code, T59 (the AI step of repository analysis: API)
 Built, tested with a made-up provider only; no real AI was asked. Not merged yet.
 
-Update after review: a text is now also held back when it speaks of a password, PIN or code, holds something that reads like one, or says that somebody is not to learn something. Expect many previews with nothing to send: the screen must show each `held_back` reason clearly, and offer no Send button when `texts` is empty.
+**Changed after review (2026-12-29).** A text that only speaks of passwords, codes or secrecy is no longer held back: it carries `warnings`, and is sent only if it is also named in `confirmed_warnings`. Recognised values and codes are removed from the text.
 
 ### For Antigravity: the screen (T60)
 On the Repo analysis page, operator only, a part of its own such as **Draft with AI**:
@@ -15,14 +15,17 @@ On the Repo analysis page, operator only, a part of its own such as **Draft with
 { link: string,          // use as `url` when sending
   texts: { id: string, kind: "system_prompt" | "document", file: string, line: number?, name: string,
            text: string,                    // exactly what would be sent
-           removed: { why: string, count: number }[] }[],
+           removed: { why: string, count: number }[],
+           warnings: { line: number?, sentence: string?, why: string }[] }[],   // line counts in `text`, from 1
   held_back: { file: string, line: number?, why: string }[],
   instructions: { for: string, text: string }[],
   providers: { name: string, model: string, ready: boolean }[],
   notice: string, fingerprint: string, analyses_left_today: number }
 ```
 2. Show **every** `text` in full (a scrolling box is fine), with a tick per text, none ticked at first. Show `removed`, `held_back`, `instructions`, `providers` and `notice`.
-3. A separate box, unticked: "Send the ticked texts to these AI providers". Then a **Send** button: `POST /apps/{id}/repo-analysis/ai` `{url: link, fingerprint, texts: [ids], allow_external_llm: true}` -> `202 {job, llm_requests_at_most, analyses_left_today}`.
+   - A text with `warnings` shows them clearly above it: `why`, the line number and the quoted `sentence` (highlight that line if you can). `line: null` means the warning is about the whole text.
+   - Such a text needs a **second tick of its own**, such as "I read the warned lines; send this text". Unticked at first, one per text, never a "confirm all". Its id goes into `confirmed_warnings` only from that tick.
+3. A separate box, unticked: "Send the ticked texts to these AI providers". Then a **Send** button: `POST /apps/{id}/repo-analysis/ai` `{url: link, fingerprint, texts: [ids], confirmed_warnings: [ids], allow_external_llm: true}` -> `202 {job, llm_requests_at_most, analyses_left_today}`.
 4. Poll `GET /apps/{id}/repo-analysis/ai/{job}` every 10 s: `{status: "running"}`, `{status: "failed", detail}` or `{status: "done", result}`. Say that it can take about a minute per request. It is kept in memory for an hour.
 ```
 result: { facts: { id, question, answer, required, language, source_name: string?, sentence: string,

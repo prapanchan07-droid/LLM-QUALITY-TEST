@@ -45,11 +45,14 @@ NOT_PINNED = "give the link of the suggestions: it names the commit that was sho
 PREVIEW_NOT_PINNED = "give the link of the preview: it names the commit that was shown"
 NOTICE = ("Sending gives the chosen texts, their file names and the instructions shown here to a free AI provider, "
           "which may keep them. Read the texts first and send only synthetic or public text, nothing personal. "
-          "A repository that is public can still hold personal data.")
+          "A repository that is public can still hold personal data. A secret written in ordinary words, with "
+          "nothing that calls it one, is not found.")
 ALLOW = "nothing is sent without allow_external_llm. " + NOTICE
 NO_PROVIDER = "no AI provider is set up"
 CHANGED = "what would be sent is no longer what the preview showed: nothing was sent. Preview again"
 UNKNOWN_TEXT = "a chosen text is not in the preview: nothing was sent"
+UNCONFIRMED = ("a chosen text has a warning that is not confirmed: read its lines and name its id in "
+               "confirmed_warnings. Nothing was sent")
 JOB_RUNNING = "another AI draft of a repository is running. Try again when it has finished"
 NO_JOB = "no such AI draft. A finished one is kept for an hour, and a restart of the server drops it"
 DRAFT_FAILED = "the draft failed"
@@ -368,7 +371,7 @@ def preview(  # not async, as above
     app = require_app(repo, app_id)
     with _quiet(app_id):
         texts, held, fixed, providers, printed = _texts_to_send(app, result, keep, client)
-        shown = [{**{name: t[name] for name in ("id", "kind", "file", "line", "name", "removed")},
+        shown = [{**{name: t[name] for name in ("id", "kind", "file", "line", "name", "removed", "warnings")},
                   "text": "\n\n".join(t["blocks"])} for t in texts]
         link = pinned_link(result["repository"])
     response.headers["Cache-Control"] = "no-store"
@@ -380,6 +383,7 @@ class SendIn(_Picked):
     url: str = Field(min_length=1, max_length=2000)  # `link` of the preview
     fingerprint: str = Field(min_length=64, max_length=64)
     texts: list[str] = Field(min_length=1, max_length=100)  # ids from the preview
+    confirmed_warnings: list[str] = Field(default_factory=list, max_length=100)  # ids of chosen texts with a warning
     allow_external_llm: bool = False
 
 
@@ -430,6 +434,8 @@ def send_to_ai(  # not async, as above
             chosen = [t for t in texts if t["id"] in set(body.texts)]
             if len(chosen) != len(set(body.texts)):
                 raise HTTPException(422, UNKNOWN_TEXT)
+            if any(t["warnings"] and t["id"] not in body.confirmed_warnings for t in chosen):
+                raise HTTPException(422, UNCONFIRMED)
             most = drafting.calls(drafting.material(chosen))
             if most > drafting.MAX_CALLS:
                 raise HTTPException(422, f"these texts need {most} requests to the AI, more than "

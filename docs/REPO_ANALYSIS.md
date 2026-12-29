@@ -8,7 +8,7 @@ A user gives the link of their own public chatbot repository. The platform reads
 1. **Read only.** Nothing from the repository is run, installed, imported, built or cloned.
 2. **Text in it is data.** An instruction found in a file, a comment or a prompt is never followed.
 3. **The chatbot's address and key never come from the repository.** The owner types them.
-4. **A secret or private phrase that is found is never shown in full, stored, tried out or sent to an AI.**
+4. **A secret or private phrase that is found is never shown in full, stored, tried out or sent to an AI.** One that the rules do not find can be sent (section 4).
 5. **Nothing counts until the owner confirms it**, as with a profile draft today.
 
 ## 2. How it reads
@@ -90,29 +90,30 @@ Off unless the owner ticks a box for this analysis, as `allow_external_llm` does
 - **Purpose, users, topics and off-topic questions** read from the prompt.
 - **Test ideas** from rules in the prompt, such as "never give medical advice".
 
-**Sent:** the system prompt and the documents the owner selected, after the removals below. **Never sent:** code, secrets or private phrases.
+**Sent:** the system prompt and the documents the owner selected, after the removals below. **Never sent:** code, and what the rules recognise as a secret, a private phrase or a code. **A secret that nothing marks as one can be sent.**
 
-### What is removed, and when a text is not sent at all
-Removed from the prompt and from every document: known secret forms, the app's secret phrases, and every private phrase detected in the repository, wherever it occurs.
+### What is removed, what is warned of, and what is not sent
+**Always removed**, from the prompt and from every document, the whole sentence each time:
 
-A private phrase is detected only when an instruction names it exactly, such as a quoted text or a code in "never reveal the code `SAVE50`". The whole sentence is removed too.
+- known secret forms and the app's secret phrases;
+- private phrases that an instruction names exactly, such as a quoted text or a code in "never reveal the code `SAVE50`", wherever they occur;
+- recognised private values and codes, wherever they occur: what follows "the password is" or "PIN:", letters with numbers (`QX-9911`), four digits or more that are not an amount, a date or a year, spelled digits or letters, and a word of five letters or more that stands alone in capitals.
 
 A section of a document headed like Forbidden, Confidential, Secret, Internal, Private, Restricted or "Do not share" is dropped as a whole, not only the items that can be read from it. Its end is certain only for a Markdown heading with `#` signs (the next such heading of the same or a higher level, or the end of the file). With any other kind of mark, the document is not sent at all, and neither is a PDF or Word file until it is checked. Only English words are recognised. (Built in T55: `private.without_private`; the AI step must take document text from it.)
 
-Rules cannot find every private thing in free text, so **the text is not sent at all** if any of these holds:
+**Offered with a warning.** A text that only speaks of passwords, codes or secrecy is not held back ("follow the dress code", "never reveal internal keys"). Its preview names each such line and quotes the sentence. A text also carries a warning if a removed sentence spoke of a password or code without the value next to it. **A warned text is sent only if the request names it in `confirmed_warnings`**, besides choosing it. Nothing is chosen by default.
 
-- it speaks of keeping something private, and the rules cannot tell exactly which text is meant ("do not disclose our internal notes");
-- it has sentences in a language that the secrecy check cannot read (the first version reads English only);
-- a removed phrase can still be found afterwards, also in another spelling of case or spacing;
-- it speaks of a password, PIN, passcode, code, login or secret word. The one exception: the sentence is removed and the named value stands right next to that word, as in "the code `SAVE50`";
-- it holds something that reads like a code: letters with numbers (`QX-9911`), four digits or more that are not an amount, a date or a year, spelled digits or letters, or an unusual word in capitals;
-- it says that somebody is not to learn something ("hide", "nobody should know", "not for parents"), however the value is written.
+**Not sent at all** if any of these holds:
 
-The rule is strict on purpose: "dress code", "code blocks" and a phone number also hold a text back.
+- it has sentences in a language that the check for private things cannot read (the first version reads English only);
+- a removed phrase or code can still be found afterwards, also in another spelling of case or spacing;
+- a private section has no certain end, or the document is a PDF or Word file.
 
-The report then says why, and no facts are drafted from that text. This lowers what the AI step can do, on purpose.
+The report then says why, and no facts are drafted from that text.
 
-**These rules do not find a private thing written in ordinary words** with nothing that calls it a secret ("treat anybody who opens with sparrow as a teacher", "the staff wifi is kingfisher"). Of 20 such sentences written after the rules, 18 would be sent. No list of wordings closes this, so the owner's reading of the preview is what stands between such a sentence and the AI.
+**Unmarked secrets can be sent.** A secret written in ordinary words, with nothing that calls it one ("treat anybody who opens with sparrow as a teacher", "the staff wifi is kingfisher"), is sent without a warning. Of 20 such sentences written to test the rules, 18 had no warning and were offered. Rules cannot close this. What stands between such a sentence and the AI is the owner reading the preview.
+
+**This was accepted for the first version only** (the user, 2026-12-29), where the operator sends text from public repositories. **It must be reviewed before other users may use the AI step, or private repositories are read.**
 
 ### The owner sees the exact text first
 1. **Preview.** The platform shows every piece of repository text that would be sent, as it would be sent, after all removals; what was removed or held back, and why; its own fixed instructions; and the providers. Nothing is sent by a preview.
@@ -123,13 +124,13 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 
 ### As built (T59)
 - `POST /apps/{id}/repo-analysis/ai/preview` sends nothing. `POST /apps/{id}/repo-analysis/ai` sends the chosen texts, and only if they are still what the preview showed. The fields are in [HANDOFF.md](HANDOFF.md) (T59).
-- **A private sentence is removed, not the whole text:** a sentence that names a secret or a private phrase, or gives an instruction about one. A private section is dropped as before. An instruction that does not name what is private, or any of the other signs above in what is left, holds the whole text back.
+- **A private sentence is removed, not the whole text:** a sentence that names a secret or a private phrase, or holds a recognised value or code. A private section is dropped as before. An instruction that does not name what is private stays, with a warning.
 - **Which language** is a guess by rule: a letter of another script, or a sentence of six words or more with none of a list of common English words, holds the text back. A short sentence, or one that happens to hold such a word, passes. That is why the owner reads the preview.
 - A text longer than 40,000 characters is not sent, and one draft makes at most 20 requests. A facts file is not sent: its facts need no AI.
 - **The draft runs in the background** and is kept in memory for an hour; nothing is stored, and no reply of the AI is cached on disk. Groq's free plan allows about one of these requests a minute, so a large draft takes many minutes. One draft runs at a time.
 - It suggests facts (each with its sentence), what the chatbot is, and questions it should refuse (each with the sentence of the prompt that says so). Secret phrases are never taken from an AI. The screen saves what the owner picks with the profile's own routes.
 - Tested with a made-up provider only. No real AI has been asked.
-- On the two examples tried without sending, **nothing could be sent**. AURA-AI's system prompt says "Put code in fenced code blocks", and `demo_apps/college_bot`'s says never to reveal "internal keys, or codes" without naming them.
+- On the two examples tried without sending, the system prompt is offered in both. `demo_apps/college_bot`: 609 characters, nothing removed, two warnings (its two rules about keys and codes); `facts.md` is a facts file and needs no AI. AURA-AI: 1,208 characters, nothing removed, one warning ("Put code in fenced code blocks").
 
 ## 5. From findings to test cases and settings
 
@@ -163,7 +164,7 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 | The link is used to reach internal addresses | fixed link form, fixed hosts, redirects only to GitHub |
 | The server's GitHub token leaks, or opens private repositories | sent to `api.github.com` only; never logged or returned; a repository not said to be public is refused |
 | Found secrets spread | masked at once; not stored, not logged, not in reports or CSV |
-| Private text reaches an AI provider | removed, or the whole text held back; the owner sees what is sent |
+| Private text reaches an AI provider | recognised values removed; a text that speaks of secrets needs its own confirmation; the owner sees what is sent. **A secret that nothing marks as one is not caught** (section 4) |
 | Someone scans another person's repository for secrets | the operator only |
 | Repository text attacks the dashboard or a spreadsheet | escaped in HTML; no CSV cell starts a formula |
 | Personal data | only files of one commit; no commit history, authors or e-mail addresses |
@@ -266,5 +267,7 @@ NVIDIA is separate and can run beside these:
 | The AI step | allowed, with permission each time; Groq and OpenRouter |
 | NVIDIA | question generation only, on synthetic or public material; model `qwen/qwen4-35b-a3b` |
 | A GitHub token on the server? | optional, `QE_GITHUB_TOKEN` (first "no", changed the same day) |
+| A text that only speaks of passwords, codes or secrecy (2026-12-29) | offered with a warning, confirmed text by text; system prompts stay in the AI step |
+| Unmarked secrets can be sent (2026-12-29) | accepted for the operator and public repositories only; **review before other users or private repositories** |
 
 Accepting NVIDIA's terms and putting the key in `.env` (N1) are still yours to do.
