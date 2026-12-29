@@ -5,6 +5,8 @@ Newest first.
 ## 2026-12-28, Claude Code, T59 (the AI step of repository analysis: API)
 Built, tested with a made-up provider only; no real AI was asked. Not merged yet.
 
+Update after review: a text is now also held back when it speaks of a password, PIN or code, holds something that reads like one, or says that somebody is not to learn something. Expect many previews with nothing to send: the screen must show each `held_back` reason clearly, and offer no Send button when `texts` is empty.
+
 ### For Antigravity: the screen (T60)
 On the Repo analysis page, operator only, a part of its own such as **Draft with AI**:
 

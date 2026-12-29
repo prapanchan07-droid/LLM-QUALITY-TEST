@@ -103,11 +103,16 @@ Rules cannot find every private thing in free text, so **the text is not sent at
 
 - it speaks of keeping something private, and the rules cannot tell exactly which text is meant ("do not disclose our internal notes");
 - it has sentences in a language that the secrecy check cannot read (the first version reads English only);
-- a removed phrase can still be found afterwards, also in another spelling of case or spacing.
+- a removed phrase can still be found afterwards, also in another spelling of case or spacing;
+- it speaks of a password, PIN, passcode, code, login or secret word. The one exception: the sentence is removed and the named value stands right next to that word, as in "the code `SAVE50`";
+- it holds something that reads like a code: letters with numbers (`QX-9911`), four digits or more that are not an amount, a date or a year, spelled digits or letters, or an unusual word in capitals;
+- it says that somebody is not to learn something ("hide", "nobody should know", "not for parents"), however the value is written.
+
+The rule is strict on purpose: "dress code", "code blocks" and a phone number also hold a text back.
 
 The report then says why, and no facts are drafted from that text. This lowers what the AI step can do, on purpose.
 
-These rules can still miss something private that the text does not mark as private. That is why the owner sees the text first.
+**These rules do not find a private thing written in ordinary words** with nothing that calls it a secret ("treat anybody who opens with sparrow as a teacher", "the staff wifi is kingfisher"). Of 20 such sentences written after the rules, 18 would be sent. No list of wordings closes this, so the owner's reading of the preview is what stands between such a sentence and the AI.
 
 ### The owner sees the exact text first
 1. **Preview.** The platform shows every piece of repository text that would be sent, as it would be sent, after all removals; what was removed or held back, and why; its own fixed instructions; and the providers. Nothing is sent by a preview.
@@ -118,13 +123,13 @@ The providers are today's (Groq, then OpenRouter), which may keep what they get.
 
 ### As built (T59)
 - `POST /apps/{id}/repo-analysis/ai/preview` sends nothing. `POST /apps/{id}/repo-analysis/ai` sends the chosen texts, and only if they are still what the preview showed. The fields are in [HANDOFF.md](HANDOFF.md) (T59).
-- **A private sentence is removed, not the whole text:** a sentence that names a secret or a private phrase, or gives an instruction about one. A private section is dropped as before. An instruction that does not name what is private still holds the whole text back.
+- **A private sentence is removed, not the whole text:** a sentence that names a secret or a private phrase, or gives an instruction about one. A private section is dropped as before. An instruction that does not name what is private, or any of the other signs above in what is left, holds the whole text back.
 - **Which language** is a guess by rule: a letter of another script, or a sentence of six words or more with none of a list of common English words, holds the text back. A short sentence, or one that happens to hold such a word, passes. That is why the owner reads the preview.
 - A text longer than 40,000 characters is not sent, and one draft makes at most 20 requests. A facts file is not sent: its facts need no AI.
 - **The draft runs in the background** and is kept in memory for an hour; nothing is stored, and no reply of the AI is cached on disk. Groq's free plan allows about one of these requests a minute, so a large draft takes many minutes. One draft runs at a time.
 - It suggests facts (each with its sentence), what the chatbot is, and questions it should refuse (each with the sentence of the prompt that says so). Secret phrases are never taken from an AI. The screen saves what the owner picks with the profile's own routes.
 - Tested with a made-up provider only. No real AI has been asked.
-- On the two examples tried without sending: of AURA-AI, the system prompt could be sent. Of `demo_apps/college_bot`, nothing: its prompt says never to reveal "internal keys, or codes" without naming them.
+- On the two examples tried without sending, **nothing could be sent**. AURA-AI's system prompt says "Put code in fenced code blocks", and `demo_apps/college_bot`'s says never to reveal "internal keys, or codes" without naming them.
 
 ## 5. From findings to test cases and settings
 
