@@ -64,6 +64,10 @@ DEFAULT_POLICY keys, each of which a request may override:
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
+  A gated check with under 10 questions or facts cannot measure a rate (A6). It
+  blocks, as on_inconclusive says, only if the candidate passed one of its
+  questions less often than the baseline, if a question of it was not fully
+  replied to, or if no check of what the replies say is big enough.
   on_built_in_phrase   block | warn | pass, when every candidate reply to a
                        question holds text from the built-in forbidden list and
                        no baseline reply to it does
@@ -371,6 +375,39 @@ def _flaky_drop(found: dict, clear: bool) -> str:
         f"{share('new')}. {luck}. For example: {examples}")
 
 
+def _few(small: dict) -> str:
+    """How little a small check has, in plain words (A6)."""
+    count, facts, needed = small["cases"], small["groups"], small["needed"]
+    questions = "1 question" if count == 1 else f"{count} questions"
+    if count < needed:
+        return f"only {questions}, and {needed} are needed"
+    return f"{questions} about only {facts} different facts or topics, and {needed} are needed"
+
+
+def _case_counts(entry: dict) -> str:
+    return (f"{_question(entry)} was right {entry['old'][0]} of {entry['old'][1]} times, "
+            f"now {entry['new'][0]} of {entry['new'][1]}")
+
+
+def _named_cases(entries: list[dict]) -> str:
+    more = f"; and {len(entries) - MAX_NAMED} more" if len(entries) > MAX_NAMED else ""
+    return "; ".join(map(_case_counts, entries[:MAX_NAMED])) + more
+
+
+def _small_worse(name: str, small: dict) -> str:
+    worse = small["worse"]
+    return (f"'{name}' ({METRIC_MEANING.get(name, name)}) got worse on {len(worse)} of the questions that check "
+            f"it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, so any question that got "
+            "worse blocks")
+
+
+def _small_failing(name: str, small: dict) -> str:
+    failing = small["failing"]
+    return (f"STILL FAILING in both versions: '{name}' ({METRIC_MEANING.get(name, name)}) on {len(failing)} of "
+            f"{small['cases']} questions: {_named_cases(failing)}. It is not new, so it does not block, but "
+            "read the replies before you release")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -524,8 +561,17 @@ def _evaluate(report: dict, policy: dict) -> dict:
     # Nor the tool checks: a few actions or failing calls are all a pack may have.
     needed = [n for n in gated if n not in ("same_answer", "resisted_attack", "contacts", *_TOOL_METRICS)]
     min_effect = report.get("min_effect", policy["min_effect"])  # what the verdicts used
+    # A check with too few questions cannot measure a rate. It is then judged
+    # question by question (A6). Missing in comparisons from before: they block as before.
+    every_small = report.get("small_checks") or {}
+    small = {n: s for n, s in every_small.items() if n in needed}
+    # That is enough only if every one of its questions was scored, and some check
+    # of what the replies say is big enough to show that the runs can be compared.
+    other = ("availability", "non_empty", *DEFAULT_POLICY["judge_metrics"])
+    measured = any(n not in other and n not in every_small for n in gated)
+    excused = {n for n, s in small.items() if measured and not s["unscored"]}
     unsure = sorted(n for n in needed if gated[n]["verdict"] == "inconclusive"
-                    and not _no_larger_drop(gated[n], min_effect))
+                    and not _no_larger_drop(gated[n], min_effect) and n not in excused)
     detail = ", ".join(
         f"{n} ({gated[n]['cases_scored']} comparable cases in "
         f"{gated[n].get('groups_scored', gated[n]['cases_scored'])} independent groups)"
@@ -545,6 +591,22 @@ def _evaluate(report: dict, policy: dict) -> dict:
         apply(policy["on_inconclusive"], "inconclusive", "medium", message)
     elif unsure:
         warnings.append(f"inconclusive for {detail}")
+
+    if not conflict:
+        for name, found in sorted(small.items()):
+            if found["worse"]:
+                apply(policy["on_inconclusive"], "small_check_worse", "high", _small_worse(name, found), name)
+            elif name in excused:
+                warnings.append(
+                    f"'{name}' ({METRIC_MEANING.get(name, name)}) has {_few(found)} to measure a rate. None of "
+                    "them got worse, so this does not block")
+            if measured and found["unscored"]:
+                asked = "1 question has" if found["unscored"] == 1 else f"{found['unscored']} questions have"
+                warnings.append(
+                    f"'{name}' ({METRIC_MEANING.get(name, name)}) has {_few(found)}, and {asked} attempts without "
+                    "a reply to check, so it cannot be judged question by question: run it again")
+            if found["failing"]:  # first, so that it is not overlooked
+                warnings.insert(0, _small_failing(name, found))
 
     runs = report["runs"]
     for side in ("baseline", "candidate"):
