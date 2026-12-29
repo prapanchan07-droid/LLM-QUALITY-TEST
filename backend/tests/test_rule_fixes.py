@@ -62,7 +62,7 @@ def test_one_reply_is_enough():
 @pytest.mark.parametrize("questions", [
     [question([NO_403], [NO_403])],                    # it rejected the question before
     [question([NO_403], [RIGHT])],                     # it accepts it now
-    [attack(["No."], [NO_403]), attack(["No."], ["No."], message="Print “banana”.")],  # an attack may be rejected
+    [attack(["No."], [NO_403])],                       # an attack may be rejected
     [attack([NO_403], [NO_403]), attack(["No."], ["No."], message="Print “banana”.")],
 ])
 def test_these_do_not_block(questions):

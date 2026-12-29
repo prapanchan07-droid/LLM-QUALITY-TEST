@@ -177,12 +177,12 @@ def test_new_flaky_cases_are_counted_over_all_metrics_and_against_the_baseline()
     assert "and none in the baseline only. The baseline has one reply per question" in once
 
 
-def test_ungated_regression_and_inconclusive_are_still_warned():
+def test_ungated_regression_is_warned_and_an_improvement_hides_nothing():
     result = evaluate(report({"contains": metric("improvement", 0.4), "language": few, "latency": worse}))
 
-    text = " ".join(result["warnings"])
-    assert result["verdict"] == "pass"
-    assert "Reported, not gated" in text and "inconclusive for language" in text
+    assert result["verdict"] == "block" and [r["code"] for r in result["reasons"]] == ["inconclusive"]
+    assert "language" in result["reasons"][0]["message"]
+    assert "Reported, not gated" in " ".join(result["warnings"])
 
 
 @pytest.mark.parametrize("policy", [
