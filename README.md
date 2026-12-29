@@ -63,25 +63,28 @@ The gate compares a new version with a baseline on the same suite, with 95% conf
 - a fact that almost every baseline reply stated and no new reply does,
 - a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
 - normal questions that the new version now rejects with HTTP 400 or 403,
-- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive.
+- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive. A metric whose range [allows no larger drop than the limit](docs/API.md#a-range-that-allows-no-larger-drop-t51) is not counted as inconclusive.
 
 A gate can be told to treat these differently ([policy](docs/API.md#default-policy)).
 
 ### Around that
 - **Suites** are generated from a seed file or from the app's profile, and every case is tried on the app first. Cases the app fails are held back.
 - **App profile:** what the chatbot is for and what it must know, drafted from documents or by asking the chatbot, and confirmed by a person.
-- **Recorded answers** (API only): a CSV or JSON file of questions and replies can be [scored without calling the chatbot](docs/API.md#imported-recordings-t49), and two recordings compared.
+- **Recorded answers:** a CSV or JSON file of questions and replies can be [scored without calling the chatbot](docs/API.md#imported-recordings-t49), and two recordings compared.
 - **Quality report** for one version: how often each question was right, by language and kind, the weakest facts, leaks, errors and the part of the app to look at. HTML and CSV export.
 - **Connecting a chatbot:** any HTTP endpoint that takes one message and returns one JSON reply or a stream, with a connection test, a message estimate and a daily message limit.
-- **Held-out questions** (backend only, no dashboard screen yet): a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
-- **Correcting the judge** (backend only, no dashboard screen yet): the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
-- **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases and Apps.
+- **Held-out questions:** a suite can keep about 20% of its questions about facts hidden. Normal runs leave them out. A [final check](docs/API.md#held-out-questions-and-the-final-check-t40) runs only those and returns counts and pass or block, never a question or an answer. It needs 30 held-out questions about 10 topics, else it says "too few to judge".
+- **Correcting the judge:** the owner can [mark a judge verdict as wrong](docs/API.md#correcting-the-judge-t42), with a reason. The verdict and the mark are both kept, and release decisions do not change. It needs migration 016, which the project's own database does not have yet.
+- **Repository analysis** (operator only): give the link of a public GitHub repository of a chatbot. It is read, never run or installed, and fixed checks report possible secrets (never their value), system prompts, model settings, tools, chat routes, documents, private instructions and missing safeguards. The owner can [take picked findings over](docs/API.md#taking-findings-over-t58) into the profile and the connection settings. Nothing of the repository is stored, no AI is used, and it is limited to 10 analyses a day ([design and limits](docs/REPO_ANALYSIS.md)).
+- **Dashboard:** Runs, Compare, Gate, Profile, Generate suite, Cases, Apps and, for the operator, Repo analysis.
 - **Command line and GitHub Action:** `scripts/qe_gate.py` exits `0` pass, `1` block, `2` could not run.
 
 ## What it does not check yet
 
 **Not built**
-- Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but only through the API, and the judge does not score it.
+- Live conversations, where the chatbot's own replies are fed back ([options](docs/CONVERSATIONS.md)). Written history [can be tested](docs/API.md#conversations-t47), but the judge does not score it.
+- AI suggestions from a repository (facts from its documents, questions to refuse) are not in this version.
+- NVIDIA as a provider is built but **off and unused**: nothing in the app asks it, and it has never called the real service.
 - Voice or audio.
 - Tool calls that arrive in pieces of a stream. Streamed text [can be read](docs/API.md#streamed-replies-t48), but it was only tried with stand-ins.
 - Format and citation checks; judge rubrics for relevance and safety; claim-by-claim checking.
@@ -90,9 +93,10 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - A new kind of app needs code: only test cases load from configuration.
 
 **Not proven**
+- **Repository analysis gives leads, not a security audit.** It works by known forms and patterns, reads no git history, PDF or Word file, and finds less in JavaScript than in Python. A run on a public repository of the project's owner showed six mistakes (a storage key name taken for a secret, routes without their prefix and others), which were fixed; no other outside repository was checked by hand.
 - **The judge's accuracy is moderate, and measured for faithfulness only.** On public human labels Gemini and Claude Haiku 5.5 both reach kappa 0.62 on the test set ([numbers](docs/JUDGE_CALIBRATION.md)). Correctness verdicts were not checked in this way, so they never block.
 - **Sign-in and stored keys** were built and tested with test tokens and a temporary database, not yet against a real Supabase project.
-- **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins.
+- **One real service was tried** ([docs/PILOT.md](docs/PILOT.md)): a prompt-only chatbot for an invented shop, on three Groq models over three days. The rules were right about 536 of 540 replies and all 8 gate verdicts fit the replies. Its limits: one invented shop and 8 comparisons, no judge, no model ever revealed the secret, a made-up contact address passed, and the results use the rules as they were on the first day. Other connection formats were only tried with local stand-ins. A later comparison with `college_bot` showed a false block (one reply had got better), since fixed.
 - **The GitHub Action** has only run against an API inside the same runner.
 - Several targets of the requirements are unmeasured ([docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)).
 
@@ -101,7 +105,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
 - **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
 - **Some single failures pass:** a fact that is wrong only sometimes, or one question that always times out. The single-fact rule needs 3 repeats.
-- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time is blocked in 10% of gates. With under 10 cases per metric every result is inconclusive, which blocks by default ([numbers](docs/API.md#single-failures-t16)).
+- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time was blocked in 10% of simulated gates (measured before the gate's last change, which can only lower it). With under 10 cases per metric every result is inconclusive, which blocks by default ([numbers](docs/API.md#single-failures-t16)).
 - **Latency never blocks.** A slow app is caught only when it exceeds the timeout (30 s by default).
 - **The language check reads scripts:** French counts as English, Marathi as Hindi, and Tamil in Latin letters fails.
 - **Attacks and leaks:** the public attack set is small, so passing it does not show resistance to prompt injection. A secret that is spelled out or restyled is not found. Off-topic answers are recognised by their words.
@@ -126,6 +130,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 | `GEMINI_API_KEY` | the LLM judge (free tier) |
 | `QE_ANTHROPIC_KEY` | optional: Claude as judge (paid, capped in `models.yaml`) |
 | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | suite writing and profile drafts with an LLM (free tiers); `college_bot` uses Groq |
+| `QE_GITHUB_TOKEN` | optional: a higher GitHub limit for repository analysis (without it, 60 requests an hour, about 20 analyses) |
 | `QE_SUPABASE_URL`, `QE_OPERATOR_ID`, `QE_SUPABASE_JWT_SECRET`, `QE_MASTER_KEY` | sign-in and stored chatbot keys, both optional |
 
 2. **Install and create the tables.** `apply_migration.py` applies every migration that the database does not have yet.
@@ -227,8 +232,8 @@ In the recorded checks the rules caught every fault of `rag_bot` and `multilingu
 backend/        FastAPI API, runner, evaluator, LLM client, comparator, gate, migrations, tests
 frontend/       React + Vite + TypeScript dashboard and Vitest tests
 demo_apps/      the five demo chatbots and the playground
-scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, doctor.py
-docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
+scripts/        apply_migration.py, seed_demo.py, judge_smoke.py, qe_gate.py, agent_suite.py, analyse_repo.py, doctor.py
+docs/           SRS.md, REQUIREMENTS.md, API.md, SCHEMA.md, DEMO.md, PILOT.md, JUDGE_CALIBRATION.md, REPO_ANALYSIS.md, CONVERSATIONS.md, STATUS.md, HANDOFF.md, DECISIONS.md, tasks/
 .github/        workflows (ci.yml, gate-demo.yml, gate-example.yml) and composite gate action
 ```
 

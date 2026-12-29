@@ -75,6 +75,16 @@ Open **http://127.0.0.1:5173**. When the **Sign in** screen appears, enter `QE_A
 
 ---
 
+## Optional: Repository analysis *(~60 s)*
+Only if GitHub can be reached. No AI is used, nothing is run, and nothing of the repository is stored.
+
+- **Click:** **Repo analysis** (shown to the operator) → pick an app → paste `https://github.com/prapanchan07-droid/LLM-QUALITY-TEST/tree/main/demo_apps/college_bot` → **Analyze repository**.
+- **Say:** "From a link to a chatbot's public code, the platform reads it without running it and points out what to test: prompts, settings, documents, private instructions, possible secrets and safeguards it did not find. These are leads for the owner, not a verdict."
+- **Screen shows:** **Possible secrets found** and **Concerns to check** first, then the findings, **What was not read** and **What these checks never do**. **Take selected findings over** saves only what is picked and confirmed: skip it in a demo, or use a new app.
+- **Limits:** 10 analyses a day; without a GitHub token about 60 requests an hour from one network.
+
+---
+
 ## Measured API timings (live walkthrough, 2026-12-25)
 
 | Operation | Measured time |
@@ -119,3 +129,4 @@ Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-
 - **Port already in use (`8001`, `8005`, `8010`, or `5173`):** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
 - **Database timeout / unavailable (503):** Check `DATABASE_URL` uses port `5432` (one API server only, at most 15 clients in all) and click **Retry**, or use **Plan B**.
 - **Leftover fault on `mock_app`:** Run `.\demo_apps\set_fault.ps1 -Clear`.
+- **Repo analysis says to try again later:** GitHub's hourly limit or the day's 10 analyses are used up. Leave the step out.
