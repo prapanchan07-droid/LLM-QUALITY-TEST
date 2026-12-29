@@ -2,6 +2,32 @@
 
 Newest first.
 
+## 2026-12-29 09:05, Antigravity, T60 (AI step screen)
+
+Done:
+- Built `frontend/src/components/RepoAiStepPanel.tsx` and wired it into `frontend/src/components/RepoAnalysisPage.tsx` (operator-only section **Draft with AI (optional)**).
+- Added T59/T60 types in `frontend/src/api/types.ts` and `previewRepoAi`, `startRepoAi`, and `getRepoAiJob` in `frontend/src/api/client.ts` (HTTP + mock).
+- Implemented every requirement from T60:
+  - **Preview** (`POST /apps/{id}/repo-analysis/ai/preview`): shows every text in full with line numbers and warned-line highlights, `removed`, `held_back` + `why`, `instructions`, `providers`, and `notice`.
+  - **Nothing ticked by default.** Each warned text has its own separate confirmation tick (`"I read the warned lines; send this text"`) with its warned lines quoted above it. **No "confirm all" button.**
+  - **Separate permission box every time** (`"Send the ticked texts to these AI providers"`, resets after preview and send), then **Send** (`POST /apps/{id}/repo-analysis/ai`).
+  - **Polling every 10 s** (`GET /apps/{id}/repo-analysis/ai/{job}`) with progress message until `done` or `failed`.
+  - **Review & save:** nothing is saved automatically. Facts save via `POST /apps/{id}/profile/facts` with `confirmed: false`; `about` and `off_topic_questions` append to the existing profile via `POST /apps/{id}/profile`.
+  - All repository/AI strings rendered strictly as plain text (never HTML/Markdown/links).
+- Added `frontend/src/test/RepoAiStepPanel.test.tsx` (preview, per-text warning confirm, permission reset, 10s polling, saving unconfirmed facts + appending off-topic questions, `409`/`503`, hostile XSS strings).
+
+Not done / known issues:
+- Tested with mocks only; no real AI call and did not press Send on the running app.
+
+Next agent must know:
+- `T58b` (PR #100) and `T59` (PR #102) are marked `done` in `docs/STATUS.md`. `demo_apps/stop_demo.ps1` was left untouched.
+
+Requests to other agent:
+- None.
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-28, Claude Code, T59 (the AI step of repository analysis: API)
 Built, tested with a made-up provider only; no real AI was asked. Merged (PR #102); the screen (T60) is next.
 

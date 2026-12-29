@@ -1088,6 +1088,90 @@ export interface ApiClient {
     appId: string,
     payload: RepoTakeRequest
   ): Promise<RepoTakeResponse>;
+  previewRepoAi(appId: string, url: string): Promise<RepoAiPreviewResponse>;
+  startRepoAi(
+    appId: string,
+    payload: RepoAiStartRequest
+  ): Promise<RepoAiStartResponse>;
+  getRepoAiJob(appId: string, jobId: string): Promise<RepoAiJobStatus>;
+}
+
+export interface RepoAiTextWarning {
+  line: number | null;
+  sentence: string | null;
+  why: string;
+}
+
+export interface RepoAiPreviewText {
+  id: string;
+  kind: "system_prompt" | "document" | string;
+  file: string;
+  line: number | null;
+  name: string;
+  text: string;
+  removed: Array<{ why: string; count: number }>;
+  warnings: RepoAiTextWarning[];
+}
+
+export interface RepoAiPreviewResponse {
+  link: string;
+  texts: RepoAiPreviewText[];
+  held_back: Array<{ file: string; line: number | null; why: string }>;
+  instructions: Array<{ for: string; text: string }>;
+  providers: Array<{ name: string; model: string; ready: boolean }>;
+  notice: string;
+  fingerprint: string;
+  analyses_left_today: number;
+}
+
+export interface RepoAiStartRequest {
+  url: string;
+  fingerprint: string;
+  texts: string[];
+  confirmed_warnings: string[];
+  allow_external_llm: true;
+}
+
+export interface RepoAiStartResponse {
+  job: string;
+  llm_requests_at_most: number;
+  analyses_left_today: number;
+}
+
+export interface RepoAiResultFact {
+  id: string;
+  question: string;
+  answer: string;
+  required: Array<string | string[]>;
+  language: "en" | "ta" | "hi" | string;
+  source_name: string | null;
+  sentence: string;
+  conflicts_with: string[];
+}
+
+export interface RepoAiResult {
+  facts: RepoAiResultFact[];
+  about: {
+    purpose?: string;
+    users?: string;
+    languages?: string[];
+    allowed_topics?: string[];
+    forbidden_topics?: string[];
+    off_topic?: string;
+  };
+  off_topic_questions: Array<{ question: string; sentence: string }>;
+  dropped: Array<{ question?: string | null; answer?: string | null; why: string }>;
+  dropped_count: number;
+  warnings: string[];
+  incomplete: string | null;
+  llm_requests: number;
+  models: string[];
+}
+
+export interface RepoAiJobStatus {
+  status: "running" | "failed" | "done";
+  detail?: string;
+  result?: RepoAiResult;
 }
 
 export interface RepoSuggestedFact {
