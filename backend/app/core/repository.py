@@ -500,8 +500,7 @@ class PostgresRepository:
             else "update apps set archived_at = null where id = %s returning id, archived_at"
         )
         try:
-            with connection() as conn:
-                return conn.execute(sql, (app_id,)).fetchone()
+            return self._one(sql, (app_id,))  # a named row: the route answers with it
         except UndefinedColumn:
             return False
 
