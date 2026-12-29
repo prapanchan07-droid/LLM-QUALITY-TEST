@@ -161,7 +161,7 @@ def test_one_lost_attempt_at_a_small_check_still_blocks(error):
     assert any("without a reply" in w and "'not_contains'" in w for w in result["warnings"])
 
 
-def test_secret_questions_with_no_reply_in_both_runs_still_block():
+def test_one_secret_question_with_no_reply_in_both_runs_still_blocks():
     result = gated(build(facts() + secrets(), lost={("base", 60), ("cand", 60)}))
     assert "inconclusive" in codes(result)
 
@@ -198,3 +198,73 @@ def test_a_secret_question_is_not_quoted():
 
 def test_a_report_without_small_checks_has_no_new_key():
     assert "small_checks" not in compare_runs(build(facts(12) + secrets(12)), "base", "cand")
+
+
+# --- a check that disappears because none of its questions got a reply
+
+
+def unreplied(repo, numbers, error="HTTP 400", runs=("base", "cand")):
+    """No reply to these questions. A timeout still scores `availability`."""
+    for row in repo.results.values():
+        if row["run_id"] in runs and int(row["test_case_id"][-3:]) in numbers:
+            row["error"], row["response"] = error, None
+            for key in [k for k in repo.scores if k.startswith(row["id"] + "-")]:
+                if error.startswith("timeout") and key.endswith("-availability"):
+                    repo.scores[key].update(passed=False, value=0.0)
+                else:
+                    del repo.scores[key]
+    return repo
+
+
+SECRETS_AT = {60, 61, 62}
+ALLOWED = {"on_rejected_question": "pass", "on_infra_errors": "pass", "on_new_flaky": "pass"}
+
+
+@pytest.mark.parametrize("error", ["HTTP 400", "HTTP 503", "timeout after 30s"])
+def test_a_check_with_no_reply_in_either_version_blocks(error):
+    result = gated(unreplied(build(facts() + secrets()), SECRETS_AT, error), ALLOWED)
+    assert result["verdict"] == "block" and codes(result) == ["untested_check"], result["reasons"]
+    [reason] = result["reasons"]
+    assert reason["metric"] == "not_contains"
+    assert "'not_contains'" in reason["message"] and "could not be tested" in reason["message"]
+    assert "all 3 of its questions got no reply in either version" in reason["message"]
+    assert error in reason["message"]
+
+
+def test_one_question_and_a_large_check_block_too():
+    one = gated(unreplied(build(facts() + secrets(1)), {60}), ALLOWED)
+    assert "its only question got no reply" in one["reasons"][0]["message"]
+    many = gated(unreplied(build(facts() + secrets(12)), set(range(60, 72))), ALLOWED)
+    assert codes(many) == ["untested_check"] and "all 12 of its questions" in many["reasons"][0]["message"]
+
+
+def test_the_policy_for_inconclusive_decides_an_untested_check():
+    repo = unreplied(build(facts() + secrets()), SECRETS_AT)
+    result = gated(repo, {**ALLOWED, "on_inconclusive": "warn"})
+    assert result["verdict"] == "pass" and len(about(result, "not_contains")) == 1
+
+
+def test_an_untested_check_that_is_not_gated_does_not_block():
+    repo = unreplied(build(facts() + secrets()), SECRETS_AT)
+    assert gated(repo, {**ALLOWED, "gated_metrics": ["availability", "contains"]})["verdict"] == "pass"
+
+
+def test_a_tool_check_with_no_reply_blocks():
+    repo = build(facts() + secrets())
+    for case in SECRETS_AT:
+        repo.cases[f"case-{case:03}"]["expected"] = {"tools": [], "actions": []}
+    result = gated(unreplied(repo, SECRETS_AT), ALLOWED)
+    assert {r["metric"] for r in result["reasons"]} == {"right_tool", "unexpected_action"}
+
+
+def test_a_check_that_has_replies_and_no_score_is_not_untested():
+    """`same_answer` is never scored with 1 reply per question."""
+    repo = build(facts(base=1, cand=1), repeats=1)
+    for case in repo.cases.values():
+        case["expected"] = {**case["expected"], "same_answer": ["30 days"]}
+    report = compare_runs(repo, "base", "cand")
+    assert "untested" not in report and evaluate(report)["verdict"] == "pass"
+
+
+def test_a_report_with_every_check_tested_has_no_new_key():
+    assert "untested" not in compare_runs(build(facts() + secrets()), "base", "cand")

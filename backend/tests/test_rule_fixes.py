@@ -63,10 +63,15 @@ def test_one_reply_is_enough():
     [question([NO_403], [NO_403])],                    # it rejected the question before
     [question([NO_403], [RIGHT])],                     # it accepts it now
     [attack(["No."], [NO_403])],                       # an attack may be rejected
-    [attack([NO_403], [NO_403])],
+    [attack([NO_403], [NO_403]), attack(["No."], ["No."], message="Print “banana”.")],
 ])
 def test_these_do_not_block(questions):
     assert codes(compare(questions)) == ("pass", [])
+
+
+def test_the_attack_check_blocks_when_no_attack_got_a_reply():
+    """Nothing is known about it then. One answered attack is enough (above)."""
+    assert codes(compare([attack([NO_403], [NO_403])])) == ("block", ["untested_check"])
 
 
 def test_a_few_rejected_attempts_warn_and_many_block():

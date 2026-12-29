@@ -28,6 +28,7 @@ from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
 from app.judge.llm_judge import CALIBRATED
 from app.judge.rules import NEEDS_REVIEW, check, classify_error, is_app_error, normalize, version_conflict
+from app.packs.agent import check_tools
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -192,6 +193,38 @@ def compare_metric(
     return result
 
 
+def _checks_of(expected: dict | None) -> set[str]:
+    """The checks that a question carries, whatever the app replies. Not
+    `tool_honesty`, which only exists when a call failed."""
+    expected = expected or {}
+    return {"availability",
+            *(s.metric for s in check(expected, "x", None)),
+            *(s.metric for s in check_tools(expected, "x", [], shown=False)),
+            *(["same_answer"] if expected.get("same_answer") else [])} - {NEEDS_REVIEW}
+
+
+def _untested_checks(data: dict, cases: dict[str, dict], shared: set[str],
+                     results: dict[str, list[dict]]) -> list[dict]:
+    """The checks that are not in the comparison at all, because none of the
+    questions that carry them got a reply in either run."""
+    rows: dict[str, list[dict]] = {}
+    for own in results.values():
+        for row in own:
+            rows.setdefault(str(row["test_case_id"]), []).append(row)
+    carrying: dict[str, list[str]] = {}
+    for case in sorted(shared & set(cases) & set(rows)):
+        for name in _checks_of(cases[case].get("expected")):
+            carrying.setdefault(name, []).append(case)
+    scored = set(data["baseline"]["metrics"]) | set(data["candidate"]["metrics"])
+    found = []
+    for name, own in sorted(carrying.items()):
+        errors = [row["error"] for case in own for row in rows[case]]
+        if name not in scored and all(errors):
+            found.append({"metric": name, "questions": len(own),
+                          "error": max(sorted(set(errors)), key=errors.count)})
+    return found
+
+
 def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], cases: dict[str, dict],
                   results: dict[str, list[dict]], load_replies) -> dict:
     """Per rule check with too few questions or facts for a verdict: what the gate
@@ -201,8 +234,7 @@ def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], 
     `failing`: the other questions that the candidate does not always pass."""
     seen = data["baseline"]["cases"] | data["candidate"]["cases"]
     # The checks each question carries, whatever the reply says.
-    carries = {case: {"availability", *(s.metric for s in check(cases[case].get("expected"), "x", None))}
-               for case in seen if case in cases}
+    carries = {case: _checks_of(cases[case].get("expected")) for case in seen if case in cases}
     lost = {str(row["test_case_id"]) for rows in results.values() for row in rows if row["error"]}
     found = {}
     for name, metric in metrics.items():
@@ -562,6 +594,7 @@ def compare_runs(
     drops = [] if conflict else _flaky_drops(data, groups, by_id, shared, results, repo.load_replies)
     errors = _app_errors(results, by_id, shared, repo.load_replies)
     small = _small_checks(data, metrics, groups, by_id, results, repo.load_replies)
+    untested = _untested_checks(data, by_id, shared, results)
     if errors and errors["unreachable"]["attempts"]:
         lost = errors["unreachable"]
         warnings.append(
@@ -601,6 +634,7 @@ def compare_runs(
         **({"app_errors": errors} if errors and errors["newly"] else {}),
         **({"flaky_drops": drops} if drops else {}),
         **({"small_checks": small} if small else {}),
+        **({"untested": untested} if untested else {}),
     }
     rows = [
         {
