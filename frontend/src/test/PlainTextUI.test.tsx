@@ -6,6 +6,7 @@ import { ApiClient, AppConnectionSettings, createMockApiClient } from "../api";
 import { AppsPage } from "../components/AppsPage";
 import { RunDetailPage } from "../components/RunDetailPage";
 import { ReportPage } from "../components/ReportPage";
+import { RepoAnalysisPage } from "../components/RepoAnalysisPage";
 import { RunsPage } from "../components/RunsPage";
 
 describe("Plain text UI (no raw JSON)", () => {
@@ -272,5 +273,47 @@ describe("Plain text UI (no raw JSON)", () => {
     expect(
       await screen.findByText("Create a version and make a suite first.")
     ).toBeInTheDocument();
+  });
+
+  it("refreshes app list when switching back to Repo analysis, keeping edits and handling a removed app cleanly", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const listAppsSpy = vi
+      .spyOn(base, "listApps")
+      .mockResolvedValueOnce([
+        { id: "app-a", name: "Alpha Bot", created_at: "2026-12-01T00:00:00Z" },
+      ])
+      .mockResolvedValueOnce([
+        { id: "app-a", name: "Alpha Renamed", created_at: "2026-12-01T00:00:00Z" },
+        { id: "app-b", name: "Beta Bot", created_at: "2026-12-02T00:00:00Z" },
+      ])
+      .mockResolvedValueOnce([
+        { id: "app-b", name: "Beta Bot", created_at: "2026-12-02T00:00:00Z" },
+      ]);
+
+    const { rerender } = render(<RepoAnalysisPage client={base} active />);
+    const urlInput = await screen.findByLabelText("GitHub repository URL");
+    await user.type(urlInput, "https://github.com/example/keep-me");
+    expect(await screen.findByRole("option", { name: /Alpha Bot/ })).toBeInTheDocument();
+
+    // Hide and show again -> new & renamed app appears, edits & selection preserved.
+    rerender(<RepoAnalysisPage client={base} active={false} />);
+    rerender(<RepoAnalysisPage client={base} active />);
+    expect(await screen.findByRole("option", { name: /Alpha Renamed/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Beta Bot/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("GitHub repository URL")).toHaveValue(
+      "https://github.com/example/keep-me"
+    );
+
+    // Hide and show again when Alpha is removed -> falls back cleanly with note, edits preserved.
+    rerender(<RepoAnalysisPage client={base} active={false} />);
+    rerender(<RepoAnalysisPage client={base} active />);
+    expect(await screen.findByTestId("repo-app-removed-note")).toHaveTextContent(
+      "no longer in the list"
+    );
+    expect(screen.getByLabelText("GitHub repository URL")).toHaveValue(
+      "https://github.com/example/keep-me"
+    );
+    expect(listAppsSpy).toHaveBeenCalledTimes(3);
   });
 });

@@ -381,6 +381,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                   key={`profile-${refreshTick}`}
                   client={apiClient}
                   operator={operator}
+                  active={view.name === "profile"}
                   onGoToGenerate={() => setView({ name: "generate" })}
                 />
               </div>
@@ -397,6 +398,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                   client={apiClient}
                   mockMode={usingMock}
                   operator={operator}
+                  active={view.name === "generate"}
                 />
               </div>
             )}
@@ -419,6 +421,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                   <RepoAnalysisPage
                     key={`repo-${refreshTick}`}
                     client={apiClient}
+                    active={view.name === "repo"}
                   />
                 </div>
               )}

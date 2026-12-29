@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiClient,
   ApiError,
@@ -12,6 +12,7 @@ import { RepoTakePanel } from "./RepoTakePanel";
 
 interface RepoAnalysisPageProps {
   client: ApiClient;
+  active?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -29,7 +30,7 @@ function formatLocation(
   return file;
 }
 
-export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
+export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
   const [loadingApps, setLoadingApps] = useState(true);
@@ -40,6 +41,8 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
   const [retryAt, setRetryAt] = useState<string | null>(null);
   // Kept strictly in component state — never stored in localStorage or sessionStorage.
   const [result, setResult] = useState<RepoAnalysisResponse | null>(null);
+  const wasActiveRef = useRef(active);
+  const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
 
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
@@ -52,6 +55,8 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
         setAppId((prev) =>
           list.some((a) => a.id === prev) ? prev : defaultId
         );
+      } else {
+        setAppId("");
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -60,9 +65,46 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
     }
   }, [client]);
 
+  const refreshAppsQuietly = useCallback(async () => {
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length === 0) {
+        setAppId((prev) => {
+          if (prev) {
+            setAppRemovedNote(
+              "The previously selected app is no longer in the list."
+            );
+          }
+          return "";
+        });
+        return;
+      }
+      setAppId((prev) => {
+        if (!prev || list.some((a) => a.id === prev)) {
+          setAppRemovedNote(null);
+          return prev || list[0].id;
+        }
+        setAppRemovedNote(
+          "The previously selected app is no longer in the list."
+        );
+        return list[0].id;
+      });
+    } catch {
+      // Keep existing app list, results, and running jobs intact.
+    }
+  }, [client]);
+
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      refreshAppsQuietly();
+    }
+    wasActiveRef.current = active;
+  }, [active, refreshAppsQuietly]);
 
   useEffect(() => {
     if (!analyzing) {
@@ -199,6 +241,15 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
         </div>
       )}
 
+      {appRemovedNote && (
+        <div
+          className="state-box state-info small-note"
+          role="status"
+          data-testid="repo-app-removed-note"
+        >
+          {appRemovedNote}
+        </div>
+      )}
       {error && (
         <div
           className="state-box state-error"

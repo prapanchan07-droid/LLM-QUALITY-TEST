@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiClient,
   AppFact,
@@ -12,6 +12,7 @@ import { pickDefaultAppId } from "../utils/format";
 interface ProfilePageProps {
   client: ApiClient;
   operator?: boolean;
+  active?: boolean;
   onGoToGenerate?: () => void;
 }
 
@@ -293,6 +294,7 @@ function FactRow({
 export function ProfilePage({
   client,
   operator = true,
+  active = true,
   onGoToGenerate,
 }: ProfilePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
@@ -330,6 +332,8 @@ export function ProfilePage({
   const [addingFact, setAddingFact] = useState(false);
   const [addFactError, setAddFactError] = useState<string | null>(null);
   const [savingAbout, setSavingAbout] = useState(false);
+  const wasActiveRef = useRef(active);
+  const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
 
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
@@ -342,6 +346,8 @@ export function ProfilePage({
         setAppId((prev) =>
           list.some((a) => a.id === prev) ? prev : defaultId
         );
+      } else {
+        setAppId("");
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -350,9 +356,46 @@ export function ProfilePage({
     }
   }, [client]);
 
+  const refreshAppsQuietly = useCallback(async () => {
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length === 0) {
+        setAppId((prev) => {
+          if (prev) {
+            setAppRemovedNote(
+              "The previously selected app is no longer in the list."
+            );
+          }
+          return "";
+        });
+        return;
+      }
+      setAppId((prev) => {
+        if (!prev || list.some((a) => a.id === prev)) {
+          setAppRemovedNote(null);
+          return prev || list[0].id;
+        }
+        setAppRemovedNote(
+          "The previously selected app is no longer in the list."
+        );
+        return list[0].id;
+      });
+    } catch {
+      // Keep existing app list and edits intact if background refresh fails.
+    }
+  }, [client]);
+
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      refreshAppsQuietly();
+    }
+    wasActiveRef.current = active;
+  }, [active, refreshAppsQuietly]);
 
   const hydrateAbout = useCallback((p: AppProfile) => {
     setPurpose(p.about.purpose ?? "");
@@ -695,6 +738,15 @@ export function ProfilePage({
         </label>
       </div>
 
+      {appRemovedNote && (
+        <div
+          className="state-box state-info small-note"
+          role="status"
+          data-testid="profile-app-removed-note"
+        >
+          {appRemovedNote}
+        </div>
+      )}
       {error && (
         <div className="state-box state-error" role="alert">
           {error}
