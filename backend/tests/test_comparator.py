@@ -180,14 +180,12 @@ def regressions(report):
 def test_baseline_against_itself_and_a_second_run(repo, ids):
     baseline, again = run(repo, ids), run(repo, ids)
 
-    for candidate in (baseline, again):
+    itself = "the baseline and the candidate are the same run, so this cannot show any change"
+    for candidate, warnings in ((baseline, [itself]), (again, [])):
         report = compare_runs(repo, baseline, candidate)
         assert report["verdict"] == "no_change"
-        # Judge off, so the only warning says how many replies have no verdict.
-        assert report["warnings"] == [
-            "some results are unjudged: 114 in the baseline, 114 in the candidate. "
-            "Judge metrics cover only part of the runs"
-        ]
+        # Judge off and never asked for, so nothing is said to be unjudged.
+        assert report["warnings"] == warnings
 
 
 @pytest.mark.parametrize("fault, expected", [

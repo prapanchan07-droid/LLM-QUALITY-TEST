@@ -51,8 +51,11 @@ def _cell(name: str, value: str) -> Any:
 
 
 def _csv(text: str) -> list[dict]:
+    # Excel writes ";" between cells where "," is the decimal mark (C3).
+    header = text.split("\n", 1)[0]
+    delimiter = ";" if header.count(";") > header.count(",") else ","
     rows = []
-    for row in csv.DictReader(io.StringIO(text, newline=""), strict=True):
+    for row in csv.DictReader(io.StringIO(text, newline=""), strict=True, delimiter=delimiter):
         if None in row:
             raise GeneratorError("a row of the file has more cells than the header")
         rows.append({name: _cell(name, value) if name in _LISTS else value

@@ -523,6 +523,11 @@ def compare_runs(
         # finding about it (A2), not a run that nobody has evaluated.
         if not loaded["summary"]["evaluated"] and not (
                 name == "candidate" and _only_errors(runs[name], loaded_runs["results"].get(wanted[name], []))):
+            errors = [r["error"] for r in loaded_runs["results"].get(wanted[name], [])]
+            if runs[name].get("evaluation_status") == "done" and errors and all(errors):
+                raise ComparisonError(
+                    f"{name} run has no reply to score: all {len(errors)} attempt(s) failed, for example "
+                    f"{errors[0]}. Check the app and its key, then continue the run or start a new one")
             raise ComparisonError(f"{name} run has not been evaluated, or not since it was continued")
 
     base, cand = data["baseline"], data["candidate"]
@@ -543,6 +548,8 @@ def compare_runs(
     }
 
     warnings = []
+    if baseline_run_id == candidate_run_id:
+        warnings.append("the baseline and the candidate are the same run, so this cannot show any change")
     versions = {name: d["rule_versions"] for name, d in data.items()}
     conflict = version_conflict(versions)
     if conflict:
@@ -573,7 +580,10 @@ def compare_runs(
         warnings.append(f"the judge ({', '.join(unchecked)}) has not been checked against human labels, "
                         "so the judge metrics are reported and do not block")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
-    if any(unjudged.values()):
+    # Without a judge every reply is unjudged, and nothing is missing (D3).
+    asked = base["judges"] or cand["judges"] or any(
+        (run.get("evaluation_error") or "").startswith("the judge") for run in runs.values())
+    if asked and any(unjudged.values()):
         counts = ", ".join(f"{count} in the {name}" for name, count in unjudged.items())
         warnings.append(f"some results are unjudged: {counts}. Judge metrics cover "
                         "only part of the runs")

@@ -11,7 +11,8 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, Score, check, classify_error, nothing_answered, same_answer
+from app.judge.rules import (AGAINST_APP, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
+                             nothing_answered, same_answer)
 from app.packs.agent import check_tools, tool_calls
 
 UNSCORED = ("config_error", "infra_error", "rejected")
@@ -95,8 +96,8 @@ def evaluate_run(
     try:
         repo.set_evaluation(run_id, "running")
         with working_on(repo, "evaluation", run_id):
-            count = _score_run(repo, run, client, use_judge, variant, judge_by)
-        repo.set_evaluation(run_id, "done")
+            count, note = _score_run(repo, run, client, use_judge, variant, judge_by)
+        repo.set_evaluation(run_id, "done", note)
     except Exception as exc:
         logger.error("evaluation of run %s failed: %s", run_id, type(exc).__name__)
         try:
@@ -128,7 +129,8 @@ def _score_run(
     use_judge: bool,
     variant: str | None,
     judge_by: str | None,
-) -> int:
+) -> tuple[int, str | None]:
+    """The number of scores, and what the person should know about them."""
     run_id = str(run["id"])
     cases = {str(c["id"]): c for c in repo.list_cases(run["suite_id"], held_out=is_final(run))}
     wants_sources = use_judge or any("known_contacts" in (c.get("expected") or {}) for c in cases.values())
@@ -168,12 +170,34 @@ def _score_run(
     # read goes first.
     pending.sort(key=lambda item: item.key not in flagged)
 
+    note = None
     if use_judge and pending:
         if client is None:
             client = get_client()
             client.budget.reset_run()  # one evaluation is one budget "run"
-        for key, judged in judge(client, pending, variant, judge_by).items():
+        judged_by_key = judge(client, pending, variant, judge_by)
+        for key, judged in judged_by_key.items():
             scores[key].extend(judged)
+        missing = len(pending) - len(judged_by_key)
+        if missing:  # D4
+            which = "every call failed" if missing == len(pending) else f"{missing} of {len(pending)} replies"
+            note = (f"the judge gave no verdict ({which}): its quota was used up, the provider failed or its "
+                    "answers could not be read. Evaluate again with the judge to try them")
+    elif not use_judge and pending:
+        # Its verdicts are kept (D5): the replies did not change. Not those made
+        # under other rules, which no comparison would accept.
+        eligible = {item.key for item in pending}
+        for old in repo.list_scores(run_id):
+            key = str(old["result_id"])
+            if old["judge"] != "rule" and old.get("rule_version") == RULE_VERSION and key in eligible:
+                scores[key].append(Score(old["metric"], old["passed"], old["rationale"], judge=old["judge"],
+                                         value=old["value"], rule_version=old["rule_version"]))
+    if results and all(classify_error(r["error"]) in UNSCORED for r in results):
+        # A run that looks done and shows nothing (D6).
+        first = results[0]["error"]
+        note = f"no reply could be scored: all {len(results)} attempt(s) failed, for example {first}"
+        if first in ("HTTP 401", "HTTP 403", "HTTP 404") or str(first).endswith("is not set"):
+            note += ". Check the app's key and address"
 
     rows = [
         {"result_id": result_id, **asdict(score)}
@@ -181,7 +205,7 @@ def _score_run(
         for score in result_scores
     ]
     repo.replace_scores(run_id, rows)
-    return len(rows)
+    return len(rows), note
 
 
 def _tally(outcomes: list[bool]) -> dict:

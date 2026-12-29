@@ -278,7 +278,8 @@ order by r.test_case_id, r.repeat_index
 # Those of a missing fact or forbidden text say which one, and so do those of a
 # fact that nobody confirmed. The others are not needed to compare runs.
 _FEW_RATIONALES = ("case when s.metric = 'same_answer' or not s.passed and s.metric in "
-                   "('contains', 'not_contains', 'right_tool', 'right_arguments', 'confirmation', "
+                   "('contains', 'not_contains', 'language', 'contacts', 'needs_review', "
+                   "'right_tool', 'right_arguments', 'confirmation', "
                    "'unexpected_action', 'tool_honesty') then s.rationale end")
 
 _FAILED_RATIONALES = "case when s.metric = 'same_answer' or not s.passed then s.rationale end"
@@ -649,14 +650,18 @@ class PostgresRepository:
 
     @_retry_dropped
     def add_result(self, fields):
-        """One row per run, case and repeat: storing it again changes nothing."""
+        """One row per run, case and repeat. Storing it again changes nothing,
+        except over an attempt that failed: a continued run asks that again (C1)."""
         columns = ", ".join(fields)
         marks = ", ".join(["%s"] * len(fields))
         key = ("run_id", "test_case_id", "repeat_index")
         with connection() as conn:
             row = conn.execute(
                 f"insert into results ({columns}) values ({marks}) "
-                f"on conflict ({', '.join(key)}) do nothing returning id",
+                f"on conflict ({', '.join(key)}) do update set "
+                "response = excluded.response, latency_ms = excluded.latency_ms, "
+                "error = excluded.error, tries = excluded.tries, created_at = now() "
+                "where results.error is not null returning id",
                 tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
             ).fetchone()
             if row is None:

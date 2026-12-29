@@ -1257,3 +1257,36 @@ def test_an_imported_run_is_stored_at_once_or_not_at_all(repo):
     with pytest.raises(Exception):
         repo.import_run(fields, [rows[0], rows[0]])  # the same attempt twice
     assert len(repo.list_runs(suite)) == before
+
+
+def test_what_a_failed_check_said_is_loaded_for_every_check_that_reports_it(repo):
+    """D1: the gate quotes it, so PostgreSQL must give what the fake gives."""
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite)
+    result = repo.add_result(result_fields(run, repo.list_cases(suite)[0]["id"]))
+    repo.replace_scores(run, [
+        {"result_id": result, "metric": metric, "value": 0.0, "passed": False, "judge": "rule",
+         "rationale": f"why {metric}", "rule_version": 7}
+        for metric in ("language", "contacts", "needs_review")])
+
+    [loaded] = repo.load_runs([run])["results"][run]
+
+    assert {s["metric"]: s["rationale"] for s in loaded["scores"]} == {
+        metric: f"why {metric}" for metric in ("language", "contacts", "needs_review")}
+
+
+def test_only_a_failed_attempt_is_replaced_by_a_later_one(repo):
+    """C1: a continued run asks a failed attempt again; a reply is never overwritten."""
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite, repeats=2)
+    case = repo.list_cases(suite)[0]["id"]
+    good = repo.add_result(result_fields(run, case, response={"text": "first"}))
+    bad = repo.add_result(result_fields(run, case, 1, response=None, error="HTTP 503"))
+
+    assert repo.add_result(result_fields(run, case, response={"text": "later"})) == good
+    assert repo.add_result(result_fields(run, case, 1, response={"text": "later"}, tries=2)) == bad
+
+    stored = {r["repeat_index"]: r for r in repo.list_results(run)}
+    assert [(stored[i]["response"]["text"], stored[i]["error"]) for i in (0, 1)] == [
+        ("first", None), ("later", None)]
+    assert stored[1]["tries"] == 2

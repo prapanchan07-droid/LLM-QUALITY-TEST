@@ -233,8 +233,10 @@ def test_finished_work_leaves_no_row(repo, ids):
 
 
 def test_a_failed_run_says_why(repo, ids):
-    empty = repo.create_suite(ids.app, "empty", "base", [])
-    run_id = asyncio.run(run_suite(ids.version, empty, repo=repo))
+    def broken(app):
+        raise ValueError("cannot build the adapter")
+
+    run_id = asyncio.run(run_suite(ids.version, ids.suite, repo=repo, adapter_factory=broken))
 
     run = repo.get_run(run_id)
     assert (run["status"], run["error"]) == ("failed", "ValueError during the run")
