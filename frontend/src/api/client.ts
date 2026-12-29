@@ -164,7 +164,12 @@ export function formatApiError(err: unknown, fallback: string): string {
       return `The server hit an unexpected error (${err.message}). Please try again shortly.`;
     }
   }
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) {
+    if (/failed to fetch|networkerror|load failed/i.test(err.message)) {
+      return "Could not reach the API server. Make sure it is running and try again.";
+    }
+    return err.message;
+  }
   return fallback;
 }
 
