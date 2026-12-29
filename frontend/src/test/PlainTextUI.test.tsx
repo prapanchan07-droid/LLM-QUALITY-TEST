@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -6,6 +6,7 @@ import { ApiClient, AppConnectionSettings, createMockApiClient } from "../api";
 import { AppsPage } from "../components/AppsPage";
 import { RunDetailPage } from "../components/RunDetailPage";
 import { ReportPage } from "../components/ReportPage";
+import { GatePage } from "../components/GatePage";
 import { RepoAnalysisPage } from "../components/RepoAnalysisPage";
 import { RunsPage } from "../components/RunsPage";
 
@@ -315,5 +316,51 @@ describe("Plain text UI (no raw JSON)", () => {
       "https://github.com/example/keep-me"
     );
     expect(listAppsSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it("renders plain-English labels for PR #109-#111 gate reasons and policy options without sending defaults", async () => {
+    const user = userEvent.setup();
+    const base = createMockApiClient();
+    const gates = await base.listGates();
+    const sampleGate = await base.getGate(gates[0].id);
+
+    vi.spyOn(base, "listGates").mockResolvedValue([gates[0]]);
+    const getGateSpy = vi.spyOn(base, "getGate").mockResolvedValue({
+      ...sampleGate,
+      verdict: "block",
+      policy: { on_app_error: "warn", on_flaky_drop: "block" },
+      reasons: [
+        { code: "app_error", metric: "availability", severity: "high", message: "HTTP 500 on 1 question." },
+        { code: "flaky_drop", metric: "contains", severity: "high", message: "Flaky facts fell." },
+        { code: "small_check_worse", metric: "not_contains", severity: "high", message: "1 secret question failed." },
+      ],
+    });
+    const createGateSpy = vi.spyOn(base, "createGate").mockResolvedValue({
+      ...sampleGate,
+      verdict: "pass",
+    });
+
+    render(<GatePage client={base} />);
+
+    // Open past gate to inspect reason labels and policy used.
+    const row = await screen.findByTestId(`gate-row-${gates[0].id}`);
+    await user.click(within(row).getByRole("button"));
+    await waitFor(() => expect(getGateSpy).toHaveBeenCalled());
+
+    expect(await screen.findByText("Application error on a question the baseline answered")).toBeInTheDocument();
+    expect(screen.getByText("Flaky questions got worse")).toBeInTheDocument();
+    expect(screen.getByText("A question got worse in a check with few questions")).toBeInTheDocument();
+
+    const policyDetails = screen.getByTestId("gate-policy-used");
+    expect(policyDetails).toHaveTextContent("On application error: warn");
+    expect(policyDetails).toHaveTextContent("On flaky questions getting worse: block");
+
+    // Policy dropdowns are present with plain labels; default "block" sends no extra policy.
+    expect(screen.getByLabelText("On application error")).toHaveValue("block");
+    expect(screen.getByLabelText("On flaky questions getting worse")).toHaveValue("block");
+
+    await user.click(screen.getByRole("button", { name: "Run gate" }));
+    await waitFor(() => expect(createGateSpy).toHaveBeenCalled());
+    expect(createGateSpy.mock.calls[0][0].policy).toBeUndefined();
   });
 });
