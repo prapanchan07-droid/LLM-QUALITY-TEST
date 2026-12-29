@@ -9,7 +9,8 @@ and are for reference only.
 A case that sometimes passes and sometimes fails in one run is flaky. It stays
 out of the pass rates and the verdict, but it counts towards the minimum of
 cases and groups: with a small suite, a chatbot whose answers vary would
-otherwise never get a verdict (Q19).
+otherwise never get a verdict (Q19). Those that were flaky in the baseline
+already are compared on their own (app/core/flaky.py).
 """
 
 import logging
@@ -18,6 +19,7 @@ import time
 import numpy as np
 from scipy.stats import norm
 
+from app.core import flaky
 from app.core.evaluator import JUDGE_METRICS, UNSCORED, summarize_loaded
 from app.core.marks import is_final
 from app.core.repository import Repository
@@ -251,6 +253,37 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     }
 
 
+def _flaky_drops(data: dict, groups: dict[str, str], cases: dict[str, dict], shared: set[str],
+                 results: dict[str, list[dict]], load_replies) -> list[dict]:
+    """Per rule check, the questions that the baseline passed only sometimes and
+    that did worse in the candidate (A1, app/core/flaky.py). The gate decides
+    what that fall means."""
+    found = []
+    for metric in sorted(set(data["baseline"]["metrics"]) - set(JUDGE_METRICS)):
+        old, new = data["baseline"]["metrics"][metric], data["candidate"]["metrics"].get(metric, {})
+        outcome = flaky.compare([(case, groups.get(case) or f"case {case}", old[case], new[case])
+                                 for case in sorted(set(old) & set(new) & shared)])
+        if not outcome:
+            continue
+        right = lambda runs, case: [sum(runs[case]), len(runs[case])]
+        outcome["examples"] = [{"test_case_id": case, "old": right(old, case), "new": right(new, case)}
+                               for case in outcome["examples"]]
+        found.append({"metric": metric, **outcome})
+    if not found:
+        return []
+    rows = {}
+    for row in results["candidate"]:
+        rows.setdefault(str(row["test_case_id"]), str(row["id"]))
+    texts = load_replies(sorted({rows[e["test_case_id"]] for drop in found for e in drop["examples"]}))
+    for drop in found:
+        for example in drop["examples"]:
+            question = texts[rows[example["test_case_id"]]]["question"] or ""
+            secret = any(normalize(p) in normalize(question) for p in
+                         (cases[example["test_case_id"]].get("expected") or {}).get("must_not_contain") or [])
+            example["question"] = None if secret else _quote(question) or None
+    return found
+
+
 def _only_errors(run: dict, results: list[dict]) -> bool:
     """Whether a finished run has no reply to score, and errors of the app in it."""
     return (run["status"] in ("completed", "failed")
@@ -478,6 +511,8 @@ def compare_runs(
             f"in the baseline and {rejections['candidate']['attempts']} in the candidate. They count neither as "
             "passed nor as failed")
 
+    # Scores of different rules say nothing about each other.
+    drops = [] if conflict else _flaky_drops(data, groups, by_id, shared, results, repo.load_replies)
     errors = _app_errors(results, by_id, shared, repo.load_replies)
     if errors and errors["unreachable"]["attempts"]:
         lost = errors["unreachable"]
@@ -516,6 +551,7 @@ def compare_runs(
         # Only when there is one, so that other reports stay as they were.
         **({"rejected": rejections} if rejections else {}),
         **({"app_errors": errors} if errors and errors["newly"] else {}),
+        **({"flaky_drops": drops} if drops else {}),
     }
     rows = [
         {

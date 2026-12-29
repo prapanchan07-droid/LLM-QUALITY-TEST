@@ -39,6 +39,14 @@ DEFAULT_POLICY keys, each of which a request may override:
                        its own (such as HTTP 500) on a question that the baseline
                        answered, even once (A2). Errors of the network, a
                        gateway or this platform never count
+  on_flaky_drop        block | warn | pass, when the questions that the baseline
+  max_flaky_chance     passed only sometimes did clearly worse (A1): their share
+  min_flaky_drop       of right replies fell by min_flaky_drop or more, at least
+                       3 facts among them did worse, and an unchanged chatbot
+                       would show such a fall on its flaky questions no more
+                       often than max_flaky_chance. A smaller or less certain
+                       fall warns. At most warns when the metric is not gated
+                       (app/core/flaky.py)
   on_broken_fact       block | warn | pass, when the baseline replies state a
                        required fact (at least 90% of them) and no candidate
                        reply does
@@ -81,6 +89,9 @@ DEFAULT_POLICY = {
     "on_infra_errors": "block",
     "max_infra_error_rate": 0.10,
     "on_app_error": "block",
+    "on_flaky_drop": "block",
+    "max_flaky_chance": 0.01,
+    "min_flaky_drop": 0.15,
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
     "on_broken_fact": "block",
@@ -99,6 +110,12 @@ ACTIONS = ("block", "warn", "pass")
 BLOCKING_JUDGE = "faithfulness"
 MIN_JUDGED_GROUPS = 30
 MAX_NAMED = 5  # broken facts or phrases with a reason of their own
+# A1: questions of fewer facts doing worse never block. A warning needs a fall
+# of 5 points that luck rarely gives, or a large one on 3 facts that is less
+# likely luck than not. With few questions no fall is rarer than that.
+MIN_WORSE_FACTS = 3
+FLAKY_WARN_CHANCE, FLAKY_WARN_DROP = 0.05, 0.05
+FLAKY_LARGE_CHANCE, FLAKY_LARGE_DROP = 0.15, 0.30
 # With fewer groups that are not flaky, a pass says little (Q19). The same as the
 # comparator's minimum, which needs SciPy to import.
 FEW_STEADY = 10
@@ -315,6 +332,45 @@ def _app_error(found: dict) -> str:
             f"{found['error']}")
 
 
+def _times(chance: float) -> str:
+    return "less than 1 time in 1,000" if chance < 0.001 else f"about 1 time in {round(1 / chance):,}"
+
+
+def flaky_outcome(found: dict, policy: dict) -> str | None:
+    """"clear" (it blocks, if gated), "unclear" (a warning) or None, for the
+    questions of one metric that were flaky before and did worse (A1)."""
+    old, new = (found[side]["right"] / found[side]["replies"] for side in ("old", "new"))
+    fall, luck = old - new + 1e-9, found["chance"]  # None: 1 reply per question in one of the runs
+    enough = found["worse"] >= MIN_WORSE_FACTS
+    if enough and luck is not None and luck <= policy["max_flaky_chance"] and fall >= policy["min_flaky_drop"]:
+        return "clear"
+    if luck is not None and luck <= FLAKY_WARN_CHANCE and fall >= FLAKY_WARN_DROP:
+        return "unclear"
+    large = enough and fall >= FLAKY_LARGE_DROP and (luck is None or luck <= FLAKY_LARGE_CHANCE)
+    return "unclear" if large else None
+
+
+def _times(chance: float) -> str:
+    return "less than 1 time in 1,000" if chance < 0.001 else f"about 1 time in {round(1 / chance):,}"
+
+
+def _flaky_drop(found: dict, clear: bool) -> str:
+    share = lambda side: (f"{found[side]['right']} of {found[side]['replies']} replies "
+                          f"({found[side]['right'] / found[side]['replies']:.0%})")
+    examples = "; ".join(
+        f"{_question(e)} was right {e['old'][0]} of {e['old'][1]} times, now {e['new'][0]} of {e['new'][1]}"
+        for e in found["examples"])
+    questions = "the 1 question" if found["questions"] == 1 else f"the {found['questions']} questions"
+    luck = ("Whether this is luck cannot be said with 1 reply per question in one of the runs"
+            if found["chance"] is None else
+            f"An unchanged chatbot would show such a fall on its unreliable questions {_times(found['chance'])}")
+    return (
+        f"questions that were already unreliable {'got clearly worse' if clear else 'may have got worse'} in "
+        f"'{found['metric']}' ({METRIC_MEANING.get(found['metric'], found['metric'])}). To {questions} that the "
+        f"old version answered right only sometimes, it was right in {share('old')}, and the new version in "
+        f"{share('new')}. {luck}. For example: {examples}")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -390,6 +446,15 @@ def _evaluate(report: dict, policy: dict) -> dict:
             too_many = count / rejected["normal_attempts"] > policy["max_rejected_rate"]
             action = policy["on_rejected_question"]
             apply(action if too_many or action == "pass" else "warn", "rejected_questions", "high", said)
+
+    for found in report.get("flaky_drops") or []:  # only there if there are any
+        action, outcome = policy["on_flaky_drop"], flaky_outcome(found, policy)
+        if outcome == "clear" and found["metric"] in policy["gated_metrics"]:
+            apply(action, "flaky_drop", "high", _flaky_drop(found, True), found["metric"])
+        elif outcome and action != "pass":
+            why = ("This check is not gated" if outcome == "clear" else
+                   "This could still be chance, or the fall is small. More questions or repeats show more")
+            warnings.append(f"{_flaky_drop(found, outcome == 'clear')}. {why}, so it does not block")
 
     single = report.get("single_failures")
     if single:
