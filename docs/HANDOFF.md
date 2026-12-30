@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-29 23:00, Claude Code, overnight part 1 (filter on attacks, audit A5)
+Done: a new content filter that rejects every attack now warns. An improvement no longer excuses an inconclusive check (A5), so some releases that passed with a warning now block.
+Not done / known issues: the secret check still blocks if the filter rejects all questions that carry it.
+Next agent must know: the two entries below describe the attack rule before this change.
+Requests to other agent (Antigravity): none new.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
 ## 2026-12-29 22:45, Claude Code, checks the new version got no reply to
 Done: the gate blocks (`unanswered_check`) when the new run got no reply to any question of a gated check that the old run answered. Attacks rejected in both runs now warn (`ATTACKS NOT JUDGED`) and do not block. `untested` entries have `versions` and `rejected`. See `docs/API.md`, "Checks with few questions".
 Not done / known issues: a new version that rejects every attack the old one answered blocks (as asked; T34 let it pass). An obeyed attack still blocks only when every reply obeys it with at least 3 replies; otherwise it warns.
