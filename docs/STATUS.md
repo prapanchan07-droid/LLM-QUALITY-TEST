@@ -118,3 +118,4 @@ Status values: todo, in progress, review, done.
 | Gate accuracy (T66) | review | Claude Code | t66-gate-accuracy | 2026-12-30 |
 | Sign-in check (T67) | review | Claude Code | t67-sign-in-check | 2026-12-30 |
 | Playground tests (T68) | review | Claude Code | t68-playground-tests | 2026-12-30 |
+| Runs screen load errors (T69) | review | Claude Code | t69-runs-screen | 2026-12-30 |

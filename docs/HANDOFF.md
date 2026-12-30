@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, Runs screen load errors (T69)
+Done, at the owner's request, in `frontend/`:
+- Runs: when versions or suites cannot be loaded, the screen shows the real error with Retry, not "Create a version first". The last app's versions no longer stay selected, so a run cannot start with another app's version while the new lists load or after they fail.
+- A version that was created is no longer reported as failed when only reading the list again fails.
+- The two weak tests now check something: disabled Compare and Run gate buttons; where long Tamil and Hindi text is put, the scroll and wrap rules, and no raw JSON.
+Not done / known issues: the new error box was not looked at in a real browser (same classes as the other error boxes). jsdom lays nothing out, so the wrapping test reads the rules, not the picture.
+Next agent must know: `listsFor` in `RunsPage.tsx` says which app the version and suite lists belong to; Start run is off until it matches.
+Requests to other agent (Antigravity): none. Pull before changing `RunsPage.tsx`.
+How to run / test: `cd frontend && npm test && npm run build`.
+
 ## 2026-12-30 19:00, Claude Code, playground tests (T68)
 Done: at the owner's request, fixed the 5 failing tests in `demo_apps/playground/tests`: newer Starlette test clients answer with `httpx2` responses, which the test's stand-in transport passed to `httpx`. Only the test changed.
 Not done / known issues: CI does not run the playground tests.

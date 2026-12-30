@@ -3,7 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 import { createMockApiClient } from "../api";
 import { CasesPage } from "../components/CasesPage";
 import { AppsPage } from "../components/AppsPage";
+import css from "../index.css?raw";
 
+/** The declarations of every rule whose selector list has exactly this selector. */
+function declarations(selector: string): string {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...plain.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].split(",").some((s) => s.trim() === selector))
+    .map((m) => m[2])
+    .join(";");
+}
+
+// jsdom lays nothing out: these check where the text is put and which rules
+// apply there, not what it looks like.
 describe("PART 4: layout safety for long names and Tamil/Hindi text", () => {
   it("renders long Tamil and Hindi app names inside a scrollable table wrapper", async () => {
     const client = createMockApiClient();
@@ -15,9 +27,14 @@ describe("PART 4: layout safety for long names and Tamil/Hindi text", () => {
     ]);
 
     render(<AppsPage client={client} operator />);
-    expect(await screen.findByText(longTamil)).toBeInTheDocument();
-    expect(screen.getByText(longHindi)).toBeInTheDocument();
-    expect(document.querySelector(".table-wrap")).toBeInTheDocument();
+    expect((await screen.findByText(longTamil)).closest(".table-wrap table")).not.toBeNull();
+    expect(screen.getByText(longHindi).closest(".table-wrap table")).not.toBeNull();
+    // A table wider than the screen scrolls in its box, and a long name wraps.
+    // The last one wins: the stylesheet has this rule twice.
+    const scroll = [...declarations(".table-wrap").matchAll(/overflow-x:\s*([a-z]+)/g)];
+    expect(scroll.pop()?.[1]).toBe("auto");
+    expect(declarations(".main table")).toContain("overflow-wrap: break-word");
+    for (const cell of ["th", "td"]) expect(declarations(cell)).not.toContain("nowrap");
   });
 
   it("renders long multilingual cases without raw JSON overflow", async () => {
@@ -41,7 +58,14 @@ describe("PART 4: layout safety for long names and Tamil/Hindi text", () => {
     });
 
     render(<CasesPage client={client} />);
-    expect(await screen.findByText(longQ)).toBeInTheDocument();
+    const question = await screen.findByText(longQ);
+    expect(question.closest(".table-wrap table")).not.toBeNull();
+    // What is expected is written in words, not shown as the stored JSON.
+    const row = screen.getByTestId("case-row-case-ml-1");
+    expect(row).toHaveTextContent("₹299");
+    expect(row).toHaveTextContent("28 நாட்கள்");
+    expect(row).toHaveTextContent("Tamil");
+    expect(row.textContent).not.toMatch(/[{}\[\]]|must_contain|"language"/);
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
   });
 });
