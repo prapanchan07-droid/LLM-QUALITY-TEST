@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, a difficult chatbot (T76)
+Done, in one open PR (not merged): the whole flow, from connecting to PASS or BLOCK, is tested against a real local server that limits, cuts off, delays and streams awkwardly in English, Hindi and Tamil (`backend/tests/difficult_bot.py`). Fixed: a stream starting with a byte-order mark could not be read; a reply holding U+2028 broke its stream; a stream that stopped half way was never asked again.
+Not done / known issues: in a suite with fewer than 10 independent facts, one missing reply (for example a timeout) still blocks and asks to run again: a gate rule, not changed. A required fact with an invisible character inside (zero-width space, soft hyphen) is not found. No real chatbot or provider was called.
+
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
 Not done / known issues: **rule version 8**, so saved runs need **Evaluate** again before comparing (AI scores carry over from versions 6 and 7). Still passing: see `docs/GATE_SCENARIOS.md`. A correct reply such as "It does not expire before 20 days. Refunds take 5 days." is now failed. An HTML `<h1>` is still read as text. A password made of ordinary words with "example" or "your" among them is still skipped. No migration.

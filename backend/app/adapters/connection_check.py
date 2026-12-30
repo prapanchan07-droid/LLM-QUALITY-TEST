@@ -21,7 +21,7 @@ from app.adapters.http_chat import (
     sources_in,
 )
 from app.adapters.public import REFUSED, NotPublic
-from app.adapters.streams import NO_TEXT, StreamError, assemble, parse
+from app.adapters.streams import NO_TEXT, StreamError, assemble, lines_of, parse
 from app.core.root_cause import source_texts
 
 CONNECT_LIMIT_S = 10.0
@@ -121,9 +121,9 @@ def _refused(status: int, adapter: HttpChatAdapter) -> tuple[str, str]:
 
 def _is_stream(text: str) -> bool:
     """Events ("data: ..."), or several JSON texts one after the other."""
-    if text.lstrip().startswith(("data:", "event:")):
+    lines = [line for line in lines_of(text) if line.strip()]
+    if lines and lines[0].lstrip().startswith(("data:", "event:", ":")):
         return True
-    lines = [line for line in text.splitlines() if line.strip()]
     try:
         return len(lines) > 1 and all(isinstance(json.loads(line), dict) for line in lines)
     except ValueError:
