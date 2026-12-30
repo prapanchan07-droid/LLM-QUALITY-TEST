@@ -2964,3 +2964,7 @@ See [RELIABILITY.md](RELIABILITY.md). `POST /runs/{id}/evaluate` now answers `40
 ## 2026-12-30, Claude Code, night parts 6 and 7 (all open pull requests together)
 
 For Antigravity: 5 of the 9 tests in `demo_apps/playground/tests` fail (the offline test's stand-in network raises inside `httpx`); they are not part of CI. #107: an archived app can still be continued, tested and used to make a suite; decide whether the dashboard should hide those buttons for it. #125 fixes a server error in #107's archive and restore.
+
+## 2026-12-31, Claude Code, reliability round 2 (T85)
+
+See [RELIABILITY.md](RELIABILITY.md), round 2. No API change for the dashboard: `409` from `POST /runs/{id}/evaluate` now also covers two clicks at the same moment.
