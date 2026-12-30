@@ -361,10 +361,6 @@ def flaky_outcome(found: dict, policy: dict) -> str | None:
     return "unclear" if large else None
 
 
-def _times(chance: float) -> str:
-    return "less than 1 time in 1,000" if chance < 0.001 else f"about 1 time in {round(1 / chance):,}"
-
-
 def _flaky_drop(found: dict, clear: bool) -> str:
     share = lambda side: (f"{found[side]['right']} of {found[side]['replies']} replies "
                           f"({found[side]['right'] / found[side]['replies']:.0%})")

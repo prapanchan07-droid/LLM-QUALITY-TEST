@@ -359,6 +359,8 @@ def mask(text: str, values: set[str]) -> str:
     key. The number of lines stays, so line numbers still fit."""
     spans = []
     for value in values | {value for _, _, value in _found_in("", text)}:
+        if not value:
+            continue
         start = text.find(value)
         while start >= 0:
             spans.append((start, start + len(value)))
