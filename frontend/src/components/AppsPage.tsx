@@ -773,6 +773,10 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
       <div className="panel-header">
         <div>
           <h2 id="apps-heading">Apps & Connections</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Add your chatbot, save and test the
+            connection, then open <strong>Profile</strong> to confirm its facts.
+          </p>
           <p className="legend-note">
             {operator ? (
               <>

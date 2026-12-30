@@ -34,7 +34,7 @@ const REASON_LABELS: Record<string, string> = {
     "Configuration errors (401, 404, or every message rejected) from app",
   rejected_question: "A normal question was rejected by the app",
   rejected_questions: "Some normal questions were rejected by the app",
-  infra_errors: "Infrastructure or timeout error rate exceeded limit",
+  infra_errors: "Too many server/network or timeout errors",
   new_flaky_cases: "New flaky cases appeared in the candidate run",
   broken_fact: "A required fact broke completely",
   broken_language: "A question switched to the wrong language",
@@ -135,9 +135,9 @@ const DEFAULT_GATE_POLICY = {
 const ACTION_LABELS: Record<(typeof POLICY_ACTION_KEYS)[number], string> = {
   on_inconclusive: "On inconclusive",
   on_incomplete: "On incomplete run",
-  on_config_errors: "On config errors (401/404/all rejected)",
+  on_config_errors: "On setup errors (401/404/all rejected)",
   on_rejected_question: "On rejected normal question",
-  on_infra_errors: "On infra error limit exceeded",
+  on_infra_errors: "On too many server/network errors",
   on_app_error: "On application error",
   on_flaky_drop: "On flaky questions getting worse",
   on_lost_question: "On lost question",
@@ -347,7 +347,7 @@ export function GatePage({ client }: GatePageProps) {
       },
       {
         key: "max_infra_error_rate",
-        label: "max_infra_error_rate",
+        label: "Max server/network error rate",
         raw: policyMaxInfra,
         min: 0,
         max: 1,
@@ -528,7 +528,14 @@ export function GatePage({ client }: GatePageProps) {
   return (
     <section className="panel" aria-labelledby="gate-heading">
       <div className="panel-header">
-        <h2 id="gate-heading">Release Gate</h2>
+        <div>
+          <h2 id="gate-heading">Release Gate</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Pick an older baseline run and a newer
+            candidate run from the same suite, then run the release check below
+            to see <strong>PASS</strong> or <strong>BLOCK</strong>.
+          </p>
+        </div>
       </div>
 
       {loading && <div className="state-box">Loading release gates…</div>}
@@ -690,7 +697,7 @@ export function GatePage({ client }: GatePageProps) {
                 />
               </label>
               <label className="control-label">
-                <span>max_infra_error_rate (0 to 1, default 0.1)</span>
+                <span>Max server/network error rate (0 to 1, default 0.1)</span>
                 <input
                   type="number"
                   aria-label="max_infra_error_rate"

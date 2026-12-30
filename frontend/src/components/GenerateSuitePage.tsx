@@ -350,7 +350,14 @@ export function GenerateSuitePage({
   return (
     <section className="panel" aria-labelledby="generate-heading">
       <div className="panel-header">
-        <h2 id="generate-heading">Generate Suite</h2>
+        <div>
+          <h2 id="generate-heading">Generate Suite</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Choose your app and test size, click{" "}
+            <strong>Generate suite</strong>, wait until it finishes, then open{" "}
+            <strong>Runs</strong> to test your chatbot.
+          </p>
+        </div>
       </div>
 
       {appRemovedNote && (
@@ -497,7 +504,7 @@ export function GenerateSuitePage({
                   checked={useTemplatesOnly}
                   onChange={(e) => setUseTemplatesOnly(e.target.checked)}
                 />
-                <span>No LLM (templates only)</span>
+                <span>No AI (built-in templates only)</span>
               </label>
 
               <label className="checkbox-label">
@@ -506,7 +513,7 @@ export function GenerateSuitePage({
                   checked={allowExternalLlm}
                   onChange={(e) => setAllowExternalLlm(e.target.checked)}
                 />
-                <span>Allow external LLM (discovery mode)</span>
+                <span>Allow external AI provider (ask the chatbot to discover questions)</span>
               </label>
             </>
           )}
@@ -557,7 +564,7 @@ export function GenerateSuitePage({
             data-testid="no-external-llm-note"
             style={{ marginTop: "-0.35rem" }}
           >
-            Without &quot;Allow external LLM&quot;, nothing is sent to an AI
+            Without &quot;Allow external AI provider&quot;, nothing is sent to an AI
             provider: the questions come from templates only, also when &quot;No
             LLM&quot; is unticked.
           </p>
@@ -616,13 +623,22 @@ export function GenerateSuitePage({
         )}
 
         <div className="controls">
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={submitting || isPolling || !appId}
-          >
-            {submitting || isPolling ? "Generating…" : "Generate suite"}
-          </button>
+          {apps.find((a) => a.id === appId)?.archived_at ? (
+            <span
+              className="muted small-note"
+              data-testid="archived-generate-hidden"
+            >
+              This app is archived. Restore it on the Apps page before generating a new test suite.
+            </span>
+          ) : (
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={submitting || isPolling || !appId}
+            >
+              {submitting || isPolling ? "Generating…" : "Generate suite"}
+            </button>
+          )}
           {!appId && (
             <span className="muted small-note">
               Create or choose an app first.

@@ -232,6 +232,7 @@ export function RunDetailPage({
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
   >({});
+  const [isAppArchived, setIsAppArchived] = useState(false);
   const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -271,6 +272,20 @@ export function RunDetailPage({
           .catch(() => {
             // Fall back to short case IDs if suite cases cannot be fetched.
           });
+      }
+      if (runData.app_name && typeof client.listApps === "function") {
+        client
+          .listApps(200, true)
+          .then((allApps) => {
+            if (!isActive()) return;
+            const match = allApps.find((a) => a.name === runData.app_name);
+            setIsAppArchived(Boolean(match?.archived_at));
+          })
+          .catch(() => {
+            if (isActive()) setIsAppArchived(false);
+          });
+      } else {
+        setIsAppArchived(false);
       }
     },
     [client, runId]
@@ -497,6 +512,12 @@ export function RunDetailPage({
                   .join(" • ")} (${shortId(runId)})`
               : `Run ${shortId(runId)}`}
           </h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Score this run&apos;s replies using the
+            Evaluate button on the right. Then open <strong>Quality report</strong>{" "}
+            to read the summary, or go to <strong>Gate</strong> to compare it
+            against another version.
+          </p>
           {run && (
             <p className="muted small-note">
               Created {formatLocalTime(run.created_at)} •{" "}
@@ -572,14 +593,37 @@ export function RunDetailPage({
             </div>
           )}
           {run && isIncomplete && isFinished && !run.config?.imported && (
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={continuing || loading}
-              onClick={handleContinue}
-            >
-              {continuing ? "Continuing…" : "Continue"}
-            </button>
+            isAppArchived ? (
+              <span
+                className="muted small-note"
+                data-testid="archived-continue-hidden"
+              >
+                This app is archived. Restore it on Apps to continue this run.
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={continuing || loading}
+                  onClick={handleContinue}
+                >
+                  {continuing ? "Continuing…" : "Continue"}
+                </button>
+                <span
+                  className="small-note text-warn"
+                  data-testid="run-stopped-reason"
+                >
+                  {run.error
+                    ? `Stopped because: ${run.error}`
+                    : run.counts.errors > 0
+                    ? `Stopped early with ${run.counts.errors} error${
+                        run.counts.errors === 1 ? "" : "s"
+                      }.`
+                    : "Stopped before all replies were collected (likely hit the daily limit or the server stopped)."}
+                </span>
+              </>
+            )
           )}
           {Boolean(run?.config?.imported) && (
             <span
@@ -606,7 +650,7 @@ export function RunDetailPage({
                   checked={useJudge}
                   onChange={(e) => setUseJudge(e.target.checked)}
                 />
-                <span>Use LLM judge</span>
+                <span>Use AI judge</span>
               </label>
               {useJudge && (
                 <label className="control-label" style={{ minWidth: "170px" }}>
@@ -770,8 +814,8 @@ export function RunDetailPage({
                   )}
                 </div>
                 <p className="excluded-note" data-testid="excluded-note">
-                  Excluded: {summary.excluded.config_error} config_error,{" "}
-                  {summary.excluded.infra_error} infra_error
+                  Excluded from score: {summary.excluded.config_error} setup errors,{" "}
+                  {summary.excluded.infra_error} server/network errors
                 </p>
               </div>
 
@@ -809,7 +853,7 @@ export function RunDetailPage({
 
               {!summary.evaluated && (
                 <p className="muted" data-testid="not-evaluated-note">
-                  not evaluated yet
+                  Not scored yet — click Evaluate to score these replies.
                 </p>
               )}
 

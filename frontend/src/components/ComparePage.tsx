@@ -167,7 +167,14 @@ export function ComparePage({ client }: ComparePageProps) {
   return (
     <section className="panel" aria-labelledby="compare-heading">
       <div className="panel-header">
-        <h2 id="compare-heading">Compare</h2>
+        <div>
+          <h2 id="compare-heading">Compare</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Pick two different runs from the same
+            suite and click <strong>Compare</strong> to see what improved or got
+            worse. Use <strong>Gate</strong> for a release decision.
+          </p>
+        </div>
       </div>
 
       {loading && <div className="state-box">Loading comparisons…</div>}

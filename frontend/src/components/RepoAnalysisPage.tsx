@@ -177,6 +177,11 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
       <div className="panel-header">
         <div>
           <h2 id="repo-analysis-heading">Repository analysis</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Paste a public GitHub URL and click{" "}
+            <strong>Analyze repository</strong>. Check the warnings first, then
+            take useful findings over to <strong>Profile</strong>.
+          </p>
           <p className="legend-note">
             Checks a public GitHub repository with fixed rules (no AI, nothing
             is run or installed).{" "}
