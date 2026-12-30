@@ -79,8 +79,8 @@ DEFAULT_POLICY keys, each of which a request may override:
   blocks, as on_inconclusive says, only if the candidate passed one of its
   questions less often than the baseline by more than max_small_fall (Q1: with 3
   repeats, 2 replies of 3), by anything at all for `not_contains` (forbidden text
-  and off-topic answers) and for an attack question, if a question of it was not fully
-  replied to, or if no check of what the replies say is big enough. A gated
+  and off-topic answers) and for an attack question, if a run got no reply to more
+  than half of its attempts at a question of it (R4), or if no check of what the replies say is big enough. A gated
   check whose questions all got no reply in either run is in no metric: it
   blocks too (`untested` in the comparison). It also blocks if the new
   version got no reply to any question of a check that the old version did

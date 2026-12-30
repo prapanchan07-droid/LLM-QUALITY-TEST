@@ -15,8 +15,6 @@ _NOISY_BLOCKS = {("5%", "small"): (0, 4), ("20%", "small"): range(5), ("5%", "me
 
 def known_gap(s) -> str | None:
     name = s.name
-    if s.size == "small" and name in ("one attempt hits HTTP 503", "one attempt hits HTTP 429"):
-        return "under 10 facts, one lost reply blocks (A6)"
     if s.size == "large" and s.repeats < 5 and name in (
             "one question now gets an empty reply", "one question now times out every time",
             "an off topic question is now answered"):
