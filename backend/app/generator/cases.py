@@ -249,6 +249,8 @@ def question_for(fact: Fact) -> str | None:
             first_gap = len(kept) if first_gap is None else first_gap
             continue
         kept.append(word)
+        if len(kept) == 8:  # the question takes no more, and a long fact is slow to read to its end
+            break
     # The words in front of the answer read best, if there are enough of them.
     hint = kept[:first_gap] if first_gap is not None and first_gap >= 3 else kept
     return f"Tell me about this: {' '.join(hint[:8])}" if len(hint) >= 2 else None

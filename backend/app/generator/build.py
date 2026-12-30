@@ -17,6 +17,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 
 from jsonschema import Draft202012Validator
+from psycopg import OperationalError
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import sources_in, sources_path
@@ -28,7 +29,7 @@ from app.core.llm_client import LLMClient, get_client
 from app.core.marks import HELD_OUT, NO_NEW_SUITE, is_archived, is_held_out
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
-from app.core.runner import AdapterFactory, build_adapter, dataset_version
+from app.core.runner import STORE_WAITS_S, AdapterFactory, build_adapter, dataset_version
 from app.core.user_limits import suite_cap
 from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
@@ -347,6 +348,22 @@ async def fill_suite(repo: Repository, suite_id: str, options: Options,
     return metadata
 
 
+async def _save_cases(repo: Repository, suite_id: str, rows: list[dict]) -> None:
+    """Every question was asked by now, perhaps of an AI too, so a moment without
+    the database must not throw the suite away. The cases are saved by one
+    statement: a try whose answer was lost saved all of them or none."""
+    for number, wait in enumerate(STORE_WAITS_S, 1):
+        await asyncio.sleep(wait)
+        try:
+            if not await asyncio.to_thread(repo.list_cases, suite_id, None):
+                await asyncio.to_thread(repo.add_cases, suite_id, rows)
+            return
+        except OperationalError as exc:
+            logger.warning("suite %s: could not store the cases (try %d): %s", suite_id, number, type(exc).__name__)
+            if number == len(STORE_WAITS_S):
+                raise
+
+
 async def _from_profile(repo: Repository, app: dict, options: Options, client: LLMClient | None,
                         questions: Questions) -> Seed:
     """The facts of the profile. If there are none, the app is asked first, with
@@ -426,7 +443,9 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
                 options.max_llm_calls, models)
         have = Counter(c["category"] for c in pool.cases)
         for category, count in first.items():
-            making.template_cases(seed, category, count - have[category], pool, forbidden, rng)
+            # In a thread: reading a big seed takes long, and the server answers others meanwhile.
+            await asyncio.to_thread(making.template_cases, seed, category, count - have[category], pool,
+                                    forbidden, rng)
         stopped = await _first_round(questions, pool.cases)
 
         while first and questions.left and not stopped:
@@ -436,7 +455,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
             lacking = {c: max(0, wanted[c] - have[c]) for c in making.ABOUT_FACTS if c in wanted}
             before = len(pool.cases)
             for category, count in making.share(questions.left, lacking).items():
-                making.template_cases(seed, category, count, pool, forbidden, rng, only=passing)
+                await asyncio.to_thread(making.template_cases, seed, category, count, pool, forbidden, rng,
+                                        passing)
             if len(pool.cases) == before:
                 break  # no other wording is left
             stopped = await _verify(questions, pool.cases[before:])
@@ -474,7 +494,7 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
          "excluded": bool(c.get("held_out")) or (bool(c["suspect"]) and not options.keep_suspect)}
         for c in pool.cases
     ]
-    repo.add_cases(suite_id, rows)
+    await _save_cases(repo, suite_id, rows)
 
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
