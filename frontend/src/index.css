@@ -862,6 +862,11 @@ a:focus-visible {
   -webkit-overflow-scrolling: touch;
 }
 
+.table-wrap th,
+.table-wrap td .link-btn {
+  white-space: nowrap;
+}
+
 .control-label,
 .control-label input,
 .control-label select,

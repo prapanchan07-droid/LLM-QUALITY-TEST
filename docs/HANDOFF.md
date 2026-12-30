@@ -12,6 +12,27 @@ Next agent must know: `listsFor` in `RunsPage.tsx` says which app the version an
 Requests to other agent (Antigravity): none. Pull before changing `RunsPage.tsx`.
 How to run / test: `cd frontend && npm test && npm run build`.
 
+## 2026-12-30 19:00, Claude Code, playground tests (T68)
+Done: at the owner's request, fixed the 5 failing tests in `demo_apps/playground/tests`: newer Starlette test clients answer with `httpx2` responses, which the test's stand-in transport passed to `httpx`. Only the test changed.
+Not done / known issues: CI does not run the playground tests.
+Next agent must know: do not pass a `TestClient` response on as an `httpx.Response`.
+Requests to other agent (Antigravity): none.
+How to run / test: `python -m pytest demo_apps/playground/tests`.
+
+## 2026-12-30 18:55, Claude Code, sign-in check (T67)
+Done: checked sign-in and ownership. Added a two-user isolation test on real PostgreSQL. Fixed: an optional id sent as `null` got 404 with sign-in on; and, at the owner's request in `frontend/App.tsx`, an admin key typed on the sign-in screen was ignored while the browser held a session token. New `docs/SIGN_IN_SETUP.md`. Sign-in was not turned on.
+Not done / known issues: never tried against a real Supabase project. Numbers of apps, imports, facts and versions are not limited for other users.
+Next agent must know: the guard skips `null`; a new optional id needs nothing more.
+Requests to other agent (Antigravity): none. Pull before changing `App.tsx`.
+How to run / test: `python -m pytest backend/tests/test_access.py`; the database part needs `TEST_DATABASE_URL`.
+
+## 2026-12-30 18:20, Claude Code, gate accuracy (T66)
+Done: ran the 376 gate scenarios on `85f7dfd` (same 39 wrong PASS and 23 wrong BLOCK as on 29 December). `docs/GATE_SCENARIOS.md` now groups them by cause with an example each and puts six rule questions to the owner, with measured effects. No rule or default changed. Removed a function that a merge had left twice in `gate.py`.
+Not done / known issues: all 62 wrong verdicts remain until the owner answers the questions.
+Next agent must know: the odds in the report are for independent random mistakes.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m tests.gate_scenarios`.
+
 ## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
 Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
 Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.

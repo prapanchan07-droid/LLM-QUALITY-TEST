@@ -67,7 +67,8 @@ async def guard(
     for name, value in await _named(request):
         if name in AI_SWITCHES and not caller.operator and not _off(value):
             raise HTTPException(403, AI_FOR_OPERATOR)
-        if name not in ID_KINDS:
+        # null names nothing, as if it were left out. The route refuses it where an id is needed.
+        if name not in ID_KINDS or value is None:
             continue
         kind, found = ID_KINDS[name], None
         try:
