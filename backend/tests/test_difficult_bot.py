@@ -173,12 +173,11 @@ def test_one_reply_that_is_too_slow_does_not_block(client):
     assert result["verdict"] == "pass", reasons(result)
 
 
-def test_in_a_suite_of_few_facts_one_missing_reply_still_asks_for_another_run(client):
-    """A rule of the gate (A6), kept as it is."""
+def test_in_a_suite_of_few_facts_one_missing_reply_no_longer_blocks(client):
+    """The owner's R4 (T79): a question that got most of its replies is judged from them."""
     result = one_slow_reply(client, FACTS[5:])
 
-    assert result["verdict"] == "block" and "inconclusive" in reasons(result)
-    assert any("run it again" in w for w in result["warnings"]), result["warnings"]
+    assert result["verdict"] == "pass", reasons(result)
 
 
 def troubled_run(client, trouble, repeats):

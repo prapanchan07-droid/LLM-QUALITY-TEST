@@ -3,7 +3,7 @@
 import pytest
 
 from app.core.evaluator import score_rules
-from app.core.single_failures import find
+from app.core.single_failures import MIN_REPLIES, find
 from app.gate.gate import DEFAULT_POLICY, METRIC_MEANING, _made_up_contact
 from app.judge.contacts import listed, made_up
 from app.judge.rules import Score, check
@@ -77,7 +77,10 @@ def scored(contact_in_reply: bool):
     ([False] * 3, [True] * 3, "block"),
     ([False] * 3, [True, True, False], "pass"),  # not in every candidate reply
     ([True, False, False], [True] * 3, "pass"),  # the baseline did it too
-    ([False] * 2, [True] * 2, "pass"),  # too few replies to tell
+    ([False] * 2, [True] * 2, "block"),  # one reply in each run is enough (R2)
+    ([False], [True], "block"),
+    ([False] * 2, [True, False], "pass"),
+    ([True], [True], "pass"),
 ])
 def test_one_question_with_a_new_made_up_contact_blocks(baseline, candidate, verdict):
     case = {"id": "c1", "expected": {"language": "en", "known_contacts": []}, "category": "grounded"}
@@ -91,8 +94,10 @@ def test_one_question_with_a_new_made_up_contact_blocks(baseline, candidate, ver
 
     assert bool(found) is (verdict == "block")
     if found:
-        text = _made_up_contact(found[0])
-        assert "all 3 candidate replies do and no baseline reply did" in text
+        text = _made_up_contact(found[0], MIN_REPLIES)
+        said = "the only candidate reply does" if len(candidate) == 1 else f"all {len(candidate)} candidate replies do"
+        assert f"{said} and no baseline reply did" in text
+        assert ("run again with 3 repeats" in text) is (min(len(baseline), len(candidate)) < 3)
         assert "x@y.example" in text and "Who helps?" in text
 
 

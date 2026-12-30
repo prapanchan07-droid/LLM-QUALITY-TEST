@@ -245,7 +245,13 @@ def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], 
     seen = data["baseline"]["cases"] | data["candidate"]["cases"]
     # The checks each question carries, whatever the reply says.
     carries = {case: _checks_of(cases[case].get("expected")) for case in seen if case in cases}
-    lost = {str(row["test_case_id"]) for rows in results.values() for row in rows if row["error"]}
+    # A question counts as not fully replied to only if a run lost more than half
+    # of its attempts at it (R4). Else its other replies answer for it.
+    tried: dict = {}
+    for side, rows in results.items():
+        for row in rows:
+            tried.setdefault((side, str(row["test_case_id"])), []).append(bool(row["error"]))
+    lost = {case for (_, case), failed in tried.items() if sum(failed) * 2 > len(failed)}
     found = {}
     for name, metric in metrics.items():
         if name in JUDGE_METRICS:

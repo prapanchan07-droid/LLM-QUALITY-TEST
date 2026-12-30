@@ -207,6 +207,17 @@ def test_verdicts_of_version_5_are_removed_and_the_loss_is_said(repo, ids, tmp_p
     assert note(repo, run_id).startswith("the judge") == use_judge
 
 
+def test_verdicts_of_version_9_are_carried_over(repo, ids, tmp_path, no_ai):
+    run_id = judged_run(repo, ids, tmp_path)
+    made_under(repo, run_id, 9)
+    no_ai()
+
+    evaluate_run(repo, run_id)
+
+    assert {row[5] for row in saved(repo, run_id)} == {10}
+    assert note(repo, run_id) == "saved AI verdicts of 10 replies were carried over from rule version 9"
+
+
 def test_verdicts_of_versions_6_to_8_are_all_carried_over(repo, ids, tmp_path, no_ai):
     run_id = judged_run(repo, ids, tmp_path)
     made_under(repo, run_id, 7)
