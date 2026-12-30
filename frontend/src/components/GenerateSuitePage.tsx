@@ -616,13 +616,22 @@ export function GenerateSuitePage({
         )}
 
         <div className="controls">
-          <button
-            type="submit"
-            className="btn-primary"
-            disabled={submitting || isPolling || !appId}
-          >
-            {submitting || isPolling ? "Generating…" : "Generate suite"}
-          </button>
+          {apps.find((a) => a.id === appId)?.archived_at ? (
+            <span
+              className="muted small-note"
+              data-testid="archived-generate-hidden"
+            >
+              This app is archived. Restore it on the Apps page before generating a new test suite.
+            </span>
+          ) : (
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={submitting || isPolling || !appId}
+            >
+              {submitting || isPolling ? "Generating…" : "Generate suite"}
+            </button>
+          )}
           {!appId && (
             <span className="muted small-note">
               Create or choose an app first.

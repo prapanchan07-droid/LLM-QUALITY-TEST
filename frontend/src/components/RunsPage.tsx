@@ -476,15 +476,25 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       )}
 
       {!loading && selectedAppId && (
-        <ImportRecordingPanel
-          client={client}
-          appId={selectedAppId}
-          suites={suites}
-          onImported={async () => {
-            const refreshed = await client.listRuns();
-            setRuns(refreshed);
-          }}
-        />
+        apps.find((a) => a.id === selectedAppId)?.archived_at ? (
+          <div
+            className="state-box state-info small-note"
+            role="status"
+            data-testid="archived-import-hidden"
+          >
+            This app is archived. Restore it on the Apps page before importing recorded answers.
+          </div>
+        ) : (
+          <ImportRecordingPanel
+            client={client}
+            appId={selectedAppId}
+            suites={suites}
+            onImported={async () => {
+              const refreshed = await client.listRuns();
+              setRuns(refreshed);
+            }}
+          />
+        )
       )}
 
       {startMessage && (
