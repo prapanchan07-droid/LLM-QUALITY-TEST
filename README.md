@@ -167,7 +167,7 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
 
 `python scripts/doctor.py` checks the settings without printing any value.
 
-**Sign-in (optional).** Without it the API serves its own computer only. With Supabase sign-in each app has one owner and other users see only their own: turn off new sign-ups in Supabase and invite users there, apply migration 014 before setting `QE_SUPABASE_URL` and `QE_OPERATOR_ID`, and give the dashboard `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Other users get no AI features and are limited in addresses, messages, and runs and suites at once ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)). Hosting is not set up: the API allows browser requests from `localhost:5173` only.
+**Sign-in (optional).** Without it the API serves its own computer only. With Supabase sign-in each app has one owner and other users see only their own: turn off new sign-ups in Supabase and invite users there, apply migration 014 before setting `QE_SUPABASE_URL` and `QE_OPERATOR_ID`, and give the dashboard `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`. Other users get no AI features and are limited in addresses, messages, and runs and suites at once ([docs/API.md](docs/API.md#authentication-and-sign-in-t08-t35)). Hosting is not set up: the API allows browser requests from `localhost:5173` only. The steps to turn it on and off are in [docs/SIGN_IN_SETUP.md](docs/SIGN_IN_SETUP.md).
 
 ## Connect your own chatbot
 

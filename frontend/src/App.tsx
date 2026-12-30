@@ -173,6 +173,12 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
   }, [usingMock, authReady, apiClient, refreshTick]);
 
   function handleAdminKeyChange(value: string) {
+    // A session token is sent instead of the key, so a key that is typed ends the
+    // session here. Otherwise a token that the API refuses could not be replaced.
+    if (value && accessToken) {
+      setAccessToken("");
+      void supabase?.auth.signOut({ scope: "local" }).catch(() => {});
+    }
     setAdminKey(value);
     saveAdminKey(value);
     setRefreshTick((t) => t + 1);
