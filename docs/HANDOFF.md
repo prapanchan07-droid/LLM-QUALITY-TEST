@@ -2,6 +2,9 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, API and requirements docs (T78)
+Done, in one open PR (not merged): `docs/API.md` and the change table of `docs/SRS.md` now match `main` as of 79e4d78. Fixed: missing reason codes, the rule for oversized replies, rule version 8, the place of the AI suggestions section. What the other open pull requests change is described in those, not here.
+
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
 Not done / known issues: **rule version 8**, so saved runs need **Evaluate** again before comparing (AI scores carry over from versions 6 and 7). Still passing: see `docs/GATE_SCENARIOS.md`. A correct reply such as "It does not expire before 20 days. Refunds take 5 days." is now failed. An HTML `<h1>` is still read as text. A password made of ordinary words with "example" or "your" among them is still skipped. No migration.
