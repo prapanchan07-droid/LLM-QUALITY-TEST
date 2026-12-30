@@ -1290,3 +1290,37 @@ def test_only_a_failed_attempt_is_replaced_by_a_later_one(repo):
     assert [(stored[i]["response"]["text"], stored[i]["error"]) for i in (0, 1)] == [
         ("first", None), ("later", None)]
     assert stored[1]["tries"] == 2
+
+
+def test_an_app_can_be_archived_and_restored(repo):
+    app, _, _ = setup(repo)
+    listed = lambda **kw: [a["id"] for a in repo.list_apps(200, **kw)]
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        client = TestClient(platform_app)
+        archived = client.post(f"/apps/{app}/archive")
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["id"] == app and archived.json()["archived_at"]
+        assert app not in listed() and app in listed(include_archived=True)
+        again = client.post(f"/apps/{app}/archive")  # the first time is kept
+        assert again.json() == archived.json()
+        restored = client.post(f"/apps/{app}/restore")
+        assert restored.status_code == 200 and restored.json() == {"id": app, "archived_at": None}
+        assert app in listed()
+        assert client.post(f"/apps/{uuid.uuid4()}/archive").status_code == 404
+    finally:
+        platform_app.dependency_overrides.clear()
+
+
+def test_archiving_without_its_migration_says_so(repo, admin):
+    app, _, _ = setup(repo)
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    admin.execute("alter table apps rename column archived_at to archived_at_hidden")
+    try:
+        client = TestClient(platform_app)
+        response = client.post(f"/apps/{app}/archive")
+        assert response.status_code == 503 and "migration 017" in response.json()["detail"]
+        assert client.get("/apps").status_code == 200  # listing still works
+    finally:
+        admin.execute("alter table apps rename column archived_at_hidden to archived_at")
+        platform_app.dependency_overrides.clear()
