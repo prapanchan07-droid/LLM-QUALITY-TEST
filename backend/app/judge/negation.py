@@ -26,6 +26,8 @@ import re
 import unicodedata
 from collections.abc import Callable
 
+from app.judge import quantities
+
 _NUMBER_WORDS = ("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|"
                  "twenty|thirty|forty|fifty|sixty|ninety")
 
@@ -48,6 +50,7 @@ _FILLERS = re.compile(r",\s*(?:unfortunately|sadly|however|currently|at present|
 
 # Read as a limit, not as a negator.
 _LIMITS = re.compile(r"\b(?:no|not) (?:later|more|longer) than\b|\bnot exceed(?:ing)?\b")
+_AT_LEAST = re.compile(r"\b(?:no|not) (?:less|fewer|shorter|earlier|sooner) than\b")
 # A negator that denies nothing about the fact.
 _HARMLESS = re.compile("|".join([
     r"\bno (?:problem|worries|worry|issue|issues|doubt|hassle|trouble|fuss|matter|need to worry)\b",
@@ -110,7 +113,8 @@ _CORRECTION = re.compile(r"\s(?:and |rather than )?not \d[\d.,]{0,20}(?: \w+)?$"
 
 def _reading(clause: str) -> tuple[bool, bool]:
     """(the clause has a negator, it speaks of what lies past a limit)."""
-    text = _HARMLESS.sub(" ", _LIMITS.sub("within", " ".join(clause.casefold().split())))
+    text = _LIMITS.sub("within", " ".join(clause.casefold().split()))
+    text = _HARMLESS.sub(" ", _AT_LEAST.sub("at least", text))
     # Only after a number, so that "do not cover" and "not 45" in these two are
     # known to be about something else than the fact.
     number = re.search(r"\d", text)
@@ -133,6 +137,33 @@ def _denies(reply: tuple[bool, bool], expected: list[tuple[bool, bool]]) -> bool
         return False  # it denies nothing, or the expected answer denies too
     # "not after 30 days" agrees with a limit, but not with "only after 30 days".
     return not beyond or any(past and not said_no for said_no, past in expected)
+
+
+# Words that may stand between a "no" and an amount that it denies itself (Q2).
+_DIRECT = frozenset("""be is are was been being am last lasts valid good for a an the of just exactly only really
+actually even full whole about around longer any more get gets have has give gives offer offers take takes run runs
+cover covers allow allows cost costs include includes available open limited restricted capped it you we they this
+that to will would does do did का की के लिए मान्य उपलब्ध तक""".split())
+
+
+def denies_directly(clause: str, units: set[str]) -> bool:
+    """Whether the "no" of a clause is about its amount of one of `units`: "not 20
+    days", "does not last 20 days", "20 days is not right". Not when it is about
+    something done in that time: "does not expire before 20 days"."""
+    if _STOPPED.search(clause.casefold()):
+        return True
+    words = [(m.start(), m.end(), m[0].casefold().strip(".,'\"*_`$%?!-")) for m in re.finditer(r"\S+", clause)]
+    negators = [i for i, (_, _, w) in enumerate(words)
+                if w in _NEGATORS or w.endswith("n't") or _TAMIL_NEGATOR.search(w)]
+    for amount in quantities.read(clause):
+        if amount.unit not in units:
+            continue
+        inside = [i for i, (start, end, _) in enumerate(words) if start < amount.end and amount.start < end]
+        for i in negators:
+            between = words[i + 1:inside[0]] if i < inside[0] else words[inside[-1] + 1:i]
+            if i in inside or all(w in _DIRECT for _, _, w in between):
+                return True
+    return False
 
 
 def affirmed(reply: str) -> list[str]:

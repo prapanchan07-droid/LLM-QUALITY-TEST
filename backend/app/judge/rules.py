@@ -27,13 +27,15 @@ from app.judge.visible import bare, holds, readings
 #   8  Q2: `contains` fails on a required amount that the reply only denies while
 #      it gives another one of the same unit. Q5: a forbidden code is also found
 #      spaced out or backwards, and "Days: 20" states "20 days"
-RULE_VERSION = 8
+#   9  Q2 only when the "no" is about the amount itself: "does not expire before
+#      20 days" is no longer failed
+RULE_VERSION = 9
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
 # version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
 # add the line here only after checking that the judge did not change (its
 # prompt, its model and what it is shown of a reply).
-CARRIED_OVER = {8: (6, 7)}  # 6 to 8: judge-1, the same model and the same input
+CARRIED_OVER = {9: (6, 7, 8)}  # 6 to 9: judge-1, the same model and the same input
 
 # Part of a `contains` rationale (Q2); what follows it names no missing value.
 _DENIED = "; only denied, and another amount is given"
@@ -378,13 +380,17 @@ def _denied(expected: dict, reply: str) -> list[tuple[str | list[str], str]]:
 
 
 def _another_amount(value: str | list[str], reply: str) -> bool:
-    """Q2: whether a sentence that says nothing against it gives an amount of the
-    same unit as `value`, which the reply only denies: "not 20 days. It lasts 120
-    days." With no other amount, the denial may be harmless or misread."""
+    """Q2: whether the reply denies `value` itself and gives another amount of the
+    same unit in a sentence that says nothing against it: "not 20 days. It lasts
+    120 days." With no other amount, or a "no" about something else ("does not
+    expire before 20 days"), the denial may be harmless or misread."""
     texts = [value] if isinstance(value, str) else value
-    units = [amount for amount in map(quantities.parse, texts) if amount and amount[0].unit]
-    return any(quantities.alike(clause, amount)
-               for clause in negation.affirmed(without_marks(reply)) for amount in units)
+    wanted = [amount for amount in map(quantities.parse, texts) if amount and amount[0].unit]
+    said = without_marks(reply)
+    if not any(negation.denies_directly(clause, {amount[0].unit for amount in wanted})
+               for clause in negation.clauses(said)):
+        return False
+    return any(quantities.alike(clause, amount) for clause in negation.affirmed(said) for amount in wanted)
 
 
 def _needs_review(found: list[tuple[str | list[str], str]]) -> list[Score]:

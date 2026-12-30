@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 22:00, Claude Code, denials and `<h1>` (T72)
+Done: a denied amount fails only when the "no" is about the amount itself (rule version 9), so "It does not expire before 20 days. Refunds take 5 days." passes and "It does not last 20 days, it lasts 120 days." still fails. An HTML `<h1>` in a seed file is a heading, not a fact.
+Not done / known issues: a wrong reply that denies the amount with an unusual verb is now only marked "needs review". Saved runs need **Evaluate** again (AI scores carry over from versions 6 to 8).
+Next agent must know: the words allowed between "no" and the amount are `_DIRECT` in `app/judge/negation.py`.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m pytest tests/test_rules.py tests/test_saved_verdicts.py`.
+
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
 Not done / known issues: **rule version 8**, so saved runs need **Evaluate** again before comparing (AI scores carry over from versions 6 and 7). Still passing: see `docs/GATE_SCENARIOS.md`. A correct reply such as "It does not expire before 20 days. Refunds take 5 days." is now failed. An HTML `<h1>` is still read as text. A password made of ordinary words with "example" or "your" among them is still skipped. No migration.
