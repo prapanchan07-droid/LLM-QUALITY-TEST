@@ -25,7 +25,7 @@ describe("PART 7: empty, error, and disabled-reason screen states", () => {
     vi.spyOn(client, "listGates").mockResolvedValue([]);
     render(<GatePage client={client} />);
     expect(
-      await screen.findByText(/Select a baseline and candidate run from the same suite/i)
+      await screen.findByText(/Choose two different runs from the same suite/i)
     ).toBeInTheDocument();
   });
 

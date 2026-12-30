@@ -25,6 +25,12 @@ from app.judge.visible import bare, holds, readings
 #   7  A3: forbidden text is found through formatting and invisible characters
 RULE_VERSION = 7
 
+# Older versions whose saved verdicts of the AI judge may be carried over, by the
+# version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
+# add the line here only after checking that the judge did not change (its
+# prompt, its model and what it is shown of a reply).
+CARRIED_OVER = {7: (6,)}
+
 # Not a check with a pass rate: a mark on a reply that a person should read. It is
 # stored as a failed score, so that the reply is not counted as right, and only
 # when it applies. `contains` still says that the words are there, and the

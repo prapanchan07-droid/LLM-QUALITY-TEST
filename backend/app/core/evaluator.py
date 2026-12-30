@@ -11,7 +11,7 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import (AGAINST_APP, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
+from app.judge.rules import (AGAINST_APP, CARRIED_OVER, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
                              nothing_answered, same_answer)
 from app.packs.agent import check_tools, tool_calls
 
@@ -171,27 +171,44 @@ def _score_run(
     pending.sort(key=lambda item: item.key not in flagged)
 
     note = None
+    old = [score for score in repo.list_scores(run_id) if score["judge"] != "rule"]
+    eligible = {item.key for item in pending}
+    saved = _saved(old, eligible, (RULE_VERSION,))
+    # An older verdict needs a reply that passes every check of today.
+    passing = {key for key in eligible if all(s.passed for s in scores[key] if s.metric != NEEDS_REVIEW)}
+    carried = _saved(old, passing, CARRIED_OVER.get(RULE_VERSION, ()))
+    judged_by_key: dict[str, list[Score]] = {}
     if use_judge and pending:
         if client is None:
             client = get_client()
             client.budget.reset_run()  # one evaluation is one budget "run"
         judged_by_key = judge(client, pending, variant, judge_by)
-        for key, judged in judged_by_key.items():
-            scores[key].extend(judged)
+    # D5: a saved verdict stays when nothing takes its place, because the reply
+    # did not change: the judge was not asked, or gave no answer (quota, provider
+    # down, no key). Not beside new verdicts of another judge: a run that holds
+    # two judges cannot be compared on them.
+    judges_now = {score.judge for found in judged_by_key.values() for score in found}
+    # Carrying over never puts two judges into a run.
+    if len(judges_now | {score.judge for found in carried.values() for score in found}) > 1:
+        carried = {key: found for key, found in carried.items()
+                   if len(judges_now) == 1 and {score.judge for score in found} <= judges_now}
+    kept = 0
+    moved = 0  # of them, carried over
+    for key, found in {**saved, **carried}.items():
+        if key not in judged_by_key and (not judges_now or {score.judge for score in found} <= judges_now):
+            scores[key].extend(found)
+            kept += 1
+            moved += key in carried
+    for key, judged in judged_by_key.items():
+        scores[key].extend(judged)
+    if use_judge:
         missing = len(pending) - len(judged_by_key)
         if missing:  # D4
             which = "every call failed" if missing == len(pending) else f"{missing} of {len(pending)} replies"
             note = (f"the judge gave no verdict ({which}): its quota was used up, the provider failed or its "
                     "answers could not be read. Evaluate again with the judge to try them")
-    elif not use_judge and pending:
-        # Its verdicts are kept (D5): the replies did not change. Not those made
-        # under other rules, which no comparison would accept.
-        eligible = {item.key for item in pending}
-        for old in repo.list_scores(run_id):
-            key = str(old["result_id"])
-            if old["judge"] != "rule" and old.get("rule_version") == RULE_VERSION and key in eligible:
-                scores[key].append(Score(old["metric"], old["passed"], old["rationale"], judge=old["judge"],
-                                         value=old["value"], rule_version=old["rule_version"]))
+            if kept:
+                note += f"; the earlier verdicts of {kept} of these replies are kept"
     if results and all(classify_error(r["error"]) in UNSCORED for r in results):
         # A run that looks done and shows nothing (D6).
         first = results[0]["error"]
@@ -204,8 +221,51 @@ def _score_run(
         for result_id, result_scores in scores.items()
         for score in result_scores
     ]
+    if moved:
+        versions = " and ".join(map(str, CARRIED_OVER[RULE_VERSION]))
+        said = f"saved AI verdicts of {_replies(moved)} were carried over from rule version {versions}"
+        note = f"{note}. {said}" if note else said
+    removed = _removed_note(old, rows)
+    if removed:
+        note = f"{note}. {removed}" if note else removed
     repo.replace_scores(run_id, rows)
     return len(rows), note
+
+
+def _saved(old: list[dict], keys: set[str], versions: tuple[int, ...]) -> dict[str, list[Score]]:
+    """The saved verdicts on these results that were made under one of these rule
+    versions, as scores of the current one: no comparison accepts a mix. One from
+    an older version says so in its rationale, which outlasts the run's note."""
+    found: dict[str, list[Score]] = {}
+    for score in old:
+        key = str(score["result_id"])
+        version = score.get("rule_version")
+        if version in versions and key in keys:
+            why = score["rationale"]
+            if version != RULE_VERSION:
+                why = f"{why} (carried over from rule version {version})"
+            found.setdefault(key, []).append(Score(
+                score["metric"], score["passed"], why, judge=score["judge"],
+                value=score["value"], rule_version=RULE_VERSION))
+    return found
+
+
+def _replies(count: int) -> str:
+    return "1 reply" if count == 1 else f"{count} replies"
+
+
+def _removed_note(old: list[dict], rows: list[dict]) -> str | None:
+    """What the person is told when saved verdicts do not survive an evaluation,
+    so that it never happens unnoticed. It must not start with "the judge": a
+    comparison reads that as "the judge was asked"."""
+    stays = {(row["result_id"], row["metric"], row["judge"]) for row in rows}
+    gone = {str(score["result_id"]) for score in old
+            if (str(score["result_id"]), score["metric"], score["judge"]) not in stays}
+    if not gone:
+        return None
+    return (f"saved verdicts of the AI judge on {_replies(len(gone))} were removed: they were made under rules too "
+            "old to carry over or by another judge, or the reply no longer passes the rules. To have them again, "
+            "evaluate with the judge")
 
 
 def _tally(outcomes: list[bool]) -> dict:

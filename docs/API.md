@@ -118,10 +118,22 @@ Same rules as the runs API, `404` for an unknown run.
 - Query: `judge` (default `false`: rules only, no LLM call) and `allow_external_llm` (default `false`).
 - `judge=true` sends the app's replies to a free-tier LLM provider that may keep them, so it also needs `allow_external_llm=true`, else `422`. Only for synthetic or public texts. The permission holds for this one request.
 - Query (T44): `judge_by` (`gemini`, the default, or `claude`) and `allow_claude` (default `false`), see [Claude as a second judge](#claude-as-a-second-judge-t44).
-- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. With `judge=false` the judge's verdicts are kept (those of the current rule version). `409` if the run has not finished (a `failed` run has finished and is accepted), or while it is being evaluated.
+- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. Saved verdicts of the judge are kept when nothing takes their place, see [Saved verdicts](#saved-verdicts). `409` if the run has not finished (a `failed` run has finished and is accepted), or while it is being evaluated.
 - Follow progress with `evaluation_status` in the summary.
 - The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
-- To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
+- To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. A verdict it cannot get again stays as it is saved.
+
+#### Saved verdicts
+A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key).
+
+**Carried over from version 6.** Under rule version 7, a verdict made under version 6 is kept too, and stored as version 7, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 6)`, and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
+
+It is **removed** when:
+- it was made under a rule version older than 6, or one that `CARRIED_OVER` does not list;
+- another judge answered in this evaluation (a run holds the verdicts of one judge only: replies that judge did not reach stay unjudged);
+- the reply no longer passes the rules, for example because a connection setting changed.
+
+The removal is said in `evaluation_error` of the summary, with the number of replies, while `evaluation_status` is `done`. Nothing asks before removing them.
 
 ### Claude as a second judge (T44)
 Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free tier) and **off** until `QE_ANTHROPIC_KEY` is in `.env` and the API has been restarted. Gemini stays the default.

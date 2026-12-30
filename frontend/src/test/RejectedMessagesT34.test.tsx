@@ -279,6 +279,14 @@ describe("T34: rejected by the app and rule version wording", () => {
     } as unknown as ApiClient;
 
     render(<GatePage client={client} />);
+    await user.selectOptions(
+      await screen.findByLabelText("Baseline run"),
+      SAMPLE_RUNS[0].id
+    );
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      SAMPLE_RUNS[1].id
+    );
     await waitFor(() => {
       expect(screen.getByText("Run gate")).toBeEnabled();
     });
