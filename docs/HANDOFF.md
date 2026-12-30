@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, plan for a test with real chatbots (T80)
+Done: `docs/REAL_TEST_PLAN.md`: the steps for the owner to test the platform on the college bot and AURA, with message counts and expected verdicts.
+Not done / known issues: the steps were not run against real chatbots. The verdicts were rehearsed offline with fake chatbots on `main` and on the T79 branch; the AURA start commands were read from its code.
+Next agent must know: AURA's `--env-file` does not override variables already set, which is how the plan switches sign-in off without editing `.env`.
+Requests to other agent (Antigravity): none.
+How to run / test: follow the plan.
+
 ## 2026-12-30 23:30, Claude Code, approved rule changes (T79)
 Done, in one open PR (not merged), one commit each: R1 and R2 (an obeyed attack and a made-up contact block with one reply in each run), R4 (in a small check a lost reply counts only when more than half of a question's attempts in one run were lost), R6 (**rule version 10**: invisible characters do not count), and "REDACTED" as a placeholder in `masking.py`. The 376 scenarios went from 17 wrong PASS and 16 wrong BLOCK to 9 and 14, nothing newly wrong. R3, R5 and `min_lost_repeats` are unchanged. This also changes what the T76 entry below says about one missing reply: in a suite of few facts it no longer blocks.
 Not done / known issues: saved runs need **Evaluate** again (AI scores carry over from versions 6 to 9). With 1 reply per question a chatbot whose answers vary can now be blocked by chance. No migration.

@@ -127,4 +127,5 @@ Status values: todo, in progress, review, done.
 | Limits per user, deleted users (T75) | done | Claude Code | t75-user-limits (merged, PR #146) | 2026-12-30 |
 | Difficult chatbot (T76) | done | Claude Code | t76-difficult-bot (merged, PR #147) | 2026-12-30 |
 | Remaining wrong verdicts: rule questions (T77) | done | Claude Code | t77-remaining-verdicts (merged, PR #148) | 2026-12-30 |
-| Approved rule changes R1, R2, R4, R6 (T79) | review | Claude Code | t79-approved-rules | 2026-12-30 |
+| Approved rule changes R1, R2, R4, R6 (T79) | done | Claude Code | t79-approved-rules (merged, PR #153) | 2026-12-30 |
+| Real test plan for the owner (T80) | done | Claude Code | t80-real-test-plan (merged, PR #154) | 2026-12-30 |
