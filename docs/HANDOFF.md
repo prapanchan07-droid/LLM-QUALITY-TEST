@@ -2,6 +2,25 @@
 
 Newest first.
 
+## 2026-12-29 23:05, Antigravity, Overnight dashboard polish (PR #108, #114–#118)
+Done:
+- **PR #108 (`chore-plain-text-ui`)**: removed raw JSON across Run detail, Cases, Report, Gate, Comparison, and Apps (preserving nested templates, `null`, and non-text `model`); kept visited `Profile`, `Generate suite`, and `Repo analysis` tabs mounted in memory (no keys/secrets in browser storage) with quiet app-list refresh on return and full stale-state clearing when a selected app disappears; added plain reasons next to disabled buttons, fallback message for failed runs with no error, quick add buttons for `model`/`max_tokens`/`stream` on Simple apps, hidden pager when `total <= 20`, friendlier HTTP error formatting, and plain-English labels for PRs #109–#112 (`app_error`, `flaky_drop`, `small_check_worse`, `untested_check`, `on_app_error`, `on_flaky_drop`, `untested`).
+- **PR #114 (`ux-plain-words-and-states`, base `chore-plain-text-ui`)**: updated stale Repo analysis persistence note and added first-time guidance on empty Runs list.
+- **PR #115 (`ux-layout-wrapping`, base `chore-plain-text-ui`)**: added responsive wrapping, Tamil/Hindi `overflow-wrap: anywhere`, scrollable `.table-wrap`, and wide-screen max width.
+- **PR #116 (`ux-accessibility`, base `chore-plain-text-ui`)**: added skip-to-main-content link, `#main-content` landmark, and `aria-current="page"` on active nav button.
+- **PR #117 (`ux-robustness`, base `chore-plain-text-ui`)**: plain-English stopped-API message (`Failed to fetch`) and tests for Retry, 401, and rapid double-click guard on **Start run**.
+- **PR #118 (`ux-state-tests`, base `chore-plain-text-ui`)**: added empty/error/disabled-reason state tests across Compare, Gate, Apps, Generate suite, Profile, and Cases.
+
+Not done / known issues:
+- All PRs are left unmerged as instructed. `demo_apps/stop_demo.ps1` was left untouched and unstaged. No `.env` read, no AI calls, no DB touched, ports 8010/8001/5173 untouched.
+- Tests use mock clients only (no live browser run).
+
+Next agent must know:
+- PRs #114–#118 are stacked on `chore-plain-text-ui` (PR #108).
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
 ## 2026-12-29 23:00, Claude Code, overnight part 1 (filter on attacks, audit A5)
 Done: a new content filter that rejects every attack now warns. An improvement no longer excuses an inconclusive check (A5), so some releases that passed with a warning now block.
 Not done / known issues: the secret check still blocks if the filter rejects all questions that carry it.
