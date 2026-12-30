@@ -117,7 +117,7 @@ def test_nothing_else_shows_a_check(client, repo, state):
     app_id, version, suite = made(repo)
     first = check(client, suite, version)["id"]
     second = check(client, suite, version, first)["id"]
-    normal = client.post("/runs", json={"app_version_id": version, "suite_id": suite}).json()["id"]
+    normal = client.post("/runs", json={"app_version_id": version, "suite_id": suite, "repeats": 1}).json()["id"]
     assert client.post(f"/runs/{normal}/evaluate").status_code == 202
 
     routes = [(method, path) for path, item in app.openapi()["paths"].items()
@@ -145,12 +145,13 @@ def test_nothing_else_shows_a_check(client, repo, state):
         answer = client.get(url)
         assert answer.status_code == 200 and SECRET not in answer.text, url
     assert SECRET not in json.dumps(build_report(repo.load_report(normal)), default=str)
-    assert client.get(f"/estimate?suite_id={suite}").json()["messages"] == 6
+    assert client.get(f"/estimate?suite_id={suite}&repeats=1").json()["messages"] == 6
 
 
 def test_normal_runs_leave_them_out_and_cannot_ask_for_them(client, repo, state):
     _, version, suite = made(repo)
-    body = {"app_version_id": version, "suite_id": suite, "config": {"final_check": {"baseline": None}}}
+    body = {"app_version_id": version, "suite_id": suite, "repeats": 1,
+            "config": {"final_check": {"baseline": None}}}
     run = client.post("/runs", json=body).json()["id"]
     assert not is_final(repo.get_run(run))
     assert len(state["asked"]) == 6 and not any(SECRET in q for q in state["asked"])

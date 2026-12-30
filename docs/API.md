@@ -82,7 +82,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 - Response: `201 {"id"}`; `404` unknown app; `409` label already used
 
 ### POST /runs
-- Request: `{"app_version_id", "suite_id", "repeats": 1, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20)
+- Request: `{"app_version_id", "suite_id", "repeats": 3, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20; 3 if left out, so the app gets three messages per question. With 1, the rules for a single wrong fact, attack or made-up contact cannot work)
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
 - Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, a suite of another app, a suite with no test cases, or an archived app. `429` (T36): another user has 2 runs going already.
 
@@ -412,7 +412,7 @@ Sends exactly one message, without a warm-up or a retry, and waits up to `timeou
 `answer` is the start of what the app sent, at most 300 characters. It is `null` after 401 and 403, and when it holds a part of the key.
 
 ### GET /estimate
-`?app_id=ID&size=240` for a new suite, `?app_id=ID&discovery=true` for a draft of the profile without a document (T18), or `?suite_id=ID&repeats=1` for a run. Sends nothing.
+`?app_id=ID&size=240` for a new suite, `?app_id=ID&discovery=true` for a draft of the profile without a document (T18), or `?suite_id=ID&repeats=3` for a run (3 if left out). Sends nothing.
 - Response: `{messages, daily_limit, sent_today, left_today, fits_today, minutes_at_least}`.
 - `messages` is the most that the app will get, without retries. `minutes_at_least` follows from `requests_per_minute` and is `null` without it.
 - `422` if both or neither of `app_id` and `suite_id` are given, or `discovery` with a suite; `404` unknown app or suite.

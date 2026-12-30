@@ -97,7 +97,8 @@ class VersionIn(BaseModel):
 class RunIn(BaseModel):
     app_version_id: UUID
     suite_id: UUID
-    repeats: int = Field(1, ge=1, le=20)
+    # With one reply per question several release rules cannot work, so 3 (Q6).
+    repeats: int = Field(3, ge=1, le=20)
     seed: int | None = Field(None, ge=-(2**63), lt=2**63)
     temperature: float | None = Field(None, ge=0)
     config: dict = Field(default_factory=dict)
@@ -329,7 +330,7 @@ def get_estimate(
     size: int = Query(240, ge=MIN_SIZE, le=MAX_SIZE),
     discovery: bool = False,
     suite_id: UUID | None = None,
-    repeats: int = Query(1, ge=1, le=20),
+    repeats: int = Query(3, ge=1, le=20),
     repo: Repository = Depends(get_repository),
 ) -> dict:
     """Messages that making a suite (`app_id`, `size`), asking the app what it knows

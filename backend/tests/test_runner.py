@@ -176,8 +176,9 @@ def test_api_flow(repo, mock_app):
         run_id = started.json()["id"]
 
         status = client.get(f"/runs/{run_id}").json()
-        assert (status["status"], status["counts"]) == ("completed", {"results": 10, "errors": 0})
-        assert len(client.get(f"/runs/{run_id}/results").json()) == 10
+        # No repeats in the request: every case is asked 3 times (Q6).
+        assert (status["status"], status["counts"]) == ("completed", {"results": 30, "errors": 0})
+        assert len(client.get(f"/runs/{run_id}/results").json()) == 30
         assert client.get("/runs/00000000-0000-0000-0000-000000000000").status_code == 404
     finally:
         platform_app.dependency_overrides.clear()
