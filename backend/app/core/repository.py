@@ -9,7 +9,8 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
-from psycopg.errors import UndefinedColumn, UndefinedTable, UniqueViolation
+from psycopg.errors import (InsufficientPrivilege, InvalidSchemaName, UndefinedColumn, UndefinedTable,
+                            UniqueViolation)
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
@@ -23,6 +24,18 @@ logger = logging.getLogger(__name__)
 
 
 class DuplicateError(Exception):
+    pass
+
+
+class OverLimit(ValueError):
+    """The owner has as many of something as they may have (app/core/user_limits.py)."""
+
+
+class TooManyApps(OverLimit):
+    pass
+
+
+class TooManySuites(OverLimit):
     pass
 
 
@@ -80,7 +93,9 @@ def _retry_dropped(method):
 
 class Repository(Protocol):
     def create_app(self, name: str, endpoint_url: str, auth_env_var: str, profile: dict,
-                   daily_limit: int | None = None, owner_id: str | None = None) -> str: ...
+                   daily_limit: int | None = None, owner_id: str | None = None,
+                   max_apps: int | None = None) -> str: ...
+    def account_active(self, user_id: str) -> bool | None: ...
     def owner_of(self, kind: str, target_id: str) -> dict | None: ...
     def set_app_key(self, app_id: str, nonce: bytes, ciphertext: bytes) -> None: ...
     def get_app_key(self, app_id: str) -> dict | None: ...
@@ -102,7 +117,8 @@ class Repository(Protocol):
     def get_version(self, version_id: str) -> dict | None: ...
     def find_version(self, app_id: str, label: str) -> dict | None: ...
     def create_suite(self, app_id: str, name: str, pack: str, cases: list[dict],
-                     owner_id: str | None = None, max_generating: int | None = None) -> str: ...
+                     owner_id: str | None = None, max_generating: int | None = None,
+                     max_suites: int | None = None) -> str: ...
     def get_suite(self, suite_id: str) -> dict | None: ...
     def find_suite(self, app_id: str, name: str) -> dict | None: ...
     def list_suites(self, app_id: str) -> list[dict]: ...
@@ -238,6 +254,24 @@ def _require_room(conn, owner_id: str, max_active: int, run_id: str) -> None:
                           "Wait until one of them has finished")
 
 
+def _require_app_room(conn, owner_id: str, max_apps: int) -> None:
+    """Raises TooManyApps."""
+    have = conn.execute("select count(*) from apps where owner_id = %s", (owner_id,)).fetchone()[0]
+    if have >= max_apps:
+        raise TooManyApps(f"you have {have} apps, and at most {max_apps} are allowed (archived apps count "
+                          "too). Ask the operator of this platform for more")
+
+
+def _require_suite_room(conn, owner_id: str, max_suites: int) -> None:
+    """Raises TooManySuites."""
+    have = conn.execute(
+        "select count(*) from test_suites s join apps a on a.id = s.app_id where a.owner_id = %s",
+        (owner_id,)).fetchone()[0]
+    if have >= max_suites:
+        raise TooManySuites(f"you have {have} test sets, and at most {max_suites} are allowed. Ask the "
+                            "operator of this platform for more")
+
+
 def _require_free_generator(conn, owner_id: str, max_generating: int) -> None:
     """Raises TooManyGenerations."""
     going = conn.execute(
@@ -370,12 +404,31 @@ class PostgresRepository:
         except UniqueViolation:
             raise DuplicateError(table) from None
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None):
-        return self._insert("apps", {
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None,
+                   max_apps=None):
+        """With `max_apps`: TooManyApps if the owner has that many."""
+        fields = {
             "name": name, "endpoint_url": endpoint_url,
             "auth_env_var": auth_env_var, "profile": profile, "daily_limit": daily_limit,
             **({"owner_id": owner_id} if owner_id else {}),
-        })
+        }
+        if max_apps is None:
+            return self._insert("apps", fields)
+        with connection() as conn, conn.transaction():
+            _wait_for_owner(conn, owner_id)  # so that two requests cannot both be the last
+            _require_app_room(conn, owner_id, max_apps)
+            return self._insert("apps", fields, conn)
+
+    def account_active(self, user_id):
+        """Whether Supabase still has this user and has not blocked them. None: this
+        database has no accounts that can be read."""
+        try:
+            row = self._one(
+                "select exists(select 1 from auth.users where id = %s and deleted_at is null "
+                "and (banned_until is null or banned_until <= now())) as there", (user_id,))
+        except (UndefinedTable, UndefinedColumn, InsufficientPrivilege, InvalidSchemaName):
+            return None
+        return row["there"]
 
     def owner_of(self, kind, target_id):
         """{"owner_id"}, or None if there is no such thing."""
@@ -525,20 +578,23 @@ class PostgresRepository:
             "select * from app_versions where app_id = %s and label = %s", (app_id, label)
         )
 
-    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None, max_suites=None):
         """The suite and its cases are written in one transaction.
         With `owner_id` the suite starts as being made: TooManyGenerations if
         `max_generating` suites of the owner are being made already."""
         with connection() as conn, conn.transaction():
             if owner_id is not None:
                 _wait_for_owner(conn, owner_id)
-                _require_free_generator(conn, owner_id, max_generating)
+                if max_suites is not None:
+                    _require_suite_room(conn, owner_id, max_suites)
+                if max_generating is not None:
+                    _require_free_generator(conn, owner_id, max_generating)
             suite_id = self._insert(
                 "test_suites", {"app_id": app_id, "name": name, "pack": pack}, conn
             )
             for case in cases:
                 self._insert("test_cases", {"suite_id": suite_id, **case}, conn)
-            if owner_id is not None:  # in the same transaction, so the next one counts it
+            if max_generating is not None:  # in the same transaction, so the next one counts it
                 conn.execute(
                     f"{_JOB_STARTS}update test_suites set generation_status = 'running' where id = %s",
                     ("generation", suite_id, suite_id),

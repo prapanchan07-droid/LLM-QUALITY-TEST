@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from app.adapters.base import NotSent  # noqa: E402
 from app.core.allowance import estimate  # noqa: E402
-from app.core.repository import PostgresRepository  # noqa: E402
+from app.core.repository import OverLimit, PostgresRepository  # noqa: E402
 from app.core.runner import build_adapter  # noqa: E402
 from app.db import close_pool, open_pool  # noqa: E402
 from app.generator.build import Options, create_suite_shell, fill_suite  # noqa: E402
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None, repo=None, client=None,
         if meta["incomplete"]:
             raise GeneratorError(repo.get_suite(suite_id)["generation_error"])
         return 0
-    except (GeneratorError, NotSent) as exc:
+    except (GeneratorError, NotSent, OverLimit) as exc:
         print(f"error: {exc}", file=sys.stderr)
     except Exception as exc:  # a message could hold a URL or a key
         print(f"error: unexpected {type(exc).__name__}", file=sys.stderr)

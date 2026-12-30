@@ -3,7 +3,7 @@ import socket
 import pytest
 
 import fake_secrets
-from app.api import auth
+from app.api import access, auth
 
 _connect, _getaddrinfo = socket.socket.connect, socket.getaddrinfo
 
@@ -13,8 +13,10 @@ def no_admin_key(monkeypatch):
     """No key and no sign-in, whatever .env says, and TestClient counts as this
     machine. test_auth.py puts the real check back."""
     for name in ("QE_ADMIN_KEY", "QE_SUPABASE_URL", "QE_SUPABASE_JWT_SECRET", "QE_OPERATOR_ID", "QE_MASTER_KEY",
-                 "QE_GITHUB_TOKEN", "NVIDIA_API_KEY"):
+                 "QE_GITHUB_TOKEN", "NVIDIA_API_KEY", "QE_USER_MAX_APPS", "QE_USER_MAX_SUITES",
+                 "QE_USER_DAILY_MESSAGES", "QE_ACCOUNT_CHECK"):
         monkeypatch.setenv(name, "")
+    access._accounts.clear()
     monkeypatch.setattr(auth, "from_this_computer", lambda host, headers: True)
 
 

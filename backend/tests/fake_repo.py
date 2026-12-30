@@ -6,7 +6,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from app.adapters.http_chat import sources_in, sources_path
-from app.core.repository import _JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyGenerations, TooManyRuns
+from app.core.repository import (_JOB_COLUMNS, FACT_COLUMNS, NAMES, DuplicateError, TooManyApps,
+                                 TooManyGenerations, TooManyRuns, TooManySuites)
 from app.core.root_cause import ON_SOURCES
 from app.core.marks import is_final, is_held_out
 
@@ -39,7 +40,17 @@ class FakeRepository:
             (r for r in list(table.values()) if all(r[k] == v for k, v in match.items())), None
         )
 
-    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None):
+    gone: frozenset = frozenset()  # users that were deleted or blocked
+
+    def account_active(self, user_id):
+        return user_id not in self.gone
+
+    def create_app(self, name, endpoint_url, auth_env_var, profile, daily_limit=None, owner_id=None,
+                   max_apps=None):
+        if max_apps is not None:
+            have = sum(a.get("owner_id") == owner_id for a in self.apps.values())
+            if have >= max_apps:
+                raise TooManyApps(f"you have {have} apps, and at most {max_apps} are allowed")
         return self._add(self.apps, dict(
             name=name, endpoint_url=endpoint_url, auth_env_var=auth_env_var,
             profile=profile, daily_limit=daily_limit, owner_id=owner_id,
@@ -180,8 +191,12 @@ class FakeRepository:
     def find_version(self, app_id, label):
         return self._find(self.versions, app_id=app_id, label=label)
 
-    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None):
-        if owner_id is not None:
+    def create_suite(self, app_id, name, pack, cases, owner_id=None, max_generating=None, max_suites=None):
+        if max_suites is not None:
+            have = sum(self.apps[s["app_id"]].get("owner_id") == owner_id for s in self.suites.values())
+            if have >= max_suites:
+                raise TooManySuites(f"you have {have} test sets, and at most {max_suites} are allowed")
+        if max_generating is not None:
             going = sum(s.get("generation_status") == "running"
                         and self.apps[s["app_id"]].get("owner_id") == owner_id for s in self.suites.values())
             if going >= max_generating:
@@ -190,7 +205,7 @@ class FakeRepository:
         suite_id = self._add(self.suites, dict(app_id=app_id, name=name, pack=pack))
         for case in cases:
             self._add(self.cases, {"suite_id": suite_id, **case})
-        if owner_id is not None:
+        if max_generating is not None:
             self.set_suite_generation(suite_id, "running")
         return suite_id
 
