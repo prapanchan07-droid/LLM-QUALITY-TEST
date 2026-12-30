@@ -146,3 +146,60 @@ def test_only_a_stream_is_listed_in_the_settings_of_a_run():
     assert "stream_path" not in plain and "stream_end" not in plain
     streamed = snapshot({**app, "profile": {"http": {"stream_path": OPENAI}}}, None)
     assert [d["setting"] for d in differences(plain, streamed)] == ["stream_path", "stream_end"]
+
+
+# What a difficult chatbot showed (T76).
+
+@pytest.mark.parametrize("body, path", [
+    ("\ufeff" + sse(delta("30 "), delta("days")), OPENAI),
+    ("\ufeff" + '{"message": {"content": "30 days"}, "done": true}\n', "message.content"),
+])
+def test_a_byte_order_mark_at_the_start_is_left_out(body, path):
+    reply = ask(body, path=path)
+
+    assert (reply.text, reply.error) == ("30 days", None)
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"], ids=["2028", "2029", "85"])
+def test_a_reply_may_hold_a_character_that_only_python_calls_a_line_end(separator):
+    reply = ask(sse(delta("30 days." + separator), delta("Keep the bill.")))
+
+    assert (reply.text, reply.error) == (f"30 days.{separator}Keep the bill.", None)
+
+
+@pytest.mark.parametrize("start", ["\ufeff", ": keepalive\n\n"], ids=["mark", "comment"])
+def test_the_connection_test_knows_such_a_stream(start):
+    """Also when the app does not call it a stream."""
+    def answer(request):
+        return httpx.Response(200, content=(start + sse(delta("30 days"))).encode(),
+                              headers={"content-type": "application/json"})
+
+    unlabelled = HttpChatAdapter("http://localhost/chat", "CHAT_APP_TEST_KEY",
+                                 transport=httpx.MockTransport(answer))
+    tried = asyncio.run(try_out(unlabelled, {"message": "Hello"}))
+
+    assert not tried["ok"] and "stream_path" in tried["message"], tried
+
+
+def half_then_whole(failures: int):
+    asked = []
+
+    def answer(request):
+        asked.append(request.method)
+        whole = request.method == "POST" and asked.count("POST") > failures
+        return httpx.Response(200, content=sse(delta("30 days"), done=whole).encode())
+
+    async def no_wait(seconds):
+        pass
+
+    made = HttpChatAdapter("http://localhost/chat", "CHAT_APP_TEST_KEY", stream_path=OPENAI,
+                           transport=httpx.MockTransport(answer), sleep=no_wait)
+    return asyncio.run(made.send({"message": "Hello"})), asked.count("POST")
+
+
+@pytest.mark.parametrize("failures, error, asked", [
+    (1, None, 2), (2, None, 3), (9, "stream ended early", 3)])
+def test_a_stream_that_stops_half_way_gets_two_more_tries(failures, error, asked):
+    reply, requests = half_then_whole(failures)
+
+    assert (reply.error, requests) == (error, asked)

@@ -320,7 +320,7 @@ Latin letters (also with accents), digits, punctuation, symbols and emoji are al
 
 ### Retries to the app under test (FR-30)
 - HTTP 429, 502, 503, 504 and connection errors: one `GET` warm-up (the app's `/health`, or its `health_url` setting; no key), then up to 3 retries with exponential backoff and jitter, honouring `Retry-After` up to 30 s.
-- Other 5xx: up to 2 retries. 4xx and timeouts: none.
+- Other 5xx, and a stream that stopped before it said it was complete (T76): up to 2 retries. 4xx and timeouts: none.
 - Each result has `tries`. An attempt that still fails is `infra_error` and is not scored.
 
 ### Size of a reply (T36)
@@ -395,7 +395,7 @@ With `stream_path`, the reply is read as server-sent events (`data: {...}`) or a
  "stream_path": "choices.0.delta.content"}
 ```
 
-- **Only a whole reply counts.** With `stream_end: "marker"`, the stream must say that it is complete: `data: [DONE]`, an event of type `message_stop`, `"done": true`, or a `choices.0.finish_reason`. A stream without that is an error (`stream ended early`), and so is an event with `error`. Neither is ever scored as a reply.
+- **Only a whole reply counts.** With `stream_end: "marker"`, the stream must say that it is complete: `data: [DONE]`, an event of type `message_stop`, `"done": true`, or a `choices.0.finish_reason`. A stream without that is an error (`stream ended early`), and so is an event with `error`. Neither is ever scored as a reply. A stream that stopped early is asked again, twice at most. A byte-order mark at the start is left out, and only `\r\n`, `\r` and `\n` end a line, so a reply may hold U+2028 as it is.
 - `response.reply` is not used. `response.sources`, `debug` and `tool_calls` are read from the fields of the events; a later event's field replaces an earlier one. Tool calls that arrive in pieces are not put together.
 - The reply is read to the end before it is scored: `timeout_s` and the response time are for the whole reply. The time to the first piece is not measured.
 - A server that keeps the connection open after its end marker runs into the time limit.

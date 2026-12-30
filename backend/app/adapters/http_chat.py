@@ -22,7 +22,7 @@ import httpx
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.public import REFUSED, NotPublic, PublicOnly
-from app.adapters.streams import StreamError, assemble
+from app.adapters.streams import ENDED_EARLY, StreamError, assemble
 from app.adapters.settings import (
     DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, NO_HISTORY, filled, takes_history,
 )
@@ -314,7 +314,9 @@ class HttpChatAdapter(Adapter):
 
         status = response.status_code
         if self.stream_path and response.is_success:
-            return self._streamed(response, outcome), None, None
+            streamed = self._streamed(response, outcome)
+            # A stream that stopped half way is a failed delivery, not an answer.
+            return streamed, "server" if streamed.error == ENDED_EARLY else None, None
         try:
             data = response.json()
         except ValueError:

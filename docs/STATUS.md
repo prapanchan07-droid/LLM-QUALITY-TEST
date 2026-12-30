@@ -125,3 +125,4 @@ Status values: todo, in progress, review, done.
 | Archived apps refuse work (T74) | review | Claude Code | t74-archived-apps | 2026-12-30 |
 | API and SRS docs (T78) | review | Claude Code | t78-docs-current | 2026-12-30 |
 | Limits per user, deleted users (T75) | review | Claude Code | t75-user-limits | 2026-12-30 |
+| Difficult chatbot (T76) | review | Claude Code | t76-difficult-bot | 2026-12-30 |
