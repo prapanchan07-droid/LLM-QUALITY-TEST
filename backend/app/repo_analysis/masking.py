@@ -110,6 +110,11 @@ _ORDINARY = re.compile(r"\d{1,12}|(?:[a-z]+(?:[A-Z][a-z]+)*|[A-Z][a-z]+(?:[A-Z][
 _PREFIXES = frozenset("sk pk rk gsk hf ghp gho ghu ghs ghr nvapi xoxb xoxp akia asia aiza aizasy sb aq eyj".split())
 _STAND_IN = re.compile(r"\b(?:your|example|change ?(?:me|this)|replace ?(?:me|this|with)?|placeholder[a-z]*"
                        r"|[a-z]{0,8}(?:your|example)[a-z]{0,20}(?:key|token|secret|password|here))\b")
+# "REDACTED" is what people write where a secret was taken out. Only when the
+# whole value says so: nothing in it but that word and words about keys, and no
+# digit, so "Redacted2024" is still a password.
+_REDACTION_WORDS = frozenset("redacted api key token secret password client access value live test proj or".split())
+_REDACTION = re.compile(r"[A-Za-z*]+(?:[-_.:]+(?:v\d|[A-Za-z*]+))*")
 _DULL = {"password", "passwd", "pass", "secret", "postgres", "root", "admin", "user", "test", "redis", "guest", "token",
          "apikey", "api_key", "none", "null", "true", "false"}
 
@@ -132,6 +137,10 @@ def _secret_name(name: str) -> str | None:
 def _placeholder(value: str) -> bool:
     if _SHAPED.fullmatch(value) or _FILLED_LATER.search(value) or _AWS_EXAMPLE.search(value):
         return True
+    if _REDACTION.fullmatch(value):
+        said = {word.lower() for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", re.sub(r"\bv\d\b", "", value))}
+        if "redacted" in said and said <= _REDACTION_WORDS | _PREFIXES:
+            return True
     words: list[str] = []
     for part in re.split(r"[-_.\s/:+=]+", value):
         rest = _FILLER.sub("", part)
