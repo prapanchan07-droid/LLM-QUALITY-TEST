@@ -270,6 +270,13 @@ class FakeRepository:
         run = self.runs.get(run_id)
         return run and self._named(run)
 
+    def start_evaluation(self, run_id):
+        run = self.runs[run_id]
+        if run["status"] not in ("completed", "failed") or run["evaluation_status"] == "running":
+            return False
+        self.set_evaluation(run_id, "running")
+        return True
+
     def set_evaluation(self, run_id, status, error=None):
         self.runs[run_id].update(evaluation_status=status, evaluation_error=error)
         self._job("evaluation", run_id, status)

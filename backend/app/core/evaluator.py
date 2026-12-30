@@ -1,7 +1,10 @@
 """Score the stored results of a run and summarise them."""
 
 import logging
+import time
 from dataclasses import asdict
+
+from psycopg import OperationalError
 
 from app.adapters.http_chat import response_path, sources_in
 from app.core.jobs import working_on
@@ -9,7 +12,7 @@ from app.core.llm_client import LLMClient, get_client
 from app.core.marks import is_final
 from app.core.repository import Repository
 from app.core.root_cause import source_texts
-from app.core.runner import is_incomplete
+from app.core.runner import STORE_WAITS_S, is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
 from app.judge.rules import (AGAINST_APP, CARRIED_OVER, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
                              nothing_answered, same_answer)
@@ -231,8 +234,23 @@ def _score_run(
     removed = _removed_note(old, rows)
     if removed:
         note = f"{note}. {removed}" if note else removed
-    repo.replace_scores(run_id, rows)
+    _keep_scores(repo, run_id, rows)
     return len(rows), note
+
+
+def _keep_scores(repo: Repository, run_id: str, rows: list[dict]) -> None:
+    """All scores of a run are replaced in one transaction, so it can be tried
+    again. Else a moment without the database loses the judge's verdicts, which
+    cost quota."""
+    for number, wait in enumerate(STORE_WAITS_S, 1):
+        time.sleep(wait)
+        try:
+            repo.replace_scores(run_id, rows)
+            return
+        except OperationalError as exc:
+            logger.warning("run %s: could not store the scores (try %d): %s", run_id, number, type(exc).__name__)
+            if number == len(STORE_WAITS_S):
+                raise
 
 
 def _saved(old: list[dict], keys: set[str], versions: tuple[int, ...]) -> dict[str, list[Score]]:

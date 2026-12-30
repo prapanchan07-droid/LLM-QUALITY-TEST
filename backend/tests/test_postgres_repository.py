@@ -542,6 +542,20 @@ def test_a_run_goes_on_with_what_is_missing(repo, admin):
     assert counts["days"] == sorted({r["day"] for r in repo.load_runs([run])["results"][run]})
 
 
+def test_only_one_of_two_can_evaluate_a_run(repo):
+    app_id = repo.create_app("evaluated", "http://localhost/chat", "BOT_TEST_KEY", {})
+    version = repo.create_version(app_id, "v1", None)
+    suite = repo.create_suite(app_id, "one", "generated", [])
+    run = repo.create_run({"app_version_id": version, "suite_id": suite, "status": "pending", "config": {}})
+    assert not repo.start_evaluation(run)  # not finished
+    repo.set_run_status(run, "completed")
+    with ThreadPoolExecutor(4) as threads:
+        assert sorted(threads.map(repo.start_evaluation, [run] * 4)) == [False] * 3 + [True]
+    assert repo.get_run(run)["evaluation_status"] == "running"
+    assert [(job["kind"], str(job["target_id"])) for job in repo.list_jobs()] == [("evaluation", run)]
+    assert not repo.start_evaluation(str(uuid.uuid4()))
+
+
 def test_only_one_of_two_can_continue_a_run(repo):
     _, version, suite = setup(repo)
     run = create_run(repo, version, suite)
