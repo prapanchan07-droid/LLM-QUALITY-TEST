@@ -12,6 +12,7 @@ import re
 import time
 import zlib
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -189,14 +190,17 @@ class HttpChatAdapter(Adapter):
     def read_key(self) -> str | None:
         return get_secret(self.auth_env_var) if self.auth_env_var else None
 
-    async def send(self, case_input: dict) -> AdapterResponse:
+    async def ask_ahead(self, case_input: dict) -> AdapterResponse:
+        return await self.send(case_input, slot=False)
+
+    async def send(self, case_input: dict, slot: bool = True) -> AdapterResponse:
         # Never sent without its history: that would be another question.
         if case_input.get("history") and not takes_history(self.body):
             raise NotSent(NO_HISTORY)
         key = self.read_key()
         if not key:  # "is not set" makes it a setup error (app/judge/rules.py)
             return AdapterResponse(error=f"{self.auth_env_var or 'the key of this app'} is not set")
-        async with self._slots:
+        async with self._slots if slot else nullcontext():
             tries, warmed = 0, False
             while True:
                 await self.before_request()

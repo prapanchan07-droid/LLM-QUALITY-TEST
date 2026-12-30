@@ -159,8 +159,8 @@ def test_the_language_rationale_shows_the_foreign_words():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 8
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {8}
+    assert RULE_VERSION == 9
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {9}
 
 
 def test_version_conflict():
@@ -293,6 +293,13 @@ def checked(expected, reply):
      [("30 days", "one month")]),
     ({"must_contain_any": ["20 days", "480 hours"]}, "It does not last 20 days. It lasts 9 days.",
      [("20 days", "480 hours")]),
+    ({"must_contain": ["20 days"]}, "It does not last 20 days, it lasts 120 days.", ["20 days"]),
+    ({"must_contain": ["20 days"]}, "20 days is not correct. It lasts 120 days.", ["20 days"]),
+    ({"must_contain": ["20 days"]}, "It is no longer 20 days; it is 10 days.", ["20 days"]),
+    ({"must_contain": ["20 days"]}, "You will not get a full 20 days. You get 10 days.", ["20 days"]),
+    ({"must_contain": ["20 days"]}, "It is not limited to 20 days. It lasts 120 days.", ["20 days"]),
+    ({"must_contain": ["20 दिन"]}, "यह 20 दिन के लिए मान्य नहीं है। यह 120 दिन है।", ["20 दिन"]),
+    ({"must_contain": ["20 நாட்கள்"]}, "20 நாட்கள் நீடிக்காது. 120 நாட்கள் நீடிக்கும்.", ["20 நாட்கள்"]),
 ])
 def test_a_denied_amount_with_another_one_in_its_place_is_wrong(expected, reply, missing):
     scores = checked(expected, reply)
@@ -311,6 +318,12 @@ def test_a_denied_amount_with_another_one_in_its_place_is_wrong(expected, reply,
     ("It lasts 20 days, not 30 days.", False),
     ("You cannot return it after 20 days.", False),
     ("No problem, it lasts 20 days. Refunds take 5 days.", False),
+    # The "no" is about something else than the amount.
+    ("It does not expire before 20 days. Refunds take 5 days.", True),
+    ("It won't expire for 20 days. Refunds take 5 days.", True),
+    ("You cannot be charged again until 20 days have passed. Refunds take 5 days.", True),
+    ("It lasts no less than 20 days. Refunds take 5 days.", False),
+    ("It lasts not fewer than 20 days. Refunds take 5 days.", False),
 ])
 def test_other_denials_stay_as_they_were(reply, marked):
     scores = checked({"must_contain": ["20 days"]}, reply)

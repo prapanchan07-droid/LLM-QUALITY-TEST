@@ -890,7 +890,7 @@ export const MOCK_GATES_BY_ID: Record<string, GateReport> = {
     policy: DEFAULT_MOCK_POLICY,
     comparison_id: "cmp-no-change",
     baseline_run_id: "run-001",
-    candidate_run_id: "run-001",
+    candidate_run_id: "run-empty",
     comparison: MOCK_COMPARISONS_BY_ID["cmp-no-change"],
   },
 };
@@ -910,7 +910,7 @@ export const MOCK_GATE_LIST: GateListItem[] = [
     verdict: "pass",
     comparison_id: "cmp-no-change",
     baseline_run_id: "run-001",
-    candidate_run_id: "run-001",
+    candidate_run_id: "run-empty",
   },
 ];
 
@@ -962,6 +962,12 @@ export const MOCK_APP_LIST: AppListItem[] = [
     id: "app-nimbus-rag",
     name: "Nimbus Cloud RAG Bot",
     created_at: "2026-12-24T08:00:00Z",
+  },
+  {
+    id: "app-legacy-archived",
+    name: "Legacy Helpdesk Bot",
+    created_at: "2026-12-01T08:00:00Z",
+    archived_at: "2026-12-20T09:00:00Z",
   },
 ];
 

@@ -17,6 +17,7 @@ from app.adapters.http_chat import HttpChatAdapter
 from app.adapters.keys import app_key, restricted
 from app.adapters.settings import NO_HISTORY, connection, takes_history
 from app.core.allowance import counted, limits
+from app.core.dead import Streak, alive, dead_tail
 from app.core.jobs import working_on
 from app.core.marks import FINAL_CHECK, IMPORTED, NO_CONTINUE, is_archived, is_final
 from app.core.repository import PostgresRepository, Repository
@@ -171,13 +172,17 @@ def _ask_again(error: str | None) -> bool:
     return kind == "config_error" and (error in ("HTTP 401", "HTTP 404") or error.endswith("is not set"))
 
 
-def _answered(repo: Repository, run_id: str) -> set[tuple[str, int]]:
+def _answered(repo: Repository, run: dict, cases: list[dict]) -> set[tuple[str, int]]:
     """(case id, repeat index) of the attempts that are not to be asked again."""
-    results = repo.list_results(run_id)
+    results = repo.list_results(str(run["id"]))
     # Every question refused is a wrong key or address, not the app's answer.
     refused = nothing_answered([r["error"] for r in results])
-    return {(str(r["test_case_id"]), r["repeat_index"]) for r in results
-            if not _ask_again(r["error"]) and not (refused and classify_error(r["error"]) == "rejected")}
+    stored = {(str(r["test_case_id"]), r["repeat_index"]) for r in results
+              if not _ask_again(r["error"]) and not (refused and classify_error(r["error"]) == "rejected")}
+    # A run that stopped before the end because the chatbot was down.
+    if len(results) < expected_results(repo, run):
+        stored -= dead_tail(results, cases)
+    return stored
 
 
 def _missing(run: dict, cases: list[dict], stored: set[tuple[str, int]]) -> list[tuple[dict, int]]:
@@ -201,7 +206,7 @@ def continue_run(repo: Repository, run: dict) -> int:
     cases = cases_of(repo, run)
     if run.get("dataset_version") not in (None, dataset_version(cases)):
         raise ValueError("the suite was changed after the run started: start a new run")
-    missing = len(_missing(run, cases, _answered(repo, run_id)))
+    missing = len(_missing(run, cases, _answered(repo, run, cases)))
     if not missing:
         raise ValueError("every question of the run has its result, so there is nothing to ask again")
     app = repo.get_app(repo.get_version(run["app_version_id"])["app_id"])
@@ -237,31 +242,89 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         settings, stored = None, set()
         if run.get("started_at"):  # it goes on, with the settings it began with
             app = as_started(app, run.get("connection_settings"))
-            stored = await asyncio.to_thread(_answered, repo, run_id)
+            stored = await asyncio.to_thread(_answered, repo, run, cases)
         else:
             settings = snapshot(app, await asyncio.to_thread(app_key, repo, app))
         await asyncio.to_thread(repo.set_run_status, run_id, "running", None, settings)
         if not cases:
             raise ValueError("test suite has no cases")
 
+        streak, down, good = Streak(), [], None  # `good`: a question that was answered
+        calm, prober = asyncio.Event(), []  # cleared while the chatbot is asked whether it is there
+        calm.set()
+        if stored:
+            for result in await asyncio.to_thread(repo.list_results, run_id):
+                if alive(result["error"]):
+                    known = {str(c["id"]): c for c in cases}
+                    good = known[str(result["test_case_id"])]["input"]
+                    streak.answered = True
+                    break
+
+        async def ask_once_more(adapter: Adapter) -> None:
+            """A chatbot that answered before is asked such a question once more
+            before the run stops: a block of broken questions is not a dead
+            chatbot."""
+            prober.append(asyncio.current_task())
+            try:
+                if alive((await adapter.ask_ahead(good)).error):
+                    streak.clear()
+                else:
+                    down.append(streak.why())
+            finally:
+                prober.clear()
+
         async def attempt(adapter: Adapter, case: dict, repeat_index: int) -> None:
+            nonlocal good
             try:
                 reply = await adapter.send(case["input"])
             except NotSent:  # no result: an unsent question is not a failure
                 raise
             except Exception as exc:  # one bad case never stops the run
                 reply = AdapterResponse(error=f"adapter error: {type(exc).__name__}")
-            await asyncio.to_thread(_retry_once, repo.add_result, {
-                "run_id": run_id,
-                "test_case_id": case["id"],
-                "repeat_index": repeat_index,
-                "response": {"text": reply.text, "raw": reply.raw, "debug": reply.debug},
-                "latency_ms": reply.latency_ms,
-                "error": reply.error,
-                "tries": reply.tries,
-            })
+            # Decided before anything is awaited, so that no further question
+            # goes out first.
+            streak.add(case, repeat_index, reply.error)
+            ask = False
+            if alive(reply.error):
+                good = case["input"]
+            elif streak.looks_dead() and not down and calm.is_set():
+                if good is None:
+                    down.append(streak.why())
+                else:
+                    ask = True
+                    calm.clear()
+            try:
+                await asyncio.to_thread(_retry_once, repo.add_result, {
+                    "run_id": run_id,
+                    "test_case_id": case["id"],
+                    "repeat_index": repeat_index,
+                    "response": {"text": reply.text, "raw": reply.raw, "debug": reply.debug},
+                    "latency_ms": reply.latency_ms,
+                    "error": reply.error,
+                    "tries": reply.tries,
+                })
+                if ask:
+                    await ask_once_more(adapter)
+            finally:
+                if ask:
+                    calm.set()
 
         async with counted(repo, app, adapter_factory) as adapter:
+            claim = adapter.before_request
+
+            async def unless_down() -> None:
+                if asyncio.current_task() in prober:
+                    await claim()
+                    return
+                await calm.wait()
+                if down:
+                    raise NotSent(down[0])
+                await claim()
+                await calm.wait()  # found out while this one waited for its turn?
+                if down:
+                    raise NotSent(down[0])
+
+            adapter.before_request = unless_down
             outcomes = await asyncio.gather(
                 *(attempt(adapter, case, i) for case, i in _missing(run, cases, stored)),
                 return_exceptions=True,

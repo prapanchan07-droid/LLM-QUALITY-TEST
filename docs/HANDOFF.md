@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-30 22:00, Claude Code, denials and `<h1>` (T72)
+Done: a denied amount fails only when the "no" is about the amount itself (rule version 9), so "It does not expire before 20 days. Refunds take 5 days." passes and "It does not last 20 days, it lasts 120 days." still fails. An HTML `<h1>` in a seed file is a heading, not a fact.
+Not done / known issues: a wrong reply that denies the amount with an unusual verb is now only marked "needs review". Saved runs need **Evaluate** again (AI scores carry over from versions 6 to 8).
+Next agent must know: the words allowed between "no" and the amount are `_DIRECT` in `app/judge/negation.py`.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m pytest tests/test_rules.py tests/test_saved_verdicts.py`.
+## 2026-12-30 23:00, Claude Code, stop a run when the chatbot is dead (T73)
+Done: a run stops after 10 attempts in a row without an answer on 4 or more questions, says why in `error` (it starts with `stopped early:`), and can be continued. Details under `POST /runs/{id}/continue` in `docs/API.md`.
+Not done / known issues: only runs stop early; making a suite against a dead chatbot and the held-out check behave as before (a held-out check that stops is shown as failed). Tried with a fake chatbot only. No migration.
+Next agent must know: `app/core/dead.py`. `Adapter.ask_ahead` sends one question without waiting behind the others.
+Requests to other agent (Antigravity): the Runs screen should show `error` of a failed run next to the Continue button, if it does not already.
+How to run / test: `cd backend && python -m pytest tests/test_dead_app.py`.
 ## 2026-12-30 23:30, Claude Code, archived apps (T74)
 Done: an archived app now refuses `POST /runs/{id}/continue` and everything that makes a test set (generate, agent pack, conversation pack, import), with `409` and the reason. New runs were refused already. The command line scripts refuse too.
 Not done / known issues: an archived app can still be asked by the connection test and the profile draft. No migration.

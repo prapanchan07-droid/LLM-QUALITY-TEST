@@ -247,6 +247,7 @@ def test_html_tags_are_not_read_as_facts():
 def test_html_headings_are_headings_not_facts():
     seed = parse_seed(
         "<html><body>\n"
+        "<H1 id=top>Our shop since 1999</H1>\n"
         "<h2 class='t'>Delivery in <b>2024</b></h2><p>Delivery takes 5 days.</p>\n"
         "<H3>\n  Plan 2\n</H3><p>The plan costs 40 dollars.</p>\n"
         "<h4>FAQ</h4><h5>More</h5><h6>Even more</h6>\n"
