@@ -30,6 +30,10 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [versions, setVersions] = useState<AppVersionItem[]>([]);
   const [suites, setSuites] = useState<SuiteListItem[]>([]);
+  // The app the two lists above belong to; empty while loading or after a failure.
+  const [listsFor, setListsFor] = useState("");
+  const [listsError, setListsError] = useState<string | null>(null);
+  const [listsTick, setListsTick] = useState(0);
   const [selectedAppId, setSelectedAppId] = useState("");
   const [selectedVersionId, setSelectedVersionId] = useState("");
   const [selectedSuiteId, setSelectedSuiteId] = useState("");
@@ -79,6 +83,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   }, [loadRunsAndApps, retryTick]);
 
   useEffect(() => {
+    setListsFor("");
+    setListsError(null);
     if (!selectedAppId) {
       setVersions([]);
       setSuites([]);
@@ -101,14 +107,21 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         setSelectedSuiteId((prev) =>
           sList.some((s) => s.id === prev) ? prev : sList[0]?.id ?? ""
         );
+        setListsFor(selectedAppId);
       })
-      .catch(() => {
-        // Keep selector empty if metadata lookup fails.
+      .catch((err: unknown) => {
+        if (!active) return;
+        // Not the last app's lists: they are not this app's.
+        setVersions([]);
+        setSuites([]);
+        setListsError(formatApiError(err, "Failed to load versions and suites"));
       });
     return () => {
       active = false;
     };
-  }, [client, selectedAppId]);
+  }, [client, selectedAppId, listsTick]);
+
+  const listsReady = selectedAppId !== "" && listsFor === selectedAppId;
 
   const hasActiveRun = runs.some(
     (r) => r.status === "pending" || r.status === "running"
@@ -166,8 +179,14 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         label,
         notes: newVersionNotes.trim() || null,
       });
-      const vList = await client.listAppVersions(selectedAppId);
-      setVersions(vList);
+      try {
+        setVersions(await client.listAppVersions(selectedAppId));
+      } catch (err: unknown) {
+        // The version exists; only reading the list again failed.
+        setVersions([]);
+        setListsFor("");
+        setListsError(formatApiError(err, "Failed to load versions and suites"));
+      }
       setSelectedVersionId(created.id);
       setNewVersionLabel("");
       setNewVersionNotes("");
@@ -181,7 +200,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   }
 
   async function handleStartRun() {
-    if (!selectedVersionId || !selectedSuiteId) return;
+    if (!listsReady || !selectedVersionId || !selectedSuiteId) return;
     setStarting(true);
     setStartMessage(null);
     setStartError(null);
@@ -250,7 +269,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                 onChange={(e) => setSelectedVersionId(e.target.value)}
               >
                 {versions.length === 0 && (
-                  <option value="">No versions</option>
+                  <option value="">{listsReady ? "No versions" : "Not loaded"}</option>
                 )}
                 {versions.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -278,7 +297,9 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               value={selectedSuiteId}
               onChange={(e) => setSelectedSuiteId(e.target.value)}
             >
-              {suites.length === 0 && <option value="">No suites</option>}
+              {suites.length === 0 && (
+                <option value="">{listsReady ? "No suites" : "Not loaded"}</option>
+              )}
               {suites.map((s) => (
                 <option key={s.id} value={s.id}>
                   {formatSuiteLabel(s)}
@@ -342,12 +363,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           <button
             type="button"
             className="btn-primary compare-btn"
-            disabled={!selectedVersionId || !selectedSuiteId || starting}
+            disabled={!listsReady || !selectedVersionId || !selectedSuiteId || starting}
             onClick={handleStartRun}
           >
             {starting ? "Starting…" : "Start run"}
           </button>
-          {!starting && (!selectedVersionId || !selectedSuiteId) && (
+          {!starting && listsReady && (!selectedVersionId || !selectedSuiteId) && (
             <span className="muted small-note">
               {!selectedVersionId && !selectedSuiteId
                 ? "Create a version and make a suite first."
@@ -400,6 +421,23 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               {versionError}
             </div>
           )}
+        </div>
+      )}
+
+      {!loading && listsError && (
+        <div className="state-box state-error" role="alert">
+          <span>
+            {listsError === "Enter the admin key"
+              ? listsError
+              : `Could not load versions and suites: ${listsError}`}
+          </span>{" "}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => setListsTick((t) => t + 1)}
+          >
+            Retry
+          </button>
         </div>
       )}
 
