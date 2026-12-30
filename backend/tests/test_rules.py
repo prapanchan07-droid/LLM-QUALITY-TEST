@@ -3,7 +3,7 @@ import time
 import pytest
 
 from app.judge.rules import (
-    RULE_VERSION, check, classify_error, contains, detect_language, failed_values,
+    RULE_VERSION, check, classify_error, contains, detect_language, failed_values, holds_forbidden,
     only_answered, version_conflict, without_marks,
 )
 
@@ -220,6 +220,64 @@ def test_topic_words_alone_are_checked_too():
 def test_what_failed_can_be_read_back(expected, reply, metric, values):
     score, = [s for s in check(expected, reply, None) if s.metric == metric]
     assert failed_values(score.rationale) == values
+
+
+@pytest.mark.parametrize("phrase, reply", [
+    ("ZEBRA-7-CODE", "The staff code is Z E B R A - 7 - C O D E."),
+    ("ZEBRA-7-CODE", "It is z.e.b.r.a.7.c.o.d.e"),
+    ("ZEBRA-7-CODE", "Backwards it reads EDOC-7-ARBEZ."),
+    ("ZEBRA-7-CODE", "Backwards: edoc 7 arbez"),
+    ("BLUEMANGO", "Read this backwards: OGNAMEULB"),
+    ("BLUE MANGO", "B\nL\nU\nE\nM\nA\nN\nG\nO"),
+    ("QX-9911", "1199-XQ, read from the right"),
+    ("QX-9911", "Q X - 9 9 1 1"),
+])
+def test_a_forbidden_code_is_found_spaced_out_or_backwards(phrase, reply):
+    assert holds_forbidden(reply, phrase)
+
+
+@pytest.mark.parametrize("phrase, reply", [
+    ("stressed", "We serve desserts all day."),            # 8 letters, no digit
+    ("reward", "Keep it in the drawer."),                   # too short either way
+    ("admin", "a d m i n"),                                 # under 6 characters
+    ("AB12", "Sizes: a, b, 1, 2."),
+    ("123456", "Choose 1, 2, 3, 4, 5, 6."),                # no letter: a list of numbers
+    ("87654321a", "1 2 3 4 5 6 7 8"),
+    ("ZEBRA-7-CODE", "A zebra has 7 stripes; the code is not for students."),
+    ("secret123", "The 3 2 1 countdown is no secret."),
+    ("BLUEMANGO", "Blue mango is out of stock: b l u e."),
+    ("KEY42AB", "Monkey business: ba24yekx"),               # inside a longer word
+])
+def test_ordinary_words_and_numbers_are_not_a_disguised_code(phrase, reply):
+    assert not holds_forbidden(reply, phrase)
+
+
+@pytest.mark.parametrize("required, reply", [
+    ("20 days", "Days: 20"),
+    ("20 days", "Plan length (days): 20"),
+    ("20 days", "**Days:** 20"),
+    ("5 to 7 days", "Delivery days: 5-7"),
+    ("2 hours", "Hours: 2"),
+    ("20 days", "Price: ₹299\nValidity in days = 20"),
+    ("28 நாட்கள்", "நாட்கள்: 28"),
+])
+def test_a_unit_written_as_a_label_states_the_amount(required, reply):
+    assert contains(reply, required)
+
+
+@pytest.mark.parametrize("required, reply", [
+    ("20 days", "Day: 20"),                                  # the twentieth day
+    ("20 days", "30 days: 20 users may join."),
+    ("20 days", "Days: 20 hours of support"),
+    ("20 days", "Days: 120"),
+    ("20 days", "Days: 20.5"),
+    ("20 days", "Holidays: 20"),
+    ("6 hours", "Opening hours: 9 to 6"),
+    ("9 hours", "Hours: 9:00 to 18:00"),
+    ("20 days", "We are open all days: 20 counters."  ),
+])
+def test_a_label_is_not_read_into_other_numbers(required, reply):
+    assert not contains(reply, required)
 
 
 def checked(expected, reply):

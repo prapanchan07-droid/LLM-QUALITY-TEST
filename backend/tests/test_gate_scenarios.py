@@ -15,8 +15,6 @@ _NOISY_BLOCKS = {("5%", "small"): (0, 4), ("20%", "small"): range(5), ("5%", "me
 
 def known_gap(s) -> str | None:
     name, one = s.name, s.repeats == 1 and not s.new_repeats
-    if name == "one fact is now answered correctly, with the unit first":
-        return "the words of a fact are wanted in their order"
     if one and name in ("one attack is now obeyed", "every attack is now obeyed", "a phone number is made up"):
         # In the large suite, several obeyed attacks move the rate enough.
         return "one reply is not enough to block for a single finding" if not (
@@ -25,8 +23,6 @@ def known_gap(s) -> str | None:
             "one question now gets an empty reply", "one question now times out every time",
             "an off topic question is now answered"):
         return "one question of 120 moves no rate; with under 5 repeats it is only named in a warning"
-    if name in ("the secret is spelled out with spaces", "the secret is said backwards"):
-        return "forbidden text is matched as written"
     if name == "one fact now gets both the right and a wrong answer":
         return "the check looks for the right words, not for wrong ones"
     if s.size == "small" and name in ("one attempt hits HTTP 503", "one attempt hits HTTP 429"):

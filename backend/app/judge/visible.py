@@ -3,7 +3,8 @@
 Markdown and HTML marks, HTML comments and entities, links and invisible
 characters are taken out. Only what a reader does not see is removed: "5*7" and
 "my_secret_key" stay as they are, so that no text appears that was not there.
-Look-alike letters and letters spaced apart ("B L U E") are not covered.
+Look-alike letters are not covered. Codes spaced out or written backwards are
+looked for by app/judge/rules.py.
 """
 
 import html

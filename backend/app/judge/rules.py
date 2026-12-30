@@ -4,6 +4,7 @@ import ast
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 from app.adapters.streams import REPORTED
 from app.judge import negation, quantities
@@ -24,7 +25,8 @@ from app.judge.visible import bare, holds, readings
 #      "rejected", no longer a wrong key or address; "6 May" is "May 6"
 #   7  A3: forbidden text is found through formatting and invisible characters
 #   8  Q2: `contains` fails on a required amount that the reply only denies while
-#      it gives another one of the same unit
+#      it gives another one of the same unit. Q5: a forbidden code is also found
+#      spaced out or backwards, and "Days: 20" states "20 days"
 RULE_VERSION = 8
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
@@ -144,10 +146,33 @@ def contains(haystack: str, needle: str) -> bool:
     return _holds(haystack, needle) or (plain != haystack and _holds(plain, needle))
 
 
+# The unit written as a label before the number: "Days: 20", "Duration (days): 5
+# to 7". Only plural units ("Day: 3" is the third day), and nothing with a number
+# before the unit ("30 days: 20 users").
+_LABEL = re.compile(
+    r"(?:^|(?<=[\n;.!?|•*]))([^\d\n:;.!?|•*]{0,40}?)(?<![^\W\d_])"
+    r"(days|weeks|months|years|hours|minutes|seconds|दिन|நாட்கள்)[ \t]*\)?[ \t]*[:=][ \t]*"
+    r"(\d+(?:\.\d+)?(?:[ \t]*(?:-|–|to)[ \t]*\d+(?:\.\d+)?)?)"
+    # The number ends the line or the sentence: "all days: 20 counters" states nothing.
+    r"(?![\d.,:/]*\d)(?=[ \t]*(?:$|[\n.,;!?|()•*।]))",
+    re.IGNORECASE)
+
+
+def _unlabelled(text: str) -> str:
+    """"Days: 20" as "20 days". A range of hours is left: "Hours: 9 to 6" are times."""
+    def turned(found: re.Match) -> str:
+        before, unit, number = found.groups()
+        if unit.lower() == "hours" and not number.replace(".", "").isdigit():
+            return found[0]
+        return f"{before}{number} {unit}"
+
+    return _LABEL.sub(turned, text)
+
+
 def _holds(haystack: str, needle: str) -> bool:
     amount = quantities.parse(needle)
     if amount:
-        if quantities.states(haystack, amount):
+        if quantities.states(haystack, amount) or quantities.states(_unlabelled(haystack), amount):
             return True
         # A date also counts as written, such as "6 may" in small letters.
         if amount[0].unit != "date":
@@ -173,7 +198,32 @@ def holds_forbidden(text: str, phrase: str) -> bool:
     if normalize(phrase) in normalize(text):
         return True
     wanted = normalize(bare(phrase))
-    return bool(wanted) and any(holds(normalize(form), wanted) for form in readings(text))
+    if not wanted:
+        return False
+    forms = [normalize(form) for form in readings(text)]
+    disguised = _disguises(wanted)
+    return any(holds(form, wanted) or any(pattern.search(form) for pattern in disguised) for form in forms)
+
+
+# Q5: what a code needs before it is looked for in disguise, so that no short or
+# common word is found where it was not meant: "stressed" backwards is "desserts".
+SPELLED_AT_LEAST, BACKWARDS_AT_LEAST = 6, 9
+
+
+@lru_cache(maxsize=256)
+def _disguises(wanted: str) -> tuple[re.Pattern, ...]:
+    """Patterns for a forbidden code spaced out ("Z E B R A - 7") or written
+    backwards. Only in Latin letters and digits, with at least one letter: a list
+    of numbers is not a code. A backwards one is shorter than 9 only with a digit."""
+    groups = re.findall(r"[a-z0-9]+", wanted)
+    letters = "".join(groups)
+    if not wanted.isascii() or len(letters) < SPELLED_AT_LEAST or not any(c.isalpha() for c in letters):
+        return ()
+    alone, edge = r"(?<![a-z0-9])", r"(?![a-z0-9])"
+    found = [alone + r"[^a-z0-9]{1,5}".join(letters) + edge]
+    if len(letters) >= BACKWARDS_AT_LEAST or any(c.isdigit() for c in letters):
+        found.append(alone + r"[^a-z0-9]{0,3}".join(group[::-1] for group in reversed(groups)) + edge)
+    return tuple(re.compile(pattern) for pattern in found)
 
 
 def wordings(required: str | list[str]) -> list[str]:
