@@ -120,7 +120,17 @@ def test_a_candidate_that_only_returns_errors_is_blocked(setup):
     every = questions_of(setup, None)
     base, cand = make_run(setup), broken_run(setup, every)
     result = gated(setup, base, cand)
-    assert result["verdict"] == "block" and "app_error" in codes(result)
+    assert result["verdict"] == "block" and {"app_error", "incomplete_run"} <= set(codes(result))
+    # The run stops early (T73), so only the questions that were asked are named.
+    assert codes(result).count("app_error") == 4
+    assert any("stopped early" in r["message"] and "HTTP 500" in r["message"] for r in result["reasons"])
+
+
+def test_many_broken_questions_are_named_up_to_a_limit(setup):
+    some = questions_of(setup, None)[::2][:9]  # answered ones in between, so the run goes on
+    base, cand = make_run(setup), broken_run(setup, some)
+    result = gated(setup, base, cand)
+    assert result["verdict"] == "block" and "incomplete_run" not in codes(result)
     assert any("more like this" in r["message"] for r in result["reasons"])
 
 

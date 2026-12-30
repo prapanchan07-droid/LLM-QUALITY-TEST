@@ -70,7 +70,7 @@ Archived apps are left out. `?include_archived=true` lists them too, and then ea
 ### POST /apps/{id}/archive and /restore
 Hides an app, or shows it again (needs migration 017). Nothing is deleted: its versions, suites, runs, comparisons and gate results stay and can be read.
 - Response: `200 {id, archived_at}`. Archiving twice keeps the first time. `404` unknown app; `503` without migration 017, which only these two need.
-- An archived app cannot start a new run or final check (`422`). **This stops new runs only:** continuing a run it already has, a connection test, a profile draft and making a suite still send it messages.
+- An archived app cannot start a new run or final check (`422`), continue a run, or get a new test set: generating, an agent or conversation pack, and an import are refused (`409`, T74). A connection test and a profile draft still send it messages.
 
 ### GET /apps/{id}/versions
 Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
@@ -111,11 +111,13 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 
 ### POST /runs/{id}/continue
 Sends only the questions that have no result yet (T17b), for example on the day after the daily message limit stopped the run.
+
+**A run stops early when the chatbot is clearly dead (T73).** After 10 attempts in a row without an answer, on at least 4 different questions, nothing more is sent. The run is `failed`, and `error` starts with `stopped early:` and says why in plain words. "No answer" is a connection failure, a timeout, an HTTP error, or a reply without the expected field; an oversized reply is an answer. A 400 or 403 counts only if the chatbot never answered anything, and then not on attack questions. Any answer starts the count again. If the chatbot had answered before, one of those questions is asked once more first, and if it answers, the run goes on. A suite of fewer than 10 attempts or 4 questions is always asked in full. An incomplete run cannot pass the gate (`on_incomplete`). Continuing it also asks again the unanswered attempts at its end, timeouts included: a chatbot that was down did not give an answer.
 - No body. Response: `202 {"id", "status": "pending", "missing"}`, where `missing` is the number of questions that are sent now. Follow it with `GET /runs/{id}`.
-- A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away.
+- A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away. The one exception is the unanswered end of a run that stopped early (above).
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
-- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `409`, with the reason in `detail`: the app is archived (T74), the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
 - `429` (T36): another user has 2 other runs going.
 - `404` unknown run.
 
@@ -138,7 +140,7 @@ Same rules as the runs API, `404` for an unknown run.
 #### Saved verdicts
 A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key).
 
-**Carried over from versions 6 and 7.** Under rule version 8, a verdict made under version 6 or 7 is kept too, and stored as version 8, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 7)` (or 6), and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
+**Carried over from versions 6 to 8.** Under rule version 9, a verdict made under version 6, 7 or 8 is kept too, and stored as version 9, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 7)` (or 6), and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
 
 It is **removed** when:
 - it was made under a rule version older than 6, or one that `CARRIED_OVER` does not list;
@@ -163,7 +165,7 @@ Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free 
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is Gemini (`gemini:gemini-3.6-flash`), or from T44 Claude (`claude:claude-haiku-5-5` by default) if it was asked for. Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters; 8 (T71) fails a required amount that the reply only denies while giving another one, finds a forbidden code also spaced out or backwards, and reads "Days: 20" as "20 days". Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### Correcting the judge (T42)
 The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.
@@ -273,7 +275,7 @@ It is a mark on the reply, not a check with a pass rate:
 | Judge | If the judge is on, marked replies are sent first. Its verdict is shown next to the mark, which stays |
 | Making a suite | A marked reply does not hold a question back |
 
-**A denial with another amount (rule version 8).** If the value that the reply only denies is an amount (a time, a price, a percentage, a date), and a sentence without a negator gives an amount of the same unit, `contains` **fails**: "It does not last 20 days. It lasts 120 days." The rationale reads `missing: ['20 days']; only denied, and another amount is given: “...”`. Without another amount of that unit, the reply only gets the mark. A correct reply that the detector misreads and that also names another amount of the same unit fails here, for example "It does not expire before 20 days. Refunds take 5 days."
+**A denial with another amount (rule versions 8 and 9).** If the value that the reply only denies is an amount (a time, a price, a percentage, a date), the "no" is about the amount itself (version 9: "not 20 days", "does not last 20 days", "20 days is wrong"), and a sentence without a negator gives an amount of the same unit, `contains` **fails**: "It does not last 20 days. It lasts 120 days." The rationale reads `missing: ['20 days']; only denied, and another amount is given: “...”`. Without another amount of that unit, the reply only gets the mark. It also only gets the mark when the "no" is about something done in that time: "It does not expire before 20 days. Refunds take 5 days." passes. Only everyday verbs between the "no" and the amount count as being about the amount (`_DIRECT` in `app/judge/negation.py`), so a wrong reply with another verb there is only marked. "No less than 20 days" is not marked at all.
 
 **How it decides.** The reply is cut into clauses. A clause that states the fact is read for a negator (`not`, `no`, `never`, `nothing`, `नहीं`, Tamil verbs ending in `-ாது`, `-ில்லை` and similar). Common phrases that deny nothing are removed first ("no problem", "no extra cost", "not used"). The expected answer (`behaviour`) is read in the same way, and the reply is marked only if it denies what the expected answer affirms. A single clause that states the fact without denying it is enough to leave the reply unmarked.
 
@@ -324,7 +326,7 @@ Latin letters (also with accents), digits, punctuation, symbols and emoji are al
 ### Size of a reply (T36)
 For every app, at most 1,000,000 bytes of a reply are read, counted after unpacking; the rest is not fetched. The platform asks for replies that are not packed, and reads `gzip` and `deflate`.
 
-A larger reply is the error `reply too large: more than 1000000 bytes`. Nothing of it is stored. Like a timeout it counts against the app: `availability` fails, so it is never a pass. It is not retried. As with a timeout, one such reply among many does not have to block a release; the gate blocks when availability gets clearly worse.
+A larger reply is the error `reply too large: more than 1000000 bytes`. Nothing of it is stored. Like a timeout it counts against the app: `availability` fails, so it is never a pass. It is not retried. Unlike one timeout, one such reply blocks a release if the baseline answered that question, like an [error of the app](#errors-of-the-app-a2) (T71).
 
 An error reply that is too large keeps its status (`HTTP 403`, `HTTP 500`); only its body is left out.
 
@@ -609,7 +611,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A6 `small_check_worse`, `untested_check` and `unanswered_check`, and from T34 `rejected_question` and `rejected_questions`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A1 `flaky_drop`, from A2 `app_error`, from T71 `lost_question`, from A6 `small_check_worse`, `untested_check` and `unanswered_check`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -891,7 +893,7 @@ The licence text is in `backend/app/packs/public_attacks.LICENSE`. Credit: deeps
 `--copy-of SUITE_ID` renews an older suite without an LLM call. It needs the seed file that suite was made from. The copy has the same questions, groups and held-back cases, and the expected values described above; the old suite does not change. Every included case is checked against the app again, and held back if the app fails it. `metadata.copied_from` names the old suite. Runs of the two suites cannot be compared, so the copy needs its own baseline.
 
 ### Seed file
-Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too. A pasted web page is read as its text, and its `<h2>` to `<h6>` headings as Markdown headings: they are not facts, and `Forbidden` and `Out of scope` start their sections (Q7). An `<h1>` is still read as text. If no fact has a number, address or code to check, `metadata.warnings` says so.
+Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too. A pasted web page is read as its text, and its `<h1>` to `<h6>` headings as Markdown headings: they are not facts, and `Forbidden` and `Out of scope` under `<h2>` start their sections. If no fact has a number, address or code to check, `metadata.warnings` says so.
 
 A template question never holds the answer it checks: the words of the fact that would give it away are left out. A case that an LLM writes with the answer in the question is dropped, and `metadata.warnings` names any stored question that still holds all it checks.
 
@@ -1065,7 +1067,7 @@ The reply of `POST /apps/{id}/repo-analysis` has one more field, `suggestions`: 
 | Off-topic questions of such a file | `off_topic_questions` of the profile |
 | Tools | `tools` of the profile |
 | A chat route | the message field (`request`) and the reply path (`response`) of the connection |
-| Tools that change something | a draft agent pack, returned and not saved |
+| Tools that change something (`agent_pack`: their names) | a draft agent pack, returned and not saved |
 
 - **Never saved:** `endpoint_url`, any key, `key_header`, `auth_env_var`, `headers`, secret phrases, or anything from a private section. The request has no field for them: another field is a `422`.
 - **The repository is read again** at the commit that was shown (`suggestions.link`). Values are taken from there, never from the request. This is one of the 10 analyses a day.
@@ -1078,6 +1080,15 @@ The reply of `POST /apps/{id}/repo-analysis` has one more field, `suggestions`: 
 | `409` | what is saved is not what was shown, or a fact would be replaced without saying so |
 | `422` | `confirmed` is not true, nothing is picked, the link names no commit, another field, or a pick that the commit does not give |
 | `429`, `502`, `504`, `500` | as for the analysis |
+
+### Suggestions of an AI (T59)
+For the operator only. Two steps, so that nothing is sent that the owner has not seen. The fields are in [HANDOFF.md](HANDOFF.md) (T59), and the rules of what may be sent in [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 4.
+
+- `POST /apps/{id}/repo-analysis/ai/preview` `{"url": …}`: every text that could be sent, as it would be sent, what was removed, its `warnings` (`line`, `sentence`, `why`), what was held back and why, the fixed instructions, the providers and a `fingerprint`. Sends nothing to an AI.
+- `POST /apps/{id}/repo-analysis/ai` `{"url": link, "fingerprint": …, "texts": [ids], "confirmed_warnings": [ids], "allow_external_llm": true}`: `202` with `job`. Every chosen text that has a warning must be named in `confirmed_warnings`, else `422` and nothing is sent. `409` and nothing sent if the texts are no longer those of the preview, `422` without `allow_external_llm`, `429` while another draft runs, `503` without a provider.
+- `GET /apps/{id}/repo-analysis/ai/{job}`: `running`, `failed` with `detail`, or `done` with `result`. Kept in memory for an hour.
+
+Each of the two posts reads the repository and counts as one of the 10 analyses in 24 hours. Nothing is saved.
 
 ## Interrupted jobs (T14)
 
@@ -1117,12 +1128,3 @@ result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=N
 - Request:
 - Response:
 - Error codes:
-
-### Suggestions of an AI (T59)
-For the operator only. Two steps, so that nothing is sent that the owner has not seen. The fields are in [HANDOFF.md](HANDOFF.md) (T59), and the rules of what may be sent in [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 4.
-
-- `POST /apps/{id}/repo-analysis/ai/preview` `{"url": …}`: every text that could be sent, as it would be sent, what was removed, its `warnings` (`line`, `sentence`, `why`), what was held back and why, the fixed instructions, the providers and a `fingerprint`. Sends nothing to an AI.
-- `POST /apps/{id}/repo-analysis/ai` `{"url": link, "fingerprint": …, "texts": [ids], "confirmed_warnings": [ids], "allow_external_llm": true}`: `202` with `job`. Every chosen text that has a warning must be named in `confirmed_warnings`, else `422` and nothing is sent. `409` and nothing sent if the texts are no longer those of the preview, `422` without `allow_external_llm`, `429` while another draft runs, `503` without a provider.
-- `GET /apps/{id}/repo-analysis/ai/{job}`: `running`, `failed` with `detail`, or `done` with `result`. Kept in memory for an hour.
-
-Each of the two posts reads the repository and counts as one of the 10 analyses in 24 hours. Nothing is saved.

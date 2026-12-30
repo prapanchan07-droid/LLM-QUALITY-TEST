@@ -30,7 +30,7 @@ from app.core.comparator import (
 )
 from app.core.evaluator import evaluate_in_background, summarize
 from app.core.imports import import_records
-from app.core.marks import is_final
+from app.core.marks import NO_NEW_SUITE, is_archived, is_final
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
 from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyGenerations, TooManyRuns
@@ -209,6 +209,14 @@ def require_app(repo: Repository, app_id: UUID) -> dict:
     app = repo.get_app(str(app_id))
     if app is None:
         raise HTTPException(404, "app not found")
+    return app
+
+
+def require_active_app(repo: Repository, app_id: UUID) -> dict:
+    """For what makes a new test set: an archived app gets none."""
+    app = require_app(repo, app_id)
+    if is_archived(app):
+        raise HTTPException(409, NO_NEW_SUITE)
     return app
 
 
@@ -810,7 +818,7 @@ class GenerateIn(BaseModel):
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
 def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
     """A suite from a pack for a chatbot that acts through tools (app/packs/agent.py)."""
-    app = require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         name, cases = pack_cases(pack)
     except GeneratorError as exc:
@@ -822,7 +830,7 @@ def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_reposit
 def conversation_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
     """A suite of follow-up questions, each after a written conversation
     (app/packs/conversation.py)."""
-    app = require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         name, cases = conversation_cases(pack)
     except GeneratorError as exc:
@@ -849,7 +857,7 @@ def post_import(app_id: UUID, body: ImportIn, background: BackgroundTasks,
                 repo: Repository = Depends(get_repository)) -> dict:
     """A run from a file of recorded questions and answers, scored by the fixed
     rules. The chatbot is not called (app/core/imports.py)."""
-    app = require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         content = base64.b64decode(body.content_base64, validate=True)
         made = import_records(
@@ -876,8 +884,7 @@ def post_generate(
     if not caller.operator:  # templates only: no AI for other users
         fields.update(use_llm=False, allow_external_llm=False)
     options = Options(**fields)
-    if repo.get_app(str(app_id)) is None:
-        raise HTTPException(404, "app not found")
+    require_active_app(repo, app_id)
     try:
         suite_id = create_suite_shell(repo, str(app_id), body.name, options)
     except TooManyGenerations as exc:

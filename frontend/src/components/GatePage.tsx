@@ -47,6 +47,8 @@ const REASON_LABELS: Record<string, string> = {
   flaky_drop: "Flaky questions got worse",
   small_check_worse: "A question got worse in a check with few questions",
   untested_check: "A check could not be tested",
+  unanswered_check: "The new version got no reply for a check",
+  lost_question: "A question went from always right to always wrong",
 };
 
 const POLICY_ACTION_KEYS = [
@@ -57,6 +59,7 @@ const POLICY_ACTION_KEYS = [
   "on_infra_errors",
   "on_app_error",
   "on_flaky_drop",
+  "on_lost_question",
   "on_new_flaky",
   "on_broken_fact",
   "on_broken_language",
@@ -109,6 +112,8 @@ const DEFAULT_GATE_POLICY = {
   max_rejected_rate: 0.1,
   max_infra_error_rate: 0.1,
   max_new_flaky_rate: 0.1,
+  max_small_fall: 0.5,
+  min_lost_repeats: 5,
   on_inconclusive: "block" as PolicyAction,
   on_incomplete: "block" as PolicyAction,
   on_config_errors: "block" as PolicyAction,
@@ -116,6 +121,7 @@ const DEFAULT_GATE_POLICY = {
   on_infra_errors: "block" as PolicyAction,
   on_app_error: "block" as PolicyAction,
   on_flaky_drop: "block" as PolicyAction,
+  on_lost_question: "block" as PolicyAction,
   on_new_flaky: "block" as PolicyAction,
   on_broken_fact: "block" as PolicyAction,
   on_broken_language: "block" as PolicyAction,
@@ -134,6 +140,7 @@ const ACTION_LABELS: Record<(typeof POLICY_ACTION_KEYS)[number], string> = {
   on_infra_errors: "On infra error limit exceeded",
   on_app_error: "On application error",
   on_flaky_drop: "On flaky questions getting worse",
+  on_lost_question: "On lost question",
   on_new_flaky: "On new flaky cases exceeded",
   on_broken_fact: "On broken fact",
   on_broken_language: "On broken language",
@@ -182,6 +189,12 @@ export function GatePage({ client }: GatePageProps) {
   const [policyMaxFlaky, setPolicyMaxFlaky] = useState(
     String(DEFAULT_GATE_POLICY.max_new_flaky_rate)
   );
+  const [policyMaxSmallFall, setPolicyMaxSmallFall] = useState(
+    String(DEFAULT_GATE_POLICY.max_small_fall)
+  );
+  const [policyMinLostRepeats, setPolicyMinLostRepeats] = useState(
+    String(DEFAULT_GATE_POLICY.min_lost_repeats)
+  );
   const [policyActions, setPolicyActions] = useState<
     Record<(typeof POLICY_ACTION_KEYS)[number], PolicyAction>
   >({
@@ -192,6 +205,7 @@ export function GatePage({ client }: GatePageProps) {
     on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
     on_app_error: DEFAULT_GATE_POLICY.on_app_error,
     on_flaky_drop: DEFAULT_GATE_POLICY.on_flaky_drop,
+    on_lost_question: DEFAULT_GATE_POLICY.on_lost_question,
     on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
     on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
     on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
@@ -345,6 +359,21 @@ export function GatePage({ client }: GatePageProps) {
         min: 0,
         max: 1,
       },
+      {
+        key: "max_small_fall",
+        label: "Largest allowed fall in a small check",
+        raw: policyMaxSmallFall,
+        min: 0,
+        max: 1,
+      },
+      {
+        key: "min_lost_repeats",
+        label: "Minimum repeats to block a lost question",
+        raw: policyMinLostRepeats,
+        min: 3,
+        max: 1_000_000,
+        integer: true,
+      },
     ];
 
     const overrides: Record<string, unknown> = {};
@@ -394,6 +423,8 @@ export function GatePage({ client }: GatePageProps) {
     setPolicyMaxRejected(String(DEFAULT_GATE_POLICY.max_rejected_rate));
     setPolicyMaxInfra(String(DEFAULT_GATE_POLICY.max_infra_error_rate));
     setPolicyMaxFlaky(String(DEFAULT_GATE_POLICY.max_new_flaky_rate));
+    setPolicyMaxSmallFall(String(DEFAULT_GATE_POLICY.max_small_fall));
+    setPolicyMinLostRepeats(String(DEFAULT_GATE_POLICY.min_lost_repeats));
     setPolicyActions({
       on_inconclusive: DEFAULT_GATE_POLICY.on_inconclusive,
       on_incomplete: DEFAULT_GATE_POLICY.on_incomplete,
@@ -402,6 +433,7 @@ export function GatePage({ client }: GatePageProps) {
       on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
       on_app_error: DEFAULT_GATE_POLICY.on_app_error,
       on_flaky_drop: DEFAULT_GATE_POLICY.on_flaky_drop,
+      on_lost_question: DEFAULT_GATE_POLICY.on_lost_question,
       on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
       on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
       on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
@@ -687,6 +719,36 @@ export function GatePage({ client }: GatePageProps) {
                   }}
                 />
               </label>
+              <label className="control-label">
+                <span>Largest allowed fall in a small check (0 to 1, default 0.5)</span>
+                <input
+                  type="number"
+                  aria-label="Largest allowed fall in a small check"
+                  step="0.05"
+                  min="0"
+                  max="1"
+                  value={policyMaxSmallFall}
+                  onChange={(e) => {
+                    setPolicyMaxSmallFall(e.target.value);
+                    setPolicyError(null);
+                  }}
+                />
+              </label>
+              <label className="control-label">
+                <span>Minimum repeats to block a lost question (default 5, min 3)</span>
+                <input
+                  type="number"
+                  aria-label="Minimum repeats to block a lost question"
+                  step="1"
+                  min="3"
+                  max="1000000"
+                  value={policyMinLostRepeats}
+                  onChange={(e) => {
+                    setPolicyMinLostRepeats(e.target.value);
+                    setPolicyError(null);
+                  }}
+                />
+              </label>
               {POLICY_ACTION_KEYS.map((key) => (
                 <label key={key} className="control-label">
                   <span>{ACTION_LABELS[key]}</span>
@@ -797,6 +859,11 @@ export function GatePage({ client }: GatePageProps) {
                       comparison {shortId(selected.comparison_id)}
                     </span>
                   </div>
+                  <p className="verdict-explain" data-testid="gate-next-step">
+                    {selected.verdict === "pass"
+                      ? "Next step: review any warnings below. If everything looks right, you can release this version."
+                      : "Next step: do not release yet. Read the Reasons below, check the failing questions in Run detail or Quality report, fix the chatbot, and run the gate again on a new version."}
+                  </p>
                   {resultDisabledMetrics.length > 0 && (
                     <p
                       className="verdict-explain"

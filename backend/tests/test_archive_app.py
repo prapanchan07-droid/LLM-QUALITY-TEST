@@ -1,12 +1,19 @@
 """Tests for archiving and restoring apps (migration 017)."""
 
+import pytest
 from fastapi.testclient import TestClient
 from psycopg.errors import UndefinedColumn
 
 from app.api.auth import Caller, current_caller
 from app.api.routes import ARCHIVE_MIGRATION, get_repository
+from app.core.imports import import_records
+from app.core.marks import NO_CONTINUE, NO_NEW_SUITE
 from app.core.repository import PostgresRepository
+from app.core.runner import continue_run, create_run
+from app.generator.build import Options, create_suite_shell
+from app.generator.seed import GeneratorError
 from app.main import app
+from app.packs.records import Record
 from fake_repo import FakeRepository
 
 
@@ -70,6 +77,57 @@ def test_archive_hides_app_blocks_new_runs_keeps_old_data_and_restores():
         assert len(client.get("/apps").json()) == 1
         r2 = client.post("/runs", json={"app_version_id": version_id, "suite_id": suite_id})
         assert r2.status_code == 202
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("path, body", [
+    ("generate-suite", {"seed_text": "## Facts\nQ: How long?\nA: 30 days.", "use_llm": False}),
+    ("agent-suite", {}),
+    ("conversation-suite", {}),
+    ("imports", {"filename": "r.jsonl", "content_base64": "", "version_label": "v", "suite_name": "s"}),
+])
+def test_an_archived_app_takes_no_new_test_set(path, body):
+    repo = FakeRepository()
+    app_id, _, _ = _setup_app(repo)
+    repo.set_app_archived(app_id, True)
+    client = _client(repo)
+    try:
+        refused = client.post(f"/apps/{app_id}/{path}", json=body)
+        assert (refused.status_code, refused.json()["detail"]) == (409, NO_NEW_SUITE)
+        assert len(repo.list_suites(app_id)) == 1 and not repo.runs
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_the_same_functions_refuse_from_the_command_line():
+    repo = FakeRepository()
+    app_id, _, _ = _setup_app(repo)
+    repo.set_app_archived(app_id, True)
+    record = Record(question="Hi", reply="Hello")
+
+    with pytest.raises(GeneratorError, match="archived"):
+        create_suite_shell(repo, app_id, "s", Options(seed_text="## Facts\nQ: How long?\nA: 30 days.", use_llm=False))
+    with pytest.raises(GeneratorError, match="archived"):
+        import_records(repo, repo.get_app(app_id), [record], "r.jsonl", "v", suite_name="s")
+    assert len(repo.list_suites(app_id)) == 1 and not repo.runs
+
+
+def test_a_run_of_an_archived_app_cannot_be_continued():
+    repo = FakeRepository()
+    app_id, version_id, suite_id = _setup_app(repo)
+    run_id = create_run(repo, version_id, suite_id)
+    repo.set_run_status(run_id, "running")
+    repo.set_run_status(run_id, "failed", "interrupted")
+    repo.set_app_archived(app_id, True)
+    client = _client(repo)
+    try:
+        refused = client.post(f"/runs/{run_id}/continue")
+        assert (refused.status_code, refused.json()["detail"]) == (409, NO_CONTINUE)
+        assert repo.get_run(run_id)["status"] == "failed"
+
+        repo.set_app_archived(app_id, False)
+        assert continue_run(repo, repo.get_run(run_id)) == 1  # nothing is sent: it is only made pending
     finally:
         app.dependency_overrides.clear()
 

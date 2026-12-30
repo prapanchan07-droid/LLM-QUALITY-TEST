@@ -25,7 +25,7 @@ from app.core.allowance import counted
 from app.core.comparator import MIN_CASES, MIN_GROUPS
 from app.core.jobs import working_on
 from app.core.llm_client import LLMClient, get_client
-from app.core.marks import HELD_OUT, is_held_out
+from app.core.marks import HELD_OUT, NO_NEW_SUITE, is_archived, is_held_out
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
@@ -312,6 +312,8 @@ def create_suite_shell(repo: Repository, app_id: str, name: str | None, options:
     app = repo.get_app(app_id)
     if app is None:
         raise GeneratorError("app not found")
+    if is_archived(app):
+        raise GeneratorError(NO_NEW_SUITE)
     if options.seed_text is None and not options.allow_external_llm and not repo.list_facts(app_id):
         raise GeneratorError(NO_FACTS)
     cap = ({**suite_cap(app), "max_generating": MAX_ACTIVE_GENERATIONS} if restricted(app) else {})

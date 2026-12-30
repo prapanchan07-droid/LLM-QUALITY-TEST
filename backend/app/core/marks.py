@@ -10,6 +10,14 @@ FINAL_CHECK = "final_check"  # in runs.config: {"baseline": run id or None, "pol
 IMPORTED = "imported"  # in runs.config: the name of the file the replies came from (T49)
 
 
+NO_NEW_SUITE = "this app is archived and takes no new test sets; restore it first"
+NO_CONTINUE = "this app is archived, so its runs cannot be continued; restore it first"
+
+
+def is_archived(app: dict) -> bool:
+    return app.get("archived_at") is not None
+
+
 def is_held_out(case: dict) -> bool:
     return bool((case.get("expected") or {}).get(HELD_OUT))
 
