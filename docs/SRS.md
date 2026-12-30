@@ -43,15 +43,18 @@ This document says what was asked for. It is not a description of the program: t
 
 | ID | Change since 25 December |
 |---|---|
+| FR-2 | A public GitHub repository can be read, without running it, for its system prompt, model settings and tools; the owner picks what to take over ([REPO_ANALYSIS.md](REPO_ANALYSIS.md)) |
 | FR-6, NFR-9 | Histories of several turns and streamed replies can be tested. There is still no format or citation check |
 | FR-8, FR-29, NFR-3 | The judge's faithfulness verdict was checked against public human labels: test kappa 0.62 for Gemini and Claude Haiku 5.5 ([numbers](JUDGE_CALIBRATION.md)). Correctness verdicts are not checked and never block |
 | FR-11 | A small fixed set of public English prompt-injection messages was added |
-| FR-13 | The gate also blocks on app errors, on flaky questions that got worse and on checks that could not be tested |
+| FR-13 | The gate also blocks on app errors and oversized replies, on flaky questions that got worse, on checks that could not be tested, and, with 5 repeats, on one question that went from always right to always wrong |
 | FR-15 | The owner can mark a judge verdict as wrong; the marks do not yet change a gold set or a decision |
 | FR-21 | Recorded answers can be imported and scored |
 | FR-24 | Claude can be chosen as a paid second judge, off by default |
-| NFR-2 | A release check needs 3 repeats for the single-failure rules; 1 repeat is still accepted |
+| NFR-2 | A run asks each question 3 times unless told otherwise. A release check needs 3 repeats for the single-failure rules; 1 repeat is still accepted |
+| NFR-4 | The paid Claude judge has a spending cap over all runs. There is still no cap in money for one run |
 | NFR-5 | A run of 2000 questions with 5 repeats, stored and evaluated on a temporary database with a stand-in chatbot, took under a minute of platform time. A real chatbot sets the real time |
+| FR-31 | E-mail addresses, web addresses and phone numbers that a reply makes up are flagged by fixed rules |
 | NFR-7 | Also: optional sign-in with separate data per user, chatbot keys stored encrypted, a security self-review ([SECURITY_REVIEW.md](SECURITY_REVIEW.md)) |
 
 **Not tested:** sign-in against a real Supabase project, the GitHub Action against an API outside its own runner, AI suggestions from a repository with a real AI, more than one real chatbot, voice (not built), and load from several users at once.

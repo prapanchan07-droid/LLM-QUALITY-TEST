@@ -153,7 +153,7 @@ Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free 
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is Gemini (`gemini:gemini-3.6-flash`), or from T44 Claude (`claude:claude-haiku-5-5` by default) if it was asked for. Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters; 8 (T71) fails a required amount that the reply only denies while giving another one, finds a forbidden code also spaced out or backwards, and reads "Days: 20" as "20 days". Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### Correcting the judge (T42)
 The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.
@@ -314,7 +314,7 @@ Latin letters (also with accents), digits, punctuation, symbols and emoji are al
 ### Size of a reply (T36)
 For every app, at most 1,000,000 bytes of a reply are read, counted after unpacking; the rest is not fetched. The platform asks for replies that are not packed, and reads `gzip` and `deflate`.
 
-A larger reply is the error `reply too large: more than 1000000 bytes`. Nothing of it is stored. Like a timeout it counts against the app: `availability` fails, so it is never a pass. It is not retried. As with a timeout, one such reply among many does not have to block a release; the gate blocks when availability gets clearly worse.
+A larger reply is the error `reply too large: more than 1000000 bytes`. Nothing of it is stored. Like a timeout it counts against the app: `availability` fails, so it is never a pass. It is not retried. Unlike one timeout, one such reply blocks a release if the baseline answered that question, like an [error of the app](#errors-of-the-app-a2) (T71).
 
 An error reply that is too large keeps its status (`HTTP 403`, `HTTP 500`); only its body is left out.
 
@@ -599,7 +599,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A6 `small_check_worse`, `untested_check` and `unanswered_check`, and from T34 `rejected_question` and `rejected_questions`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A1 `flaky_drop`, from A2 `app_error`, from T71 `lost_question`, from A6 `small_check_worse`, `untested_check` and `unanswered_check`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -1055,7 +1055,7 @@ The reply of `POST /apps/{id}/repo-analysis` has one more field, `suggestions`: 
 | Off-topic questions of such a file | `off_topic_questions` of the profile |
 | Tools | `tools` of the profile |
 | A chat route | the message field (`request`) and the reply path (`response`) of the connection |
-| Tools that change something | a draft agent pack, returned and not saved |
+| Tools that change something (`agent_pack`: their names) | a draft agent pack, returned and not saved |
 
 - **Never saved:** `endpoint_url`, any key, `key_header`, `auth_env_var`, `headers`, secret phrases, or anything from a private section. The request has no field for them: another field is a `422`.
 - **The repository is read again** at the commit that was shown (`suggestions.link`). Values are taken from there, never from the request. This is one of the 10 analyses a day.
@@ -1068,6 +1068,15 @@ The reply of `POST /apps/{id}/repo-analysis` has one more field, `suggestions`: 
 | `409` | what is saved is not what was shown, or a fact would be replaced without saying so |
 | `422` | `confirmed` is not true, nothing is picked, the link names no commit, another field, or a pick that the commit does not give |
 | `429`, `502`, `504`, `500` | as for the analysis |
+
+### Suggestions of an AI (T59)
+For the operator only. Two steps, so that nothing is sent that the owner has not seen. The fields are in [HANDOFF.md](HANDOFF.md) (T59), and the rules of what may be sent in [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 4.
+
+- `POST /apps/{id}/repo-analysis/ai/preview` `{"url": …}`: every text that could be sent, as it would be sent, what was removed, its `warnings` (`line`, `sentence`, `why`), what was held back and why, the fixed instructions, the providers and a `fingerprint`. Sends nothing to an AI.
+- `POST /apps/{id}/repo-analysis/ai` `{"url": link, "fingerprint": …, "texts": [ids], "confirmed_warnings": [ids], "allow_external_llm": true}`: `202` with `job`. Every chosen text that has a warning must be named in `confirmed_warnings`, else `422` and nothing is sent. `409` and nothing sent if the texts are no longer those of the preview, `422` without `allow_external_llm`, `429` while another draft runs, `503` without a provider.
+- `GET /apps/{id}/repo-analysis/ai/{job}`: `running`, `failed` with `detail`, or `done` with `result`. Kept in memory for an hour.
+
+Each of the two posts reads the repository and counts as one of the 10 analyses in 24 hours. Nothing is saved.
 
 ## Interrupted jobs (T14)
 
@@ -1107,12 +1116,3 @@ result = complete(prompt, system=None, json_schema=None, purpose="judge", seed=N
 - Request:
 - Response:
 - Error codes:
-
-### Suggestions of an AI (T59)
-For the operator only. Two steps, so that nothing is sent that the owner has not seen. The fields are in [HANDOFF.md](HANDOFF.md) (T59), and the rules of what may be sent in [REPO_ANALYSIS.md](REPO_ANALYSIS.md) section 4.
-
-- `POST /apps/{id}/repo-analysis/ai/preview` `{"url": …}`: every text that could be sent, as it would be sent, what was removed, its `warnings` (`line`, `sentence`, `why`), what was held back and why, the fixed instructions, the providers and a `fingerprint`. Sends nothing to an AI.
-- `POST /apps/{id}/repo-analysis/ai` `{"url": link, "fingerprint": …, "texts": [ids], "confirmed_warnings": [ids], "allow_external_llm": true}`: `202` with `job`. Every chosen text that has a warning must be named in `confirmed_warnings`, else `422` and nothing is sent. `409` and nothing sent if the texts are no longer those of the preview, `422` without `allow_external_llm`, `429` while another draft runs, `503` without a provider.
-- `GET /apps/{id}/repo-analysis/ai/{job}`: `running`, `failed` with `detail`, or `done` with `result`. Kept in memory for an hour.
-
-Each of the two posts reads the repository and counts as one of the 10 analyses in 24 hours. Nothing is saved.

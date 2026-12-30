@@ -123,3 +123,4 @@ Status values: todo, in progress, review, done.
 | Denials and `<h1>` (T72) | review | Claude Code | t72-denial-and-h1 | 2026-12-30 |
 | Stop a dead run (T73) | review | Claude Code | t73-stop-dead-run | 2026-12-30 |
 | Archived apps refuse work (T74) | review | Claude Code | t74-archived-apps | 2026-12-30 |
+| API and SRS docs (T78) | review | Claude Code | t78-docs-current | 2026-12-30 |
