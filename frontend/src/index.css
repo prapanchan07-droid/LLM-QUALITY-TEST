@@ -845,7 +845,14 @@ a:focus-visible {
 .plain-kv-list {
   min-width: 0;
   overflow-wrap: anywhere;
-  word-break: break-word;
+}
+
+/* Tables and buttons must not take `anywhere` from the blocks around them: it
+   lets them shrink to a few letters, so "Status" was drawn on two lines. A table
+   too wide for the screen scrolls inside .table-wrap instead. */
+.main table,
+.main button {
+  overflow-wrap: break-word;
 }
 
 .table-wrap {
@@ -853,11 +860,6 @@ a:focus-visible {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-}
-
-.table-wrap td,
-.table-wrap th {
-  overflow-wrap: anywhere;
 }
 
 .control-label,
@@ -889,6 +891,7 @@ a:focus-visible {
 }
 
 @media (min-width: 1440px) {
+  .topbar-inner,
   .main {
     max-width: 1280px;
   }

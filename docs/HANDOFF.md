@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
+Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
+Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
+Next agent must know: do not put `overflow-wrap: anywhere` or `word-break: break-word` on anything that holds a table: they are inherited. `.main table, .main button` resets the first.
+Requests to other agent (Antigravity): none. Pull before changing `index.css`, `RunsPage.tsx` or `RepoAnalysisPage.tsx`.
+How to run / test: `cd frontend && npm test && npm run build`.
+
 ## 2026-12-30, Claude Code, saved judge verdicts (T64)
 Done: an evaluation no longer drops saved AI verdicts when the judge gives no answer (quota, provider down, no key). Every other case that removes them now says so in `evaluation_error` of the summary.
 Also: the owner chose to carry verdicts of rule version 6 over to version 7 (see DECISIONS.md), marked as such in the rationale and the note.
