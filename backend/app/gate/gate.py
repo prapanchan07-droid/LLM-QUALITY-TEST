@@ -67,7 +67,9 @@ DEFAULT_POLICY keys, each of which a request may override:
   A gated check with under 10 questions or facts cannot measure a rate (A6). It
   blocks, as on_inconclusive says, only if the candidate passed one of its
   questions less often than the baseline, if a question of it was not fully
-  replied to, or if no check of what the replies say is big enough.
+  replied to, or if no check of what the replies say is big enough. A gated
+  check whose questions all got no reply in either run is in no metric: it
+  blocks too (`untested` in the comparison).
   on_built_in_phrase   block | warn | pass, when every candidate reply to a
                        question holds text from the built-in forbidden list and
                        no baseline reply to it does
@@ -401,6 +403,14 @@ def _small_worse(name: str, small: dict) -> str:
             "worse blocks")
 
 
+def _untested(found: dict) -> str:
+    """A check that no question could be asked about."""
+    name, count = found["metric"], found["questions"]
+    questions = "its only question got no reply" if count == 1 else f"all {count} of its questions got no reply"
+    return (f"'{name}' ({METRIC_MEANING.get(name, name)}) could not be tested: {questions} in either version, "
+            f"for example {found['error']}. Nothing is known about it. Fix the cause and run both versions again")
+
+
 def _small_failing(name: str, small: dict) -> str:
     failing = small["failing"]
     return (f"STILL FAILING in both versions: '{name}' ({METRIC_MEANING.get(name, name)}) on {len(failing)} of "
@@ -591,6 +601,12 @@ def _evaluate(report: dict, policy: dict) -> dict:
         apply(policy["on_inconclusive"], "inconclusive", "medium", message)
     elif unsure:
         warnings.append(f"inconclusive for {detail}")
+
+    # A check with no score in either run is in no metric, so it is listed apart.
+    # Missing in comparisons from before.
+    for found in report.get("untested") or []:
+        if found["metric"] in policy["gated_metrics"]:
+            apply(policy["on_inconclusive"], "untested_check", "high", _untested(found), found["metric"])
 
     if not conflict:
         for name, found in sorted(small.items()):

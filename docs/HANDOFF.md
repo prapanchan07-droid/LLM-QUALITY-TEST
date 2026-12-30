@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-29 21:53, Claude Code, a check that could not be tested
+Done: the gate blocks (`untested_check`) when all questions of a gated check got no reply in both runs. New comparison field `untested` (only when there is one). See `docs/API.md`, "Checks with few questions".
+Not done / known issues: (1) if only the **new** version gets no reply to a check's questions and another check improved, the gate still passes with a warning (older than this change); (2) a generated suite has the forbidden-text check on every question, so rejected leak questions alone do not trigger this.
+Next agent must know: no other blocking rule changed.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `untested_check`: "A check could not be tested" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
 ## 2026-12-29 21:14, Claude Code, audit fix A6 (checks with few questions)
 Done: a gated check with under 10 cases or groups no longer blocks by itself. It is judged question by question: new reason code `small_check_worse`, new comparison field `small_checks` (only when a check is small), warning `STILL FAILING in both versions`. It still blocks as `inconclusive` if a question of it had an attempt without a reply, or if no check of what the replies say is big enough. The generator's warning about small checks says this. See `docs/API.md`, "Checks with few questions".
 Not done / known issues: one wrong reply of 3 on a small check blocks, also when it is chance. A check whose every question got no reply in both runs disappears from the comparison (so it was before). Tested with made data only.
