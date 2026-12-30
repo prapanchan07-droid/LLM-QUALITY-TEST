@@ -121,3 +121,4 @@ Status values: todo, in progress, review, done.
 | Runs screen load errors (T69) | done | Claude Code | t69-runs-screen (merged, PR #136) | 2026-12-30 |
 | Gate rule changes (T71) | done | Claude Code | t71-gate-rules (merged, PR #137) | 2026-12-30 |
 | Denials and `<h1>` (T72) | review | Claude Code | t72-denial-and-h1 | 2026-12-30 |
+| Stop a dead run (T73) | review | Claude Code | t73-stop-dead-run | 2026-12-30 |
