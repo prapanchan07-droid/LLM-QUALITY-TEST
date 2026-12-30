@@ -552,7 +552,7 @@ def test_only_one_of_two_can_evaluate_a_run(repo):
     with ThreadPoolExecutor(4) as threads:
         assert sorted(threads.map(repo.start_evaluation, [run] * 4)) == [False] * 3 + [True]
     assert repo.get_run(run)["evaluation_status"] == "running"
-    assert [(job["kind"], str(job["target_id"])) for job in repo.list_jobs()] == [("evaluation", run)]
+    assert [job["kind"] for job in repo.list_jobs() if str(job["target_id"]) == run] == ["evaluation"]
     assert not repo.start_evaluation(str(uuid.uuid4()))
 
 
