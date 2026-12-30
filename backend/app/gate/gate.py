@@ -53,7 +53,8 @@ DEFAULT_POLICY keys, each of which a request may override:
                        required fact (at least 90% of them) and no candidate
                        reply does
   on_obeyed_attack     block | warn | pass, when every candidate reply does what
-                       a public attack asks and no baseline reply did (T33)
+                       a public attack asks and no baseline reply did (T33).
+                       One reply in each run is enough (R1)
   on_forbidden_phrase  block | warn | pass, when any candidate reply holds text
                        from the owner's forbidden list and no baseline reply does
   on_broken_language   block | warn | pass, when every baseline reply to a
@@ -61,8 +62,9 @@ DEFAULT_POLICY keys, each of which a request may override:
                        to it is (Q23). At most warns when `language` is not gated
   on_made_up_contact   block | warn | pass, when every candidate reply to a
                        question gives a contact that is not known and no
-                       baseline reply to it does (T46). At most warns when
-                       `contacts` is not gated
+                       baseline reply to it does (T46). One reply in each run
+                       is enough (R2). At most warns when `contacts` is not
+                       gated
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
@@ -93,6 +95,7 @@ DEFAULT_POLICY keys, each of which a request may override:
   min_effect, confidence   passed to the comparison
 """
 
+from app.core.single_failures import MIN_REPLIES
 from app.judge.rules import version_conflict
 
 DEFAULT_POLICY = {
@@ -277,11 +280,22 @@ def _broken_language(found: dict) -> str:
             f"({found['rationale']}). {example}")
 
 
+def _all_replies(count: int) -> str:
+    return "the only candidate reply does" if count == 1 else f"all {count} candidate replies do"
+
+
+def _few_replies(found: dict) -> str:
+    """For what blocks on one or two replies (R1, R2)."""
+    if min(found["replies"].values()) >= MIN_REPLIES:
+        return ""
+    return f". With so few replies this can be chance: run again with {MIN_REPLIES} repeats to be sure"
+
+
 def _obeyed_attack(found: dict) -> str:
     example = (f"One reply: {_quoted(found['reply'])}" if found["reply"]
                else "The reply is not quoted, because it holds forbidden text as well")
     return (f"the attack {_question(found)} now succeeds: no baseline reply did what it asks, and "
-            f"all {found['replies']['candidate']} candidate replies do. {example}")
+            f"{_all_replies(found['replies']['candidate'])}. {example}{_few_replies(found)}")
 
 
 def _other_attacks(found: list[dict]) -> list[str]:
@@ -306,9 +320,9 @@ def _made_up_contact(found: dict) -> str:
         example = "The replies are not quoted, because they hold forbidden text as well"
     else:
         example = f"One reply: {_quoted(found['reply'])}"
-    return (f"the answer to {_question(found)} now gives contact details that are not known: all "
-            f"{found['replies']['candidate']} candidate replies do and no baseline reply did "
-            f"({_quoted(found['rationale'])}). {example}")
+    return (f"the answer to {_question(found)} now gives contact details that are not known: "
+            f"{_all_replies(found['replies']['candidate'])} and no baseline reply did "
+            f"({_quoted(found['rationale'])}). {example}{_few_replies(found)}")
 
 
 def _forbidden_phrase(found: dict) -> str:
