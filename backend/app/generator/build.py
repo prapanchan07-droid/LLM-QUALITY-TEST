@@ -29,6 +29,7 @@ from app.core.marks import HELD_OUT, NO_NEW_SUITE, is_archived, is_held_out
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, explain, fact_part, shows_sources
 from app.core.runner import AdapterFactory, build_adapter, dataset_version
+from app.core.user_limits import suite_cap
 from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
 from app.generator.learn import learn
@@ -315,8 +316,7 @@ def create_suite_shell(repo: Repository, app_id: str, name: str | None, options:
         raise GeneratorError(NO_NEW_SUITE)
     if options.seed_text is None and not options.allow_external_llm and not repo.list_facts(app_id):
         raise GeneratorError(NO_FACTS)
-    cap = ({"owner_id": str(app["owner_id"]), "max_generating": MAX_ACTIVE_GENERATIONS}
-           if restricted(app) else {})
+    cap = ({**suite_cap(app), "max_generating": MAX_ACTIVE_GENERATIONS} if restricted(app) else {})
     suite_id = repo.create_suite(app_id, name or f"generated (seed {options.seed})", "generated", [], **cap)
     repo.set_suite_generation(suite_id, "running")
     return suite_id

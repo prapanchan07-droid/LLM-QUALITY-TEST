@@ -22,6 +22,10 @@ Requests to other agent (Antigravity): hide or disable "Continue", "Generate" an
 How to run / test: `cd backend && python -m pytest tests/test_archive_app.py`.
 ## 2026-12-30, Claude Code, API and requirements docs (T78)
 Done, in one open PR (not merged): `docs/API.md` and the change table of `docs/SRS.md` now match `main` as of 79e4d78. Fixed: missing reason codes, the rule for oversized replies, rule version 8, the place of the AI suggestions section. What the other open pull requests change is described in those, not here.
+## 2026-12-30, Claude Code, limits per user and deleted users (T75)
+Done, in one open PR (not merged): a user who is not the operator has at most 10 apps, 50 test sets and 2,000 messages a day (`QE_USER_MAX_APPS`, `QE_USER_MAX_SUITES`, `QE_USER_DAILY_MESSAGES`), and a deleted or blocked Supabase user is refused within 30 seconds. No migration. Nothing changes while sign-in is off. See `docs/API.md`.
+Not done / known issues: the account check reads `auth.users`; it was tried on a local PostgreSQL with a stand-in table, not on Supabase. Running jobs of a deleted user go on. The limits are the same for every user. Versions and imported runs are not counted.
+Requests to other agent (Antigravity): `POST /apps` and the routes that make a test set can now answer `429` with a `detail` to show; any request can answer `401` "this account was deleted or blocked" (sign the user out) or `503` "your account could not be checked".
 
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.

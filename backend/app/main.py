@@ -17,7 +17,7 @@ from app.api.access import guard
 from app.api.auth import AuthMiddleware, Caller, current_caller, warn_if_open
 from app.api.routes import router
 from app.core.jobs import Watcher
-from app.core.repository import PostgresRepository
+from app.core.repository import OverLimit, PostgresRepository
 from app.db import NoAnswer, close_pool, open_pool
 
 logger = logging.getLogger(__name__)
@@ -61,6 +61,11 @@ def database_failure(request: Request, exc: Exception) -> JSONResponse:
     detail = "database timed out" if timed_out else "database unavailable"
     logger.error("%s %s: %s (%s)", request.method, request.url.path, detail, type(exc).__name__)
     return JSONResponse({"detail": detail}, status_code=503)
+
+
+@app.exception_handler(OverLimit)
+def over_limit(request: Request, exc: OverLimit) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=429)
 
 
 @app.exception_handler(RequestValidationError)

@@ -26,9 +26,21 @@ CORS allows the `Authorization` header from the dashboard's dev origins.
 - cannot name a variable of the server: `auth_env_var` gets `403`. Its key is entered with `POST /apps/{id}/key`;
 - needs a public `https` address, for `endpoint_url` and `health_url`. Every address that the server name has must be public: not this computer, a private network, a link-local or cloud-internal address. Otherwise `422` when saving. The address is checked again at every request, and the connection goes to the checked address, with the certificate checked for the name. Redirects are not followed and proxy settings of the server are not used.
 
-- takes at most 2,000 messages a day, and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as 2,000;
+- takes at most 2,000 messages a day (`QE_USER_DAILY_MESSAGES`), and so do all apps of that user together. This is also the limit of an app that names none. A higher `daily_limit` gets `422`, and a higher one that is stored counts as the limit;
 - at most 2 runs of that user may be `pending` or `running` at once, over all their apps. One more, started or continued, gets `429` and nothing is stored or changed;
 - at most 1 test suite of that user may be being made at once, over all their apps (T39). Another `generate-suite` gets `429` and no suite is stored.
+
+**How much a user may have (T75).** For a user who is not the operator:
+
+| Setting | Default | Over it |
+|---|---|---|
+| `QE_USER_MAX_APPS` | 10 apps, archived ones too | `POST /apps` gets `429` |
+| `QE_USER_MAX_SUITES` | 50 test sets, over all apps of the user | making a suite (generated, agent, conversation, import) gets `429` |
+| `QE_USER_DAILY_MESSAGES` | 2,000 messages a UTC day, over all apps | the run stops and can be continued the next day |
+
+The numbers are the same for every such user and are read from `.env` or the environment. A value that is not a whole number gives the default, with a warning in the server's log.
+
+**A deleted or blocked user (T75).** A token stays good until it runs out, so every request of a user who is not the operator is also checked against Supabase's accounts (`auth.users`). A user who was deleted, or is banned, gets `401` within 30 seconds. If that table cannot be read, such users get `503` and the server's log says why. `QE_ACCOUNT_CHECK=off` turns the check off. Work that was already started goes on to its end. `GET /me` is not checked; it holds nothing but the id in the token.
 
 The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have none of these limits.
 

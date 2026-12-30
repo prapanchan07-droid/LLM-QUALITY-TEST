@@ -20,7 +20,8 @@ from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import NO_HISTORY, changed, connection, takes_history
 from app.api.auth import Caller, current_caller
 from app.core import evaluator, final_check
-from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
+from app.core.allowance import counted, estimate, limits
+from app.core.user_limits import daily_messages, max_apps, suite_cap
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
     DEFAULT_MIN_EFFECT,
@@ -109,8 +110,8 @@ NO_VARIABLES = "only the platform's operator can name a key variable of the serv
 
 def _within(daily_limit: int | None) -> None:
     """422 if a user who is not the operator asks for more than all their apps get."""
-    if daily_limit is not None and daily_limit > USER_DAILY_LIMIT:
-        raise HTTPException(422, f"daily_limit can be at most {USER_DAILY_LIMIT}")
+    if daily_limit is not None and daily_limit > daily_messages():
+        raise HTTPException(422, f"daily_limit can be at most {daily_messages()}")
 
 
 def _public(*urls: object) -> None:
@@ -160,6 +161,7 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     app_id = repo.create_app(
         body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
         owner_id=caller.user_id,
+        **({} if caller.operator else {"max_apps": max_apps()}),
     )
     return {"id": app_id}
 
@@ -816,12 +818,12 @@ class GenerateIn(BaseModel):
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
 def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
     """A suite from a pack for a chatbot that acts through tools (app/packs/agent.py)."""
-    require_active_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         name, cases = pack_cases(pack)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
-    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases), "cases": len(cases)}
+    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases, **suite_cap(app)), "cases": len(cases)}
 
 
 @router.post("/apps/{app_id}/conversation-suite", status_code=201)
@@ -833,7 +835,8 @@ def conversation_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_
         name, cases = conversation_cases(pack)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
-    made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases), "cases": len(cases)}
+    made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases, **suite_cap(app)),
+            "cases": len(cases)}
     if not takes_history(connection(app).body):
         made["warning"] = f"a run will be refused: {NO_HISTORY}"
     return made

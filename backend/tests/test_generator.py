@@ -276,6 +276,16 @@ def test_cli(repo, app_id, mock_app, tmp_path, capsys):
     assert "--allow-external-llm" in capsys.readouterr().err
 
 
+def test_cli_says_why_a_user_may_have_no_more_test_sets(repo, app_id, tmp_path, capsys, monkeypatch):
+    repo.apps[app_id]["owner_id"] = "4b5f3a52-0000-4000-8000-000000000001"  # another user's
+    monkeypatch.setenv("QE_USER_MAX_SUITES", "0")
+    seed_file = tmp_path / "seed.md"
+    seed_file.write_text(MOCK_SEED, encoding="utf-8")
+
+    assert cli.main(["--app-id", app_id, "--seed-file", str(seed_file), "--no-llm"], repo=repo) == 1
+    assert "at most 0 are allowed" in capsys.readouterr().err and not repo.suites
+
+
 def test_one_failed_batch_does_not_end_the_llm(repo, app_id, mock_app, tmp_path):
     class Flaky(Llm):
         def generate(self, request):

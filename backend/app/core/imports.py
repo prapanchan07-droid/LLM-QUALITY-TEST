@@ -10,6 +10,7 @@ from app.adapters.keys import app_key
 from app.core.marks import IMPORTED, NO_NEW_SUITE, is_archived
 from app.core.repository import DuplicateError, Repository
 from app.core.runner import dataset_version, runnable
+from app.core.user_limits import suite_cap
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError
 from app.judge.rules import detect_language
 from app.packs.records import EXPECTED, Record
@@ -123,7 +124,7 @@ def import_records(
         if not any(c["expected"].keys() & {"must_contain", "behaviour"} for c in made):
             warnings.append("the file does not say what a right answer holds, so only basic "
                             "checks can run")
-        suite_id = repo.create_suite(str(app["id"]), suite_name, PACK_NAME, made)
+        suite_id = repo.create_suite(str(app["id"]), suite_name, PACK_NAME, made, **suite_cap(app))
         cases = runnable(repo.list_cases(suite_id))
 
     results, repeats = _results(records, cases)

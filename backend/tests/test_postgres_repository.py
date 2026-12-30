@@ -34,7 +34,8 @@ from app.core import jobs
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
 from app.core.report import build_report, result_rows
-from app.core.repository import FACT_COLUMNS, NAMES, DuplicateError, PostgresRepository, Scope, TooManyGenerations, TooManyRuns
+from app.core.repository import (FACT_COLUMNS, NAMES, DuplicateError, OverLimit, PostgresRepository, Scope,
+                                 TooManyApps, TooManyGenerations, TooManyRuns, TooManySuites)
 from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
@@ -71,6 +72,19 @@ def repo(migrations, monkeypatch):
     yield PostgresRepository()
     db.close_pool()
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def accounts(migrations):
+    """Supabase's table of accounts, as far as the platform reads it. A plain
+    Postgres has none."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        assert conn.execute("select to_regclass('auth.users')").fetchone()[0] is None, "a real Supabase?"
+        conn.execute("create schema auth")
+        conn.execute("create table auth.users (id uuid primary key, deleted_at timestamptz, "
+                     "banned_until timestamptz)")
+        yield lambda *users: [conn.execute("insert into auth.users (id) values (%s)", (u,)) for u in users]
+        conn.execute("drop schema auth cascade")
 
 
 @pytest.fixture
@@ -1330,6 +1344,51 @@ def test_archiving_without_its_migration_says_so(repo, admin):
 # Sign-in (T35): the same questions as tests/test_access.py, answered by the real queries.
 
 
+def test_a_deleted_or_blocked_account_is_not_active(repo, accounts, admin):
+    there, deleted, banned, was_banned = (str(uuid.uuid4()) for _ in range(4))
+    accounts(there, deleted, banned, was_banned)
+    admin.execute("update auth.users set deleted_at = now() where id = %s", (deleted,))
+    admin.execute("update auth.users set banned_until = now() + interval '1 day' where id = %s", (banned,))
+    admin.execute("update auth.users set banned_until = now() - interval '1 day' where id = %s", (was_banned,))
+
+    assert [repo.account_active(u) for u in (there, deleted, banned, was_banned)] == [True, False, False, True]
+    assert repo.account_active(str(uuid.uuid4())) is False
+
+
+def test_without_a_table_of_accounts_nothing_is_known(repo):
+    assert repo.account_active(str(uuid.uuid4())) is None
+    assert repo.account_active(str(uuid.uuid4())) is None  # and again: the connection is still good
+
+
+def test_no_more_apps_and_test_sets_than_allowed_also_at_the_same_moment(repo):
+    def at_once(make):
+        ready = threading.Barrier(6)
+
+        def one(number):
+            ready.wait(20)
+            try:
+                return make(number)
+            except OverLimit:
+                return None
+
+        with ThreadPoolExecutor(6) as pool:
+            return [made for made in pool.map(one, range(6)) if made]
+
+    owner = str(uuid.uuid4())
+    for _ in range(4):
+        owner = str(uuid.uuid4())
+        apps = at_once(lambda n: repo.create_app(f"cap-{uuid.uuid4()}", "http://app.test/chat",
+                                                 "MOCK_APP_TEST_KEY", {}, owner_id=owner, max_apps=2))
+        assert len(apps) == 2
+        suites = at_once(lambda n: repo.create_suite(apps[n % 2], "s", "base", [], owner_id=owner, max_suites=3))
+        assert len(suites) == 3
+    assert sum(len(repo.list_suites(app)) for app in apps) == 3
+    with pytest.raises(TooManyApps, match="you have 2 apps"):
+        repo.create_app(f"cap-{uuid.uuid4()}", "http://app.test/chat", "K", {}, owner_id=owner, max_apps=2)
+    with pytest.raises(TooManySuites, match="you have 3 test sets"):
+        repo.create_suite(apps[1], "s", "base", [], owner_id=owner, max_suites=3)
+
+
 def owned(repo, owner):
     """One of everything of one owner (None: nobody), with its ids under the names that requests use."""
     app = repo.create_app(f"own-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {}, owner_id=owner)
@@ -1360,8 +1419,9 @@ def owned(repo, owner):
             "case_id": repo.page_cases(suite, True, 1, 0)[1][0]["id"], "job_id": "0" * 32}
 
 
-def test_with_sign_in_each_user_reaches_only_their_own(repo, monkeypatch):
+def test_with_sign_in_each_user_reaches_only_their_own(repo, accounts, monkeypatch):
     operator, anna, ben = (str(uuid.uuid4()) for _ in range(3))
+    accounts(anna, ben)
     monkeypatch.setenv("QE_SUPABASE_URL", SIGN_IN_URL)
     monkeypatch.setenv("QE_SUPABASE_JWT_SECRET", SECRET)
     monkeypatch.setenv("QE_OPERATOR_ID", operator)
