@@ -39,6 +39,7 @@ from app.core.runner import continue_run, create_run, execute_run
 from app.generator.draft import fact_row
 from app.main import app as platform_app
 from demo_apps.mock_app.main import create_app
+from test_access import ADMIN, SECRET, URL as SIGN_IN_URL, bearer, token
 
 URL = os.environ.get("TEST_DATABASE_URL", "")
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL is not set")
@@ -1323,4 +1324,92 @@ def test_archiving_without_its_migration_says_so(repo, admin):
         assert client.get("/apps").status_code == 200  # listing still works
     finally:
         admin.execute("alter table apps rename column archived_at_hidden to archived_at")
+        platform_app.dependency_overrides.clear()
+
+
+# Sign-in (T35): the same questions as tests/test_access.py, answered by the real queries.
+
+
+def owned(repo, owner):
+    """One of everything of one owner (None: nobody), with its ids under the names that requests use."""
+    app = repo.create_app(f"own-{uuid.uuid4()}", "http://app.test/chat", "MOCK_APP_TEST_KEY", {}, owner_id=owner)
+    version = repo.create_version(app, "v1", None)
+    case = lambda message, **more: {"category": "c", "input": {"message": message, "language": "en"},
+                                    "expected": {"non_empty": True}, **more}
+    suite = repo.create_suite(app, "s", "base", [
+        case("hello"), case("held back", excluded=True, suspect_reason="it failed"),
+        case("held out", excluded=True) | {"expected": {"non_empty": True, "held_out": True}}])
+    ids = {c["input"]["message"]: c["id"] for c in repo.list_cases(suite, held_out=None)}
+    made = []
+    for final in (None, None, {"baseline": None, "policy": {}}):  # one at a time: a user has a limit
+        run = create_run(repo, version, suite, 1, final_check=final)
+        made.append((run, repo.add_result(result_fields(run, ids["held out" if final else "hello"]))))
+        repo.set_run_status(run, "completed")
+    runs, results, check = [run for run, _ in made[:2]], [result for _, result in made[:2]], made[2][0]
+    evaluate_run(repo, runs[0])
+    report = repo.create_comparison({"baseline_run_id": runs[0], "candidate_run_id": runs[1],
+                                     "verdict": "no_change"}, [])["id"]
+    gate = repo.create_gate({"comparison_id": report, "baseline_run_id": runs[0], "candidate_run_id": runs[1]},
+                            "pass", [], owner_id=owner)["id"]
+    fact = str(uuid.uuid4())
+    repo.replace_facts(app, [], [{name: None for name in FACT_COLUMNS} | {
+        "id": fact, "question": "When do you open?", "answer": "At 9.", "required": ["9"], "language": "en",
+        "source_kind": "owner", "confirmed": False, "edited": False, "conflicts_with": []}])
+    return {"app_id": app, "app_version_id": version, "suite_id": suite, "run_id": runs[0],
+            "comparison_id": report, "gate_id": gate, "fact_id": fact, "check_id": check, "result_id": results[0],
+            "case_id": repo.page_cases(suite, True, 1, 0)[1][0]["id"], "job_id": "0" * 32}
+
+
+def test_with_sign_in_each_user_reaches_only_their_own(repo, monkeypatch):
+    operator, anna, ben = (str(uuid.uuid4()) for _ in range(3))
+    monkeypatch.setenv("QE_SUPABASE_URL", SIGN_IN_URL)
+    monkeypatch.setenv("QE_SUPABASE_JWT_SECRET", SECRET)
+    monkeypatch.setenv("QE_OPERATOR_ID", operator)
+    monkeypatch.setenv("QE_ADMIN_KEY", ADMIN)
+    world = {"anna": owned(repo, anna), "ben": owned(repo, ben), "nobody": owned(repo, None)}
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        client = TestClient(platform_app, client=("203.0.113.5", 5000))
+        ask = lambda user, method, path, **more: client.request(
+            method, path, headers=bearer(ADMIN if user == "admin" else token(user)), **more)
+        routes = sorted((method.upper(), path) for path, item in platform_app.openapi()["paths"].items()
+                        for method in item if "{" in path)
+
+        for method, path in routes:
+            for other in ("ben", "nobody"):
+                refused = ask(anna, method, path.format(**world[other]))
+                assert refused.status_code == 404, (method, path, other, refused.text)
+            if method == "GET" and "repo-analysis" not in path:  # that one is the operator's
+                own = ask(anna, method, path.format(**world["anna"]))
+                assert own.status_code not in (401, 403, 404), (path, own.text)
+
+        for path, key in (("/apps", "app_id"), ("/runs", "run_id"), ("/comparisons", "comparison_id"),
+                          ("/gate", "gate_id")):
+            shown = {name: {row["id"] for row in ask(user, "GET", f"{path}?limit=200").json()}
+                     for name, user in (("anna", anna), ("ben", ben), ("admin", "admin"))}
+            for name in ("anna", "ben"):
+                assert world[name][key] in shown[name]
+                assert not shown[name] & {world[other][key] for other in world if other != name}
+            assert world["nobody"][key] in shown["admin"]
+            assert not shown["admin"] & {world["anna"][key], world["ben"][key]}
+
+        # Ids that a request names beside one's own.
+        mine, theirs = world["anna"], world["ben"]
+        suite, app_path = f"/suites/{mine['suite_id']}", f"/apps/{mine['app_id']}"
+        for path, body in (
+            ("/runs", {"app_version_id": mine["app_version_id"], "suite_id": theirs["suite_id"]}),
+            ("/comparisons", {"baseline_run_id": mine["run_id"], "candidate_run_id": theirs["run_id"]}),
+            ("/gate", {"baseline_run_id": theirs["run_id"], "candidate_run_id": mine["run_id"]}),
+            (f"{suite}/final-check", {"app_version_id": mine["app_version_id"],
+                                      "baseline_check_id": theirs["check_id"]}),
+            (f"{suite}/cases/{theirs['case_id']}/question", {"question_wrong": True}),
+            (f"{app_path}/profile/facts/{theirs['fact_id']}/delete", None),
+            (f"{app_path}/profile/confirm", {"facts": [theirs["fact_id"]]}),
+            (f"/runs/{mine['run_id']}/corrections", {"result_id": theirs["result_id"], "metric": "non_empty",
+                                                     "reason": "not mine"}),
+        ):
+            assert ask(anna, "POST", path, json=body).status_code == 404, path
+        assert ask(anna, "GET", f"{suite}/final-check/{theirs['check_id']}").status_code == 404
+        assert [f["confirmed"] for f in repo.list_facts(theirs["app_id"])] == [False]
+    finally:
         platform_app.dependency_overrides.clear()
