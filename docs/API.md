@@ -574,7 +574,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, and from T34 `rejected_question` and `rejected_questions`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A6 `small_check_worse`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -622,7 +622,7 @@ A question that was right only sometimes is left out of the pass rates, so befor
 | `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33), contacts (T46) | a regression blocks. `latency` cannot be listed |
 | `judge_metrics` | correctness, faithfulness | judge metrics that count. **Only `faithfulness` can block** (T45): only it was checked against human labels. A worse `correctness` is the first warning, `READ BEFORE YOU RELEASE`, whatever this list says |
 | `min_judged_groups`, `min_judged_cases` | 30; 10 | a faithfulness regression blocks only with this many judged facts or topics (`groups_scored`, at least 30 whatever the policy says) and cases, else it is a warning |
-| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack`, `contacts` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning). See [below](#a-range-that-allows-no-larger-drop-t51) |
+| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack`, `contacts` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning). Also decides `small_check_worse`. See [Few questions](#checks-with-few-questions-a6) and [below](#a-range-that-allows-no-larger-drop-t51) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
@@ -644,6 +644,22 @@ Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves 
 
 #### A range that allows no larger drop (T51)
 The gate does not count a metric as inconclusive if all of these hold: at least 10 cases that are not flaky, in at least 10 groups; the lower end of `delta_ci` is no worse than -`min_effect`; and it has no `note` (mixed judge models and mixed rule versions set one). Such a range is wide upwards only, for example when one reply in 40 got better (0 to +7.9 points). The comparison itself still calls the metric `inconclusive`. One newly failed reply in 40 (-7.9 to 0 points) blocks as before.
+
+#### Checks with few questions (A6)
+Under 10 cases, or 10 groups, no pass rate can be compared. Before this rule such a check blocked every release, also when both runs were right everywhere. Now the gate judges it question by question (`small_checks` in the comparison: `cases`, `groups`, `needed`, `unscored`, `worse`, `failing`; only there when a check is small). This holds for the gated checks that count towards `inconclusive`.
+
+| What the runs show | Result |
+|---|---|
+| the new version passed a question less often than the old one, also just 1 of 3 times or with 1 repeat | **block**, `small_check_worse` (the action of `on_inconclusive`), also when another check improved |
+| nothing got worse | warning with the number of questions and the number needed |
+| a question fails in both versions | a warning that starts `STILL FAILING in both versions`, listed first. It does not block |
+
+The check blocks as `inconclusive`, as before, if:
+- a question that carries it has no score in one of the runs, or any attempt at it got no reply (error, timeout, rejected message), so there were fewer chances to see a fault;
+- no check of what the replies say (any gated check but `availability` and `non_empty`) is big enough, so every check of this suite is small;
+- the comparison was saved before this rule. Compare the runs again.
+
+A question whose replies vary can block by chance here: one wrong reply of 3 is "worse". An unchanged chatbot that gets 1 reply in 20 wrong is blocked by a 3-question check about 1 time in 3 with 3 repeats (1 in 7 with 1 repeat); one that is always right never is. Before this rule it was blocked every time. Read the question named, and use more questions to measure a rate instead. A question that got no reply in *either* run is in no check, so a check can lose all its questions this way; the warning about rejected messages or errors still appears.
 
 ### Command line
 `python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge --allow-external-llm] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes and the failed parts of the app; the JSON has them in `comparison.root_causes` and `comparison.failed_parts`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
@@ -784,7 +800,7 @@ Body (all optional). Without `seed_text`, the suite is made from the facts of th
 
 | Cases or groups of a check | What it means |
 |---|---|
-| under 10 cases or 10 groups | no verdict is possible, so the gate blocks as `inconclusive` |
+| under 10 cases or 10 groups | no rate can be measured. The gate judges the check [question by question](#checks-with-few-questions-a6) |
 | under 50 cases | only large changes show |
 | under 100 cases | small changes may not show |
 | under 30 groups | the interval is wide |

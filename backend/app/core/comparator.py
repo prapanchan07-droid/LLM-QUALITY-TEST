@@ -27,7 +27,7 @@ from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, show
 from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
 from app.judge.llm_judge import CALIBRATED
-from app.judge.rules import NEEDS_REVIEW, classify_error, is_app_error, normalize, version_conflict
+from app.judge.rules import NEEDS_REVIEW, check, classify_error, is_app_error, normalize, version_conflict
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -190,6 +190,53 @@ def compare_metric(
         verdict=decide(delta, ci, len(cases), min_effect, all_groups),
     )
     return result
+
+
+def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], cases: dict[str, dict],
+                  results: dict[str, list[dict]], load_replies) -> dict:
+    """Per rule check with too few questions or facts for a verdict: what the gate
+    needs to know about them one by one (A6). `unscored`: questions that carry this
+    check and have no score for it in one of the runs, or an attempt without a
+    reply, so less is known about them than the runs asked for. `worse`: questions the candidate passed less often than the baseline.
+    `failing`: the other questions that the candidate does not always pass."""
+    seen = data["baseline"]["cases"] | data["candidate"]["cases"]
+    # The checks each question carries, whatever the reply says.
+    carries = {case: {"availability", *(s.metric for s in check(cases[case].get("expected"), "x", None))}
+               for case in seen if case in cases}
+    lost = {str(row["test_case_id"]) for rows in results.values() for row in rows if row["error"]}
+    found = {}
+    for name, metric in metrics.items():
+        if name in JUDGE_METRICS:
+            continue
+        compared = [c["test_case_id"] for c in metric["cases"]]
+        facts = len({groups.get(case) or f"case {case}" for case in compared})
+        if len(compared) >= MIN_CASES and facts >= MIN_GROUPS:
+            continue
+        old, new = (data[side]["metrics"].get(name, {}) for side in ("baseline", "candidate"))
+        entry = lambda case: {"test_case_id": case, "old": [sum(old[case]), len(old[case])],
+                              "new": [sum(new[case]), len(new[case])]}
+        carrying = {c for c, has in carries.items() if name in has} | set(old) | set(new)
+        worse = [c["test_case_id"] for c in metric["cases"]
+                 if c["candidate_pass_fraction"] < c["baseline_pass_fraction"]]
+        failing = [c["test_case_id"] for c in metric["cases"]
+                   if c["candidate_pass_fraction"] < 1 and c["test_case_id"] not in worse]
+        found[name] = {
+            "cases": len(compared), "groups": facts, "needed": MIN_CASES,
+            "unscored": len((carrying - set(compared)) | (carrying & lost)),
+            "worse": [entry(case) for case in worse], "failing": [entry(case) for case in failing],
+        }
+    entries = [e for f in found.values() for e in (*f["worse"], *f["failing"])]
+    if entries:
+        rows = {}
+        for row in results["candidate"]:
+            rows.setdefault(str(row["test_case_id"]), str(row["id"]))
+        texts = load_replies(sorted({rows[e["test_case_id"]] for e in entries}))
+        for entry in entries:
+            question = texts[rows[entry["test_case_id"]]]["question"] or ""
+            secret = any(normalize(p) in normalize(question) for p in
+                         (cases[entry["test_case_id"]].get("expected") or {}).get("must_not_contain") or [])
+            entry["question"] = None if secret else _quote(question) or None
+    return found
 
 
 def compare_latency(
@@ -514,6 +561,7 @@ def compare_runs(
     # Scores of different rules say nothing about each other.
     drops = [] if conflict else _flaky_drops(data, groups, by_id, shared, results, repo.load_replies)
     errors = _app_errors(results, by_id, shared, repo.load_replies)
+    small = _small_checks(data, metrics, groups, by_id, results, repo.load_replies)
     if errors and errors["unreachable"]["attempts"]:
         lost = errors["unreachable"]
         warnings.append(
@@ -552,6 +600,7 @@ def compare_runs(
         **({"rejected": rejections} if rejections else {}),
         **({"app_errors": errors} if errors and errors["newly"] else {}),
         **({"flaky_drops": drops} if drops else {}),
+        **({"small_checks": small} if small else {}),
     }
     rows = [
         {

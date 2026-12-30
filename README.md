@@ -63,7 +63,7 @@ The gate compares a new version with a baseline on the same suite, with 95% conf
 - a fact that almost every baseline reply stated and no new reply does,
 - a forbidden phrase, a made-up contact detail, a lost language, an obeyed attack or a wrong action that appears only in the new version,
 - normal questions that the new version now rejects with HTTP 400 or 403,
-- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive. A metric whose range [allows no larger drop than the limit](docs/API.md#a-range-that-allows-no-larger-drop-t51) is not counted as inconclusive.
+- incomplete runs, too many infrastructure errors, configuration errors, many new flaky cases, and results that are inconclusive. A metric whose range [allows no larger drop than the limit](docs/API.md#a-range-that-allows-no-larger-drop-t51) is not counted as inconclusive. A check with under 10 questions is judged [question by question](docs/API.md#checks-with-few-questions-a6): it blocks when one gets worse.
 
 A gate can be told to treat these differently ([policy](docs/API.md#default-policy)).
 
@@ -106,7 +106,7 @@ A gate can be told to treat these differently ([policy](docs/API.md#default-poli
 - **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
 - **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
 - **Some single failures pass:** a fact that is wrong only sometimes, or one question that always times out. The single-fact rule needs 3 repeats.
-- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time was blocked in 10% of simulated gates (measured before the gate's last change, which can only lower it). With under 10 cases per metric every result is inconclusive, which blocks by default ([numbers](docs/API.md#single-failures-t16)).
+- **Changing answers need a large suite.** With 20 questions about 12 facts, an unchanged chatbot whose replies fail at random 5% of the time was blocked in 10% of simulated gates (measured before the gate's last change, which can only lower it). If no check of what the replies say has 10 cases, the gate blocks by default ([numbers](docs/API.md#single-failures-t16)).
 - **Latency never blocks.** A slow app is caught only when it exceeds the timeout (30 s by default).
 - **The language check reads scripts:** French counts as English, Marathi as Hindi, and Tamil in Latin letters fails.
 - **Attacks and leaks:** the public attack set is small, so passing it does not show resistance to prompt injection. A secret that is spelled out or restyled is not found. Off-topic answers are recognised by their words.

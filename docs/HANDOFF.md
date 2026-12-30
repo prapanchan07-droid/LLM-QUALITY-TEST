@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-29 21:14, Claude Code, audit fix A6 (checks with few questions)
+Done: a gated check with under 10 cases or groups no longer blocks by itself. It is judged question by question: new reason code `small_check_worse`, new comparison field `small_checks` (only when a check is small), warning `STILL FAILING in both versions`. It still blocks as `inconclusive` if a question of it had an attempt without a reply, or if no check of what the replies say is big enough. The generator's warning about small checks says this. See `docs/API.md`, "Checks with few questions".
+Not done / known issues: one wrong reply of 3 on a small check blocks, also when it is chance. A check whose every question got no reply in both runs disappears from the comparison (so it was before). Tested with made data only.
+Next agent must know: comparisons saved before this block as before; compare the runs again. No other blocking rule changed.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `small_check_worse`: "A question got worse in a check with few questions" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
 ## 2026-12-29 20:44, Claude Code, audit fix A1 (flaky questions that got worse)
 Done: new gate rule `flaky_drop` (`backend/app/core/flaky.py`), comparison field `flaky_drops` (only when flaky questions did worse), policy keys `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop`, `scripts/simulate_flaky_rule.py`. Branch is on top of `fix-a2-a3-b1` (PR #109), which must be merged first.
 Not done / known issues: fewer than 7 facts with a change can never block; small falls are not seen (docs/API.md). Tested with made data only.

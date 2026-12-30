@@ -280,8 +280,10 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     warnings = []
     if none:
         listed = ", ".join(f"{m} ({counts[m]} cases in {groups[m]} groups)" for m in none)
-        warnings.append(f"no verdict is possible for {listed}: the gate needs {MIN_CASES} cases in "
-                        f"{MIN_GROUPS} independent groups. Add more facts or raise the size")
+        warnings.append(f"no verdict is possible for {listed}: a rate needs {MIN_CASES} cases in "
+                        f"{MIN_GROUPS} independent groups. For facts, forbidden text and language the gate then "
+                        "blocks when a question gets worse, and blocks in any case if no check of what the "
+                        "replies say has enough. Add more facts or raise the size")
     rest = [m for m in counts if m not in none]
     small = [m for m in rest if counts[m] < MINIMUM_PER_METRIC]
     if small:
