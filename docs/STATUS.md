@@ -120,3 +120,4 @@ Status values: todo, in progress, review, done.
 | Playground tests (T68) | done | Claude Code | t68-playground-tests (merged, PR #135) | 2026-12-30 |
 | Runs screen load errors (T69) | done | Claude Code | t69-runs-screen (merged, PR #136) | 2026-12-30 |
 | Gate rule changes (T71) | review | Claude Code | t71-gate-rules | 2026-12-30 |
+| Remaining wrong verdicts: rule questions (T77) | review | Claude Code | t77-remaining-verdicts | 2026-12-30 |
