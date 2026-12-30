@@ -890,3 +890,20 @@ a:focus-visible {
     max-width: 1280px;
   }
 }
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 1000;
+  background: #111827;
+  color: #ffffff;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0 0 6px 0;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 0;
+}

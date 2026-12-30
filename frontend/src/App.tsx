@@ -204,6 +204,9 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
@@ -238,6 +241,13 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
               <nav aria-label="Primary navigation" className="nav">
                 <button
                   type="button"
+                  aria-current={
+                    view.name === "runs" ||
+                    view.name === "detail" ||
+                    view.name === "report"
+                      ? "page"
+                      : undefined
+                  }
                   className={
                     view.name === "runs" ||
                     view.name === "detail" ||
@@ -251,6 +261,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "compare" ? "page" : undefined}
                   className={
                     view.name === "compare" ? "nav-btn active" : "nav-btn"
                   }
@@ -260,6 +271,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "gate" ? "page" : undefined}
                   className={view.name === "gate" ? "nav-btn active" : "nav-btn"}
                   onClick={() => setView({ name: "gate" })}
                 >
@@ -267,6 +279,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "profile" ? "page" : undefined}
                   className={
                     view.name === "profile" ? "nav-btn active" : "nav-btn"
                   }
@@ -276,6 +289,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "generate" ? "page" : undefined}
                   className={
                     view.name === "generate" ? "nav-btn active" : "nav-btn"
                   }
@@ -285,6 +299,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "cases" ? "page" : undefined}
                   className={
                     view.name === "cases" ? "nav-btn active" : "nav-btn"
                   }
@@ -294,6 +309,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "apps" ? "page" : undefined}
                   className={view.name === "apps" ? "nav-btn active" : "nav-btn"}
                   onClick={() => setView({ name: "apps" })}
                 >
@@ -302,6 +318,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 {operator && (
                   <button
                     type="button"
+                    aria-current={view.name === "repo" ? "page" : undefined}
                     className={
                       view.name === "repo" ? "nav-btn active" : "nav-btn"
                     }
@@ -316,7 +333,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
         </div>
       </header>
 
-      <main className="main">
+      <main id="main-content" className="main" tabIndex={-1}>
         {showAuthScreen ? (
           <AuthScreen
             supabase={supabase}
