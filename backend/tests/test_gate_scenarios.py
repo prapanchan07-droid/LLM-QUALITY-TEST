@@ -9,7 +9,7 @@ import pytest
 from tests.gate_scenarios import play, scenarios
 
 # Wrong verdicts of an unchanged chatbot whose answers vary: (share, size) -> days.
-_NOISY_BLOCKS = {("5%", "small"): range(6), ("20%", "small"): range(6), ("5%", "medium"): (2,),
+_NOISY_BLOCKS = {("5%", "small"): (0, 4), ("20%", "small"): range(5), ("5%", "medium"): (2,),
                  ("20%", "medium"): (0, 2, 3), ("20%", "large"): (0, 3, 5)}
 
 
@@ -32,9 +32,8 @@ def known_gap(s) -> str | None:
         return "the check looks for the right words, not for wrong ones"
     if name == "one reply is too large" and s.size != "small":
         return "one oversized reply moves no rate"
-    if s.size == "small" and name in ("one attempt hits HTTP 503", "one attempt hits HTTP 429",
-                                      "one fact is wrong in one reply of three"):
-        return "under 10 facts, one lost or wrong reply blocks (A6)"
+    if s.size == "small" and name in ("one attempt hits HTTP 503", "one attempt hits HTTP 429"):
+        return "under 10 facts, one lost reply blocks (A6)"
     if name.startswith("wrong ") and "both versions" in name:
         share, day = name.split()[1], int(name.rsplit(" ", 1)[1])
         if day in _NOISY_BLOCKS.get((share, s.size), ()):

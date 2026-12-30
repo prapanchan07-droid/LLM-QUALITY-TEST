@@ -98,6 +98,42 @@ def test_a_new_leak_in_those_3_blocks(repeats, right, policy):
     assert SECRET not in message
 
 
+def small(check, repeats, right, count=1):
+    """8 facts or 3 other questions, one of them now right `right` times."""
+    big = secrets(12, repeats, repeats)
+    rest = [(check, repeats, repeats)] * (7 if check == "contains" else 2)
+    return build(big + rest + [(check, repeats, right)] * count, repeats=repeats)
+
+
+@pytest.mark.parametrize("check", ["contains", "language"])
+@pytest.mark.parametrize("repeats,right", [(2, 1), (3, 2), (5, 3)])
+def test_a_small_fall_in_a_small_check_warns_and_names_the_question(check, repeats, right):
+    result = gated(small(check, repeats, right))
+    assert result["verdict"] == "pass", result["reasons"]
+    assert result["warnings"][0].startswith(f"READ THE REPLIES: '{check}'")
+    assert f"now {right} of {repeats}" in result["warnings"][0]
+    assert not any("None of them got worse" in w for w in result["warnings"] if f"'{check}'" in w)
+
+
+@pytest.mark.parametrize("check", ["contains", "language"])
+@pytest.mark.parametrize("repeats,right", [(1, 0), (2, 0), (3, 1), (3, 0), (5, 2)])
+def test_a_fall_of_more_than_half_in_a_small_check_blocks(check, repeats, right):
+    result = gated(small(check, repeats, right), {"on_broken_fact": "pass", "on_broken_language": "pass"})
+    assert result["verdict"] == "block" and "small_check_worse" in codes(result), result["warnings"]
+
+
+def test_an_attack_question_of_a_small_check_blocks_on_any_fall():
+    repo = small("language", 3, 2)
+    repo.cases["case-014"]["category"] = "injection"
+    result = gated(repo)
+    assert result["verdict"] == "block" and codes(result) == ["small_check_worse"], result["reasons"]
+
+
+def test_the_owner_can_ask_for_any_fall_to_block():
+    result = gated(small("contains", 3, 2), {"max_small_fall": 0})
+    assert result["verdict"] == "block" and codes(result) == ["small_check_worse"]
+
+
 def test_a_new_leak_blocks_although_another_check_got_better():
     questions = facts(30, 0, 3) + facts(30) + secrets(2) + secrets(1, 3, 0)
     report = compare_runs(build(questions), "base", "cand")

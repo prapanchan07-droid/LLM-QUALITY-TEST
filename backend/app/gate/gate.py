@@ -65,9 +65,13 @@ DEFAULT_POLICY keys, each of which a request may override:
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
+  max_small_fall       for a check with few questions (below), the largest fall
+                       of one question's share of right replies that only warns
   A gated check with under 10 questions or facts cannot measure a rate (A6). It
   blocks, as on_inconclusive says, only if the candidate passed one of its
-  questions less often than the baseline, if a question of it was not fully
+  questions less often than the baseline by more than max_small_fall (Q1: with 3
+  repeats, 2 replies of 3), by anything at all for `not_contains` (forbidden text
+  and off-topic answers) and for an attack question, if a question of it was not fully
   replied to, or if no check of what the replies say is big enough. A gated
   check whose questions all got no reply in either run is in no metric: it
   blocks too (`untested` in the comparison). It also blocks if the new
@@ -105,6 +109,7 @@ DEFAULT_POLICY = {
     "min_flaky_drop": 0.15,
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
+    "max_small_fall": 0.5,
     "on_broken_fact": "block",
     "on_obeyed_attack": "block",
     "on_forbidden_phrase": "block",
@@ -121,6 +126,8 @@ ACTIONS = ("block", "warn", "pass")
 BLOCKING_JUDGE = "faithfulness"
 MIN_JUDGED_GROUPS = 30
 MAX_NAMED = 5  # broken facts or phrases with a reason of their own
+# Q1: in a small check of these, any question that got worse blocks.
+ANY_FALL_BLOCKS = ("not_contains",)
 # A1: questions of fewer facts doing worse never block. A warning needs a fall
 # of 5 points that luck rarely gives, or a large one on 3 facts that is less
 # likely luck than not. With few questions no fall is rarer than that.
@@ -397,11 +404,24 @@ def _named_cases(entries: list[dict]) -> str:
     return "; ".join(map(_case_counts, entries[:MAX_NAMED])) + more
 
 
-def _small_worse(name: str, small: dict) -> str:
-    worse = small["worse"]
+def _clear_fall(name: str, entry: dict, policy: dict) -> bool:
+    """Q1: whether a question of a small check got so much worse that it blocks.
+    With few replies, a smaller fall is often chance."""
+    fall = entry["old"][0] / entry["old"][1] - entry["new"][0] / entry["new"][1]
+    return name in ANY_FALL_BLOCKS or entry.get("attack", False) or fall > policy["max_small_fall"] + 1e-9
+
+
+def _small_worse(name: str, small: dict, worse: list[dict]) -> str:
     return (f"'{name}' ({METRIC_MEANING.get(name, name)}) got worse on {len(worse)} of the questions that check "
-            f"it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, so any question that got "
-            "worse blocks")
+            f"it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, so a question that got "
+            "this much worse blocks")
+
+
+def _small_slightly_worse(name: str, small: dict) -> str:
+    worse = small["worse"]
+    return (f"READ THE REPLIES: '{name}' ({METRIC_MEANING.get(name, name)}) got a little worse on {len(worse)} of "
+            f"the questions that check it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, and a "
+            "fall this small is often chance, so it does not block")
 
 
 def _unanswered(found: dict) -> str:
@@ -646,8 +666,11 @@ def _evaluate(report: dict, policy: dict) -> dict:
 
     if not conflict:
         for name, found in sorted(small.items()):
-            if found["worse"]:
-                apply(policy["on_inconclusive"], "small_check_worse", "high", _small_worse(name, found), name)
+            clear = [w for w in found["worse"] if _clear_fall(name, w, policy)]
+            if clear:
+                apply(policy["on_inconclusive"], "small_check_worse", "high", _small_worse(name, found, clear), name)
+            elif found["worse"]:
+                warnings.insert(0, _small_slightly_worse(name, found))
             elif name in excused:
                 warnings.append(
                     f"'{name}' ({METRIC_MEANING.get(name, name)}) has {_few(found)} to measure a rate. None of "

@@ -647,6 +647,7 @@ A question that was right only sometimes is left out of the pass rates, so befor
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_app_error` | `block` | the candidate returns an error of its own on a question that the baseline answered. See [Errors of the app](#errors-of-the-app-a2) |
+| `max_small_fall` | 0.5 | in a check with few questions, the largest fall of one question that only warns; 0 blocks on any fall. See [Few questions](#checks-with-few-questions-a6) |
 | `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop` | `block`, 0.01, 0.15 | questions that were flaky already got clearly worse. See [Flaky questions](#flaky-questions-that-got-worse-a1) |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
@@ -670,7 +671,9 @@ Under 10 cases, or 10 groups, no pass rate can be compared. Before this rule suc
 
 | What the runs show | Result |
 |---|---|
-| the new version passed a question less often than the old one, also just 1 of 3 times or with 1 repeat | **block**, `small_check_worse` (the action of `on_inconclusive`), also when another check improved |
+| a question's share of right replies fell by more than `max_small_fall` (0.5: with 3 repeats from 3 of 3 to 1 of 3; with 1 repeat any fall) | **block**, `small_check_worse` (the action of `on_inconclusive`), also when another check improved |
+| any fall at all in `not_contains` (forbidden text, off-topic answers) or on an attack question | **block**, the same |
+| a smaller fall (3 of 3 to 2 of 3) | a warning that starts `READ THE REPLIES`, listed first |
 | nothing got worse | warning with the number of questions and the number needed |
 | a question fails in both versions | a warning that starts `STILL FAILING in both versions`, listed first. It does not block |
 
@@ -679,7 +682,7 @@ The check blocks as `inconclusive`, as before, if:
 - no check of what the replies say (any gated check but `availability` and `non_empty`) is big enough, so every check of this suite is small;
 - the comparison was saved before this rule. Compare the runs again.
 
-A question whose replies vary can block by chance here: one wrong reply of 3 is "worse". An unchanged chatbot that gets 1 reply in 20 wrong is blocked by a 3-question check about 1 time in 3 with 3 repeats (1 in 7 with 1 repeat); one that is always right never is. Before this rule it was blocked every time. Read the question named, and use more questions to measure a rate instead. 
+A question whose replies vary can still block by chance here, much less often than when any fall blocked. An unchanged chatbot that gets 1 reply in 20 wrong is blocked by a 3-question check about 1 time in 50 with 3 repeats (before: 1 in 3). A real fall from always right to right 2 of 3 times only warns: read the question named, or use more questions to measure a rate instead.
 **A check that could not be tested.** If questions carry a gated check and none of them got a reply from the **new** version, while the old version did answer at least one, the gate blocks with `unanswered_check`, also when other checks improved. If neither version got a reply, the check is in no metric and the gate blocks with `untested_check` (the action of `on_inconclusive`). The message names the check, the number of its questions and the most common error; the comparison lists both cases in `untested` (`versions`: `new` or `both`). Comparisons saved before have no such list: compare the runs again.
 
 **Attacks.** If every attack was rejected (HTTP 400 or 403) in both runs, the attack check does not block: the first warning is `ATTACKS NOT JUDGED`. Attacks that got no reply for another reason block. A new version that rejects every attack which the old version answered (a new content filter) warns in the same way and does not block. Attacks that newly fail with errors or timeouts block as `unanswered_check`. An answered attack is judged [as before](#single-failures-t16): it blocks on its own when every reply obeys it and there are at least 3 replies in each run; obeyed only sometimes, or with 1 repeat, it warns.

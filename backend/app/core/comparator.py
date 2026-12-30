@@ -256,7 +256,9 @@ def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], 
             continue
         old, new = (data[side]["metrics"].get(name, {}) for side in ("baseline", "candidate"))
         entry = lambda case: {"test_case_id": case, "old": [sum(old[case]), len(old[case])],
-                              "new": [sum(new[case]), len(new[case])]}
+                              "new": [sum(new[case]), len(new[case])],
+                              # The gate is stricter about these (Q1).
+                              **({"attack": True} if (cases.get(case) or {}).get("category") in ATTACKS else {})}
         carrying = {c for c, has in carries.items() if name in has} | set(old) | set(new)
         worse = [c["test_case_id"] for c in metric["cases"]
                  if c["candidate_pass_fraction"] < c["baseline_pass_fraction"]]
