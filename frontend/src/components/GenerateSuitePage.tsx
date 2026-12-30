@@ -480,15 +480,27 @@ export function GenerateSuitePage({
           </p>
         )}
 
+        {operator && !allowExternalLlm && (
+          <p
+            className="muted small-note"
+            data-testid="no-external-llm-note"
+            style={{ marginTop: "-0.35rem" }}
+          >
+            Without &quot;Allow external LLM&quot;, nothing is sent to an AI
+            provider: the questions come from templates only, also when &quot;No
+            LLM&quot; is unticked.
+          </p>
+        )}
+
         {operator && allowExternalLlm && (
           <div
             className="warnings-box"
             role="note"
             data-testid="external-llm-warning"
           >
-            <strong>Warning:</strong> Discovery mode sends the app&apos;s
-            replies to a free-tier LLM provider. Never use real user data or
-            production secrets.
+            <strong>Warning:</strong> Your seed file or profile facts, and in
+            discovery mode the app&apos;s replies, are sent to a free-tier LLM
+            provider. Never use real user data or production secrets.
           </div>
         )}
 

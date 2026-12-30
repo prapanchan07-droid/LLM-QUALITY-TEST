@@ -391,8 +391,9 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
         seed = (parse_seed(options.seed_text) if options.seed_text is not None
                 else await _from_profile(repo, app, options, client, questions))
-        # The facts of a profile can come from an internal text.
-        ask_llm = options.use_llm and (options.seed_text is not None or options.allow_external_llm)
+        # A seed file and the facts of a profile can be internal texts, so they go
+        # to no provider without permission (B1).
+        ask_llm = options.use_llm and options.allow_external_llm
         forbidden = list(dict.fromkeys(
             [*seed.forbidden, *(app.get("profile") or {}).get("forbidden", []), *DEFAULT_FORBIDDEN]))
         wanted = making.quotas(seed, questions.left, options.categories)
@@ -488,7 +489,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
                         "never wrong: it is only checked that the app gives the same answer each time, "
                         "which needs 2 repeats or more. Confirm them and make the suite again")
     if options.use_llm and not ask_llm:
-        warnings.append("the questions were made from templates only, because allow_external_llm is not set")
+        warnings.append("the questions were made from templates only: allow_external_llm is not set, so "
+                        "nothing was sent to an AI provider")
     unused = [key for fact in seed.facts for key in fact.unused_keys]
     if unused:
         warnings.append(f"keys of the seed file that are not in their answer, so they were not used: {unused}")

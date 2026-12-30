@@ -105,3 +105,4 @@ Status values: todo, in progress, review, done.
 | N2 | done | Claude Code | n2-nvidia (merged, PR #103) | 2026-12-28 |
 | T59 | done | Claude Code | t59-ai-step (PR #102) | 2026-12-29 |
 | T60 | done | Antigravity | t60-repo-ai-step-ui (PR #105) | 2026-12-29 |
+| AUDIT A2, A3, B1 | review | Claude Code | fix-a2-a3-b1 | 2026-12-29 |

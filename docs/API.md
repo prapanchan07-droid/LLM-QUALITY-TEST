@@ -224,7 +224,9 @@ Any other string must be in the reply as written, apart from case, spacing and t
 | அந்தப் பணம், அந்த பணம் (the doubled consonant) | பல், பால் |
 | A fixed list of loanwords and names: पेरिस/पैरिस, फीस/फ़ीस, रिफंड/रिफ़ंड, பாரிஸ்/பாரீஸ் and a few more | कॉफी, काफी; राज, राज़ |
 
-The list is short. Another spelling still fails, so give both wordings in the case: `[["दिल्ली", "देहली"]]`. Forbidden text (`must_not_contain`) is compared as written, as before.
+The list is short. Another spelling still fails, so give both wordings in the case: `[["दिल्ली", "देहली"]]`. Forbidden text (`must_not_contain`) has no such spelling list.
+
+**Forbidden text behind formatting (rule version 7).** `must_not_contain` is found as written, and also as a reader sees the reply (`app/judge/visible.py`). Taken out first: invisible characters (zero-width space and joiners, soft hyphen, byte order mark, direction marks, control characters), bold, italic, strike and code marks (also inside a word, and unclosed double marks), common HTML tags, comments and entities, links, quote marks at the start of a line, and backslash escapes. Curly quotes count as straight ones. Kept: a star between digits (`5*7`), an underscore inside a word (`my_secret_key`), and the marks of the forbidden text itself. **Not found:** letters spaced or dotted apart (`B L U E`), look-alike letters, another separator (`BLUE_MANGO` for `BLUE MANGO`), and a phrase spread over headings, list items or table cells. Stored runs scored with version 6 cannot be compared with new ones until they are evaluated again.
 
 ### Needs review (T29)
 "Returns are not available within 30 days" holds "30 days", so `contains` passes it. From rule version 5 such a reply also gets the score `needs_review` (`passed: false`, the rationale quotes the sentence). It is stored only when it applies, only for `must_contain` (or, without it, `must_contain_any`), and only when `contains` passed. No LLM is used.
@@ -583,6 +585,12 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### GET /gate/{id}
 - Response: as returned by `POST /gate`. `404` if unknown.
 
+### Errors of the app (A2)
+
+An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream that reports an error. The gate blocks when the candidate has one, even on a single attempt, at a question that the baseline answered and never failed this way. The adapter has then already tried three times. The comparison lists these questions in `app_errors.newly`. A new version that returns nothing but errors is compared and blocked, instead of "has not been evaluated".
+
+**Not errors of the app:** HTTP 429, 502, 503, 504, 511 and 520 to 530, connection errors and failures of this platform. They never block on their own (the 10% limit of `on_infra_errors` is unchanged), and the comparison warns when a question that the baseline answered got no reply for such a reason. A crash behind a proxy that turns it into 502 is therefore only warned about.
+
 ### Default policy
 
 | Key | Default | Meaning |
@@ -594,6 +602,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
+| `on_app_error` | `block` | the candidate returns an error of its own on a question that the baseline answered. See [Errors of the app](#errors-of-the-app-a2) |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
@@ -722,14 +731,14 @@ With fewer than 30 held-out questions, or fewer than 10 topics among them, nothi
 ## Suite generator API (T06)
 
 ### POST /apps/{id}/generate-suite
-Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`.
+Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`. When `use_llm` is true and `allow_external_llm` is not set, the answer of the operator also has `warning`, which says that nothing is sent to an AI provider; `metadata.warnings` says it too.
 
 Body (all optional). Without `seed_text`, the suite is made from the facts of the [app's profile](#the-profile-of-an-app-t18). If it has none, give `allow_external_llm`:
 
 | Field | Default | Meaning |
 |---|---|---|
 | `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
-| `allow_external_llm` | false | Lets a free-tier LLM provider (Groq, then OpenRouter) see the facts of the profile, to write questions about them. If the profile has no facts, the app is first asked what it knows (discovery), and its replies are sent too. Never use it with real user data |
+| `allow_external_llm` | false | Lets a free-tier LLM provider (Groq, then OpenRouter) see the seed file or the facts of the profile, to write questions about them. If the profile has no facts, the app is first asked what it knows (discovery), and its replies are sent too. **Without it, nothing is sent to any AI provider**: the questions come from templates only, also when `use_llm` is true and there is a `seed_text` (before, a seed file was sent without it). Never use it with real user data |
 | `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
 | `size` | 240 | The most questions the app gets while the suite is made, 20 to 1000. Replacements are included, retries are not (T17) |
 | `seed` | 7 | Random seed |

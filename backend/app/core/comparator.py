@@ -18,14 +18,14 @@ import time
 import numpy as np
 from scipy.stats import norm
 
-from app.core.evaluator import JUDGE_METRICS, summarize_loaded
+from app.core.evaluator import JUDGE_METRICS, UNSCORED, summarize_loaded
 from app.core.marks import is_final
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
 from app.judge.llm_judge import CALIBRATED
-from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
+from app.judge.rules import NEEDS_REVIEW, classify_error, is_app_error, normalize, version_conflict
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -251,6 +251,13 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
     }
 
 
+def _only_errors(run: dict, results: list[dict]) -> bool:
+    """Whether a finished run has no reply to score, and errors of the app in it."""
+    return (run["status"] in ("completed", "failed")
+            and all(classify_error(r["error"]) in UNSCORED for r in results)
+            and any(is_app_error(r["error"]) for r in results))
+
+
 def _needs_review(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str], load_replies) -> dict:
     """The replies of each run that a person should read, with up to 3 examples.
     Nothing here changes a metric or a verdict."""
@@ -321,6 +328,45 @@ def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     }
 
 
+def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
+                load_replies) -> dict | None:
+    """Questions that the baseline answered, and never with an error of the app,
+    and that the candidate now fails with one (A2). `unreachable`: attempts at
+    them that failed on the network or on our side, which says nothing about the
+    app. None if there is neither."""
+    own: dict = {name: {} for name in results}  # run: {case: [result]}
+    for name, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared:
+                own[name].setdefault(case, []).append(row)
+    answered = sorted(
+        case for case, rows in own["baseline"].items()
+        if case in own["candidate"] and any(row["error"] is None for row in rows)
+        and not any(is_app_error(row["error"]) for row in rows))
+    newly = {case: [row for row in own["candidate"][case] if is_app_error(row["error"])] for case in answered}
+    newly = {case: rows for case, rows in newly.items() if rows}
+    lost = [row for case in answered for row in own["candidate"][case]
+            if classify_error(row["error"]) == "infra_error" and not is_app_error(row["error"])]
+    if not newly and not lost:
+        return None
+    texts = load_replies([str(rows[0]["id"]) for rows in newly.values()]) if newly else {}
+    found = []
+    for case, rows in newly.items():
+        question = texts[str(rows[0]["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (cases[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({
+            "test_case_id": case, "question": None if secret else _quote(question) or None,
+            "error": rows[0]["error"], "failed": len(rows), "attempts": len(own["candidate"][case]),
+        })
+    return {
+        "newly": sorted(found, key=lambda f: (-f["failed"] / f["attempts"], f["test_case_id"])),
+        "unreachable": {"attempts": len(lost), "questions": len({str(r["test_case_id"]) for r in lost}),
+                        **({"example": lost[0]["error"]} if lost else {})},
+    }
+
+
 def compare_runs(
     repo: Repository,
     baseline_run_id: str,
@@ -351,7 +397,10 @@ def compare_runs(
         for name, run in runs.items()
     }
     for name, loaded in data.items():
-        if not loaded["summary"]["evaluated"]:
+        # A new version that only returns errors has nothing to score. That is a
+        # finding about it (A2), not a run that nobody has evaluated.
+        if not loaded["summary"]["evaluated"] and not (
+                name == "candidate" and _only_errors(runs[name], loaded_runs["results"].get(wanted[name], []))):
             raise ComparisonError(f"{name} run has not been evaluated, or not since it was continued")
 
     base, cand = data["baseline"], data["candidate"]
@@ -429,6 +478,14 @@ def compare_runs(
             f"in the baseline and {rejections['candidate']['attempts']} in the candidate. They count neither as "
             "passed nor as failed")
 
+    errors = _app_errors(results, by_id, shared, repo.load_replies)
+    if errors and errors["unreachable"]["attempts"]:
+        lost = errors["unreachable"]
+        warnings.append(
+            f"{lost['attempts']} attempt(s) at {lost['questions']} question(s) that the baseline answered got no "
+            f"reply in the candidate, for example {lost['example']}. That is the network, a gateway or this "
+            "platform, so it is not counted against the new version: run it again to test those questions")
+
     report = {
         "baseline_run_id": baseline_run_id,
         "candidate_run_id": candidate_run_id,
@@ -458,6 +515,7 @@ def compare_runs(
         "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
         # Only when there is one, so that other reports stay as they were.
         **({"rejected": rejections} if rejections else {}),
+        **({"app_errors": errors} if errors and errors["newly"] else {}),
     }
     rows = [
         {

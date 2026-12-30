@@ -98,7 +98,10 @@ def llm_client(tmp_path, provider):
 
 
 def generate(repo, app_id, mock_app, client=None, **options):
-    options = Options(**{"seed_text": MOCK_SEED, "use_llm": client is not None, **options})
+    # A test that gives a client wants it asked, so it allows that.
+    options = Options(**{"seed_text": MOCK_SEED, "use_llm": client is not None,
+                         "allow_external_llm": client is not None and options.get("seed_text", "") is not None,
+                         **options})
     suite_id = create_suite_shell(repo, app_id, None, options)
     meta = asyncio.run(fill_suite(repo, suite_id, options, client, factory(mock_app)))
     return suite_id, meta
@@ -583,7 +586,9 @@ def counting(mock_app):
 
 
 def make(repo, app_id, counting, client=None, **options):
-    options = Options(**{"seed_text": MOCK_SEED, "use_llm": client is not None, **options})
+    options = Options(**{"seed_text": MOCK_SEED, "use_llm": client is not None,
+                         "allow_external_llm": client is not None and options.get("seed_text", "") is not None,
+                         **options})
     suite_id = create_suite_shell(repo, app_id, None, options)
     meta = asyncio.run(fill_suite(repo, suite_id, options, client, lambda app: HttpChatAdapter(
         app["endpoint_url"], app["auth_env_var"], transport=counting)))

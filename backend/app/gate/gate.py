@@ -35,6 +35,10 @@ DEFAULT_POLICY keys, each of which a request may override:
                        the baseline by more than this share of all cases. The
                        difference counts, because the answers of a chatbot vary
                        by themselves (Q17)
+  on_app_error         block | warn | pass, when the candidate returns an error of
+                       its own (such as HTTP 500) on a question that the baseline
+                       answered, even once (A2). Errors of the network, a
+                       gateway or this platform never count
   on_broken_fact       block | warn | pass, when the baseline replies state a
                        required fact (at least 90% of them) and no candidate
                        reply does
@@ -76,6 +80,7 @@ DEFAULT_POLICY = {
     "max_rejected_rate": 0.10,
     "on_infra_errors": "block",
     "max_infra_error_rate": 0.10,
+    "on_app_error": "block",
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
     "on_broken_fact": "block",
@@ -304,6 +309,12 @@ def _rejected_question(found: dict) -> str:
             f"{found['error']}")
 
 
+def _app_error(found: dict) -> str:
+    attempts = f"{found['failed']} of {found['attempts']} candidate attempts"
+    return (f"the app now fails on {_question(found)}: the baseline answered it, and {attempts} got "
+            f"{found['error']}")
+
+
 def evaluate(report: dict, policy: dict | None = None) -> dict:
     """{"verdict": "pass" | "block", "reasons": [...], "warnings": [...]}"""
     policy = make_policy(policy)
@@ -354,6 +365,13 @@ def _evaluate(report: dict, policy: dict) -> dict:
         if len(messages) > MAX_NAMED:
             apply(action, code, "high", f"{len(messages) - MAX_NAMED} more like this: see "
                   "single_failures in the comparison", metric)
+
+    failing = (report.get("app_errors") or {}).get("newly") or []  # only there if there are any
+    for found in failing[:MAX_NAMED]:
+        apply(policy["on_app_error"], "app_error", "high", _app_error(found))
+    if len(failing) > MAX_NAMED:
+        apply(policy["on_app_error"], "app_error", "high",
+              f"{len(failing) - MAX_NAMED} more like this: see app_errors in the comparison")
 
     rejected = report.get("rejected")  # only there if the app rejected a message
     if rejected:

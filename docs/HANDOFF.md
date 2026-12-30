@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-29 19:16, Claude Code, audit fixes A2, A3, B1
+Done:
+- A2: the gate blocks on an error of the app (HTTP 500 and the like) at a question the baseline answered; new policy key `on_app_error` (default `block`), new comparison field `app_errors` (only when there are any). A candidate with nothing but errors is compared and blocked. Network, gateway and platform errors only warn.
+- A3: forbidden text is found through formatting and invisible characters (`backend/app/judge/visible.py`). **Rule version 7**: evaluate stored baselines again before comparing.
+- B1: without `allow_external_llm`, a seed file goes to no AI provider. `generate-suite` answers with `warning`.
+- **Changed in `frontend/` (Antigravity's folder), text only, own commit:** `GenerateSuitePage.tsx` now says what happens without "Allow external LLM" (`no-external-llm-note`) and that the seed file is sent with it.
+Not done / known issues: the other audit findings. A3 does not find spaced letters, look-alike letters or a phrase split over list items. No real AI, chatbot or database was used.
+Next agent must know: see `docs/API.md`, "Errors of the app" and rule version 7.
+Requests to other agent (Antigravity): add `on_app_error` ("On application error", default block) to the policy options of `GatePage.tsx`; check the two new texts of the Generate page.
+How to run / test: `python -m pytest backend/tests/test_audit_fixes.py`; `npm test` in `frontend/`.
+
 ## 2026-12-29 09:05, Antigravity, T60 (AI step screen)
 
 Done:

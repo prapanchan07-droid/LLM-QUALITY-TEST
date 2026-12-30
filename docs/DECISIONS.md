@@ -4,6 +4,9 @@ Newest first.
 
 | Date | Decision | Reason | Alternatives rejected |
 |------|----------|--------|-----------------------|
+| 2026-12-29 | The gate blocks when the candidate returns an error of its own (HTTP 500, 501, 505 to 508, 510, or an error in its stream) on a question the baseline answered, even once. 429, 502, 503, 504, 511, 52x, connection errors and failures of the platform never count against the app | Audit A2: a version that crashed on 3 of 30 questions passed. The user's rule: problems on our side or the network must not count. The adapter already tries a 500 three times | Block only when every attempt at a question fails, or above a share; count 502 and 503 too |
+| 2026-12-29 | Forbidden text is also searched as a reader sees the reply, without marks and invisible characters (rule version 7) | Audit A3: a secret with one word in bold passed. The check as written stays, so nothing found before is lost | Compare letters and digits only, which would block "5*7" for "57" |
+| 2026-12-29 | No seed file and no fact goes to an AI provider without `allow_external_llm` | Audit B1. AI-written questions from a seed file now need the permission | A seed file given by the caller counts as permission (before) |
 | 2026-12-23 | `psycopg` 3 with `psycopg-pool`, plain SQL | Small, direct, and migrations are already SQL; prepared statements off for Supabase's transaction pooler | SQLAlchemy, asyncpg |
 | 2026-12-23 | Migration runner records applied files in `schema_migrations` | Re-running is safe | Re-running every file; Alembic |
 | 2026-12-23 | RLS enabled with no policies on all tables | Supabase exposes `public` over REST; this closes it | Leaving RLS off; a separate schema |

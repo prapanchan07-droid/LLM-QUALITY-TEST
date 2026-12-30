@@ -159,8 +159,8 @@ def test_the_language_rationale_shows_the_foreign_words():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 6
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {6}
+    assert RULE_VERSION == 7
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {7}
 
 
 def test_version_conflict():

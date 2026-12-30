@@ -741,6 +741,11 @@ def get_gate(gate_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     return _with_comparison(found, repo.get_comparison(found["comparison_id"]))
 
 
+NO_AI = ("allow_external_llm is not set, so nothing is sent to an AI provider: the questions are made from "
+         "templates only. Set it to let a free-tier provider read the seed file or the facts and write questions, "
+         "and only for synthetic or public texts")
+
+
 class GenerateIn(BaseModel):
     seed_text: str | None = Field(None, max_length=200_000)
     categories: list[str] | None = None
@@ -832,7 +837,10 @@ def post_generate(
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(fill_in_background, repo, suite_id, options, adapter_factory=factory)
-    return {"suite_id": suite_id, "status": "running"}
+    started = {"suite_id": suite_id, "status": "running"}
+    if options.use_llm and not options.allow_external_llm and caller.operator:
+        started["warning"] = NO_AI
+    return started
 
 
 @router.get("/suites/{suite_id}/generation")
