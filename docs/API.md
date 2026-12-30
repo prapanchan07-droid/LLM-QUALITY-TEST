@@ -126,10 +126,11 @@ Same rules as the runs API, `404` for an unknown run.
 #### Saved verdicts
 A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key).
 
-**Carried over from version 6.** Under rule version 7, a verdict made under version 6 is kept too, and stored as version 7, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 6)`, and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
+**Carried over from versions 6 and 7.** Under rule version 8, a verdict made under version 6 or 7 is kept too, and stored as version 8, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 7)` (or 6), and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
 
 It is **removed** when:
 - it was made under a rule version older than 6, or one that `CARRIED_OVER` does not list;
+- a later rule change makes the reply fail;
 - another judge answered in this evaluation (a run holds the verdicts of one judge only: replies that judge did not reach stay unjudged);
 - the reply no longer passes the rules, for example because a connection setting changed.
 
@@ -256,9 +257,11 @@ It is a mark on the reply, not a check with a pass rate:
 | Where | What the mark does |
 |---|---|
 | The reply, `overall`, the quality report | Not counted as right. `contains` in the summary and in the report does not count it as passed |
-| Comparison and release gate | **Nothing changes.** The verdict goes by `contains` as before, so the table still counts the reply as stating the fact. The gate adds a warning and never blocks on the mark |
+| Comparison and release gate | **Nothing changes.** The verdict goes by `contains` as before, so the table still counts the reply as stating the fact. The gate adds a warning and never blocks on the mark. One case is not a mark but a failure, see below |
 | Judge | If the judge is on, marked replies are sent first. Its verdict is shown next to the mark, which stays |
 | Making a suite | A marked reply does not hold a question back |
+
+**A denial with another amount (rule version 8).** If the value that the reply only denies is an amount (a time, a price, a percentage, a date), and a sentence without a negator gives an amount of the same unit, `contains` **fails**: "It does not last 20 days. It lasts 120 days." The rationale reads `missing: ['20 days']; only denied, and another amount is given: “...”`. Without another amount of that unit, the reply only gets the mark. A correct reply that the detector misreads and that also names another amount of the same unit fails here, for example "It does not expire before 20 days. Refunds take 5 days."
 
 **How it decides.** The reply is cut into clauses. A clause that states the fact is read for a negator (`not`, `no`, `never`, `nothing`, `नहीं`, Tamil verbs ending in `-ாது`, `-ில்லை` and similar). Common phrases that deny nothing are removed first ("no problem", "no extra cost", "not used"). The expected answer (`behaviour`) is read in the same way, and the reply is marked only if it denies what the expected answer affirms. A single clause that states the fact without denying it is enough to leave the reply unmarked.
 

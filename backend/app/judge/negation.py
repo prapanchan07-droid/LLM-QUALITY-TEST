@@ -135,6 +135,11 @@ def _denies(reply: tuple[bool, bool], expected: list[tuple[bool, bool]]) -> bool
     return not beyond or any(past and not said_no for said_no, past in expected)
 
 
+def affirmed(reply: str) -> list[str]:
+    """The clauses of a reply that deny nothing."""
+    return [clause for clause in clauses(reply) if not _reading(clause)[0]]
+
+
 def denied(reply: str, answer: str, values: list[str | list[str]],
            states: Callable[[str, str | list[str]], bool]) -> list[tuple[str, str]]:
     """(value, clause of the reply) for each value that the reply states only in

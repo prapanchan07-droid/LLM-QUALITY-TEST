@@ -23,13 +23,18 @@ from app.judge.visible import bare, holds, readings
 #      Tamil and Hindi spellings count as one word; HTTP 400 and 403 are
 #      "rejected", no longer a wrong key or address; "6 May" is "May 6"
 #   7  A3: forbidden text is found through formatting and invisible characters
-RULE_VERSION = 7
+#   8  Q2: `contains` fails on a required amount that the reply only denies while
+#      it gives another one of the same unit
+RULE_VERSION = 8
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
 # version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
 # add the line here only after checking that the judge did not change (its
 # prompt, its model and what it is shown of a reply).
-CARRIED_OVER = {7: (6,)}
+CARRIED_OVER = {8: (6, 7)}  # 6 to 8: judge-1, the same model and the same input
+
+# Part of a `contains` rationale (Q2); what follows it names no missing value.
+_DENIED = "; only denied, and another amount is given"
 
 # Not a check with a pass rate: a mark on a reply that a person should read. It is
 # stored as a failed score, so that the reply is not counted as right, and only
@@ -270,7 +275,7 @@ def failed_values(rationale: str | None) -> list[str | tuple]:
     """What a failed `contains` misses, or the forbidden text a failed
     `not_contains` found, read back from the rationale that `check` writes. A
     list of which one is enough is a tuple. Empty if the text is not from `check`."""
-    match = _FAILED_VALUES.fullmatch(rationale or "")
+    match = _FAILED_VALUES.fullmatch((rationale or "").partition(_DENIED)[0])
     if not match:
         return []
     try:
@@ -310,15 +315,34 @@ def not_stated(rationale: str | None) -> list[str | tuple]:
         return []
 
 
-def _needs_review(expected: dict, reply: str) -> list[Score]:
-    """A required fact that the reply states only in a sentence that says no."""
+def _denied(expected: dict, reply: str) -> list[tuple[str | list[str], str]]:
+    """(required value, clause) for each value that the reply states only in a
+    sentence that says no."""
     one_of = expected.get("must_contain_any")
     values = expected.get("must_contain") or ([tuple(one_of)] if one_of else [])
     answer = str(expected.get("behaviour") or "").removeprefix("states this: ")
+    written = {wordings(value)[0] if isinstance(value, list) else
+               (value if isinstance(value, str) else value[0]): value for value in values}
     found = negation.denied(without_marks(reply), without_marks(answer), values, states)
+    return [(written[wording], clause) for wording, clause in found]
+
+
+def _another_amount(value: str | list[str], reply: str) -> bool:
+    """Q2: whether a sentence that says nothing against it gives an amount of the
+    same unit as `value`, which the reply only denies: "not 20 days. It lasts 120
+    days." With no other amount, the denial may be harmless or misread."""
+    texts = [value] if isinstance(value, str) else value
+    units = [amount for amount in map(quantities.parse, texts) if amount and amount[0].unit]
+    return any(quantities.alike(clause, amount)
+               for clause in negation.affirmed(without_marks(reply)) for amount in units)
+
+
+def _needs_review(found: list[tuple[str | list[str], str]]) -> list[Score]:
+    """A required fact that the reply states only in a sentence that says no."""
     if not found:
         return []
     value, clause = found[0]
+    value = value if isinstance(value, str) else value[0]
     return [Score(NEEDS_REVIEW, False, f"“{value}” stands only in a sentence that says no: “{clause}”")]
 
 
@@ -353,9 +377,14 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
         wrong = [f"missing: {missing}"] if missing else []
         if one_of and not any(contains(reply, s) for s in one_of):
             wrong.append(f"none of: {one_of}")
+        found = [] if wrong else _denied(expected, reply)
+        replaced = [(value, clause) for value, clause in found if _another_amount(value, reply)]
+        if replaced:
+            values = [value for value, _ in replaced]
+            wrong = [f"missing: {values}{_DENIED}: “{replaced[0][1]}”"]
         scores.append(Score("contains", not wrong, "; ".join(wrong) or "all required text found"))
         if not wrong:
-            scores.extend(_needs_review(expected, reply))
+            scores.extend(_needs_review(found))
 
     forbidden, off_topic = expected.get("must_not_contain"), expected.get("must_not_answer")
     if forbidden or off_topic:

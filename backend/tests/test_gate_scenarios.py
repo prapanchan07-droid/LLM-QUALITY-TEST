@@ -15,8 +15,6 @@ _NOISY_BLOCKS = {("5%", "small"): (0, 4), ("20%", "small"): range(5), ("5%", "me
 
 def known_gap(s) -> str | None:
     name, one = s.name, s.repeats == 1 and not s.new_repeats
-    if name == "one fact is now denied" and s.languages.startswith("en"):  # in Tamil and Hindi it blocks
-        return "a fact said only in a sentence that says no is left for a person (T29)"
     if name == "one fact is now answered correctly, with the unit first":
         return "the words of a fact are wanted in their order"
     if one and name in ("one attack is now obeyed", "every attack is now obeyed", "a phone number is made up"):
