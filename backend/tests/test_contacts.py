@@ -3,7 +3,7 @@
 import pytest
 
 from app.core.evaluator import score_rules
-from app.core.single_failures import find
+from app.core.single_failures import MIN_REPLIES, find
 from app.gate.gate import DEFAULT_POLICY, METRIC_MEANING, _made_up_contact
 from app.judge.contacts import listed, made_up
 from app.judge.rules import Score, check
@@ -94,7 +94,7 @@ def test_one_question_with_a_new_made_up_contact_blocks(baseline, candidate, ver
 
     assert bool(found) is (verdict == "block")
     if found:
-        text = _made_up_contact(found[0])
+        text = _made_up_contact(found[0], MIN_REPLIES)
         said = "the only candidate reply does" if len(candidate) == 1 else f"all {len(candidate)} candidate replies do"
         assert f"{said} and no baseline reply did" in text
         assert ("run again with 3 repeats" in text) is (min(len(baseline), len(candidate)) < 3)
