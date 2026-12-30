@@ -120,10 +120,11 @@ Status values: todo, in progress, review, done.
 | Playground tests (T68) | done | Claude Code | t68-playground-tests (merged, PR #135) | 2026-12-30 |
 | Runs screen load errors (T69) | done | Claude Code | t69-runs-screen (merged, PR #136) | 2026-12-30 |
 | Gate rule changes (T71) | done | Claude Code | t71-gate-rules (merged, PR #137) | 2026-12-30 |
-| Denials and `<h1>` (T72) | review | Claude Code | t72-denial-and-h1 | 2026-12-30 |
-| Stop a dead run (T73) | review | Claude Code | t73-stop-dead-run | 2026-12-30 |
-| Archived apps refuse work (T74) | review | Claude Code | t74-archived-apps | 2026-12-30 |
-| API and SRS docs (T78) | review | Claude Code | t78-docs-current | 2026-12-30 |
-| Limits per user, deleted users (T75) | review | Claude Code | t75-user-limits | 2026-12-30 |
-| Difficult chatbot (T76) | review | Claude Code | t76-difficult-bot | 2026-12-30 |
-| Remaining wrong verdicts: rule questions (T77) | review | Claude Code | t77-remaining-verdicts | 2026-12-30 |
+| Denials and `<h1>` (T72) | done | Claude Code | t72-denial-and-h1 (merged, PR #142) | 2026-12-30 |
+| Stop a dead run (T73) | done | Claude Code | t73-stop-dead-run (merged, PR #143) | 2026-12-30 |
+| Archived apps refuse work (T74) | done | Claude Code | t74-archived-apps (merged, PR #144) | 2026-12-30 |
+| API and SRS docs (T78) | done | Claude Code | t78-docs-current (merged, PR #145) | 2026-12-30 |
+| Limits per user, deleted users (T75) | done | Claude Code | t75-user-limits (merged, PR #146) | 2026-12-30 |
+| Difficult chatbot (T76) | done | Claude Code | t76-difficult-bot (merged, PR #147) | 2026-12-30 |
+| Remaining wrong verdicts: rule questions (T77) | done | Claude Code | t77-remaining-verdicts (merged, PR #148) | 2026-12-30 |
+| Approved rule changes R1, R2, R4, R6 (T79) | review | Claude Code | t79-approved-rules | 2026-12-30 |
