@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 19:00, Claude Code, playground tests (T68)
+Done: at the owner's request, fixed the 5 failing tests in `demo_apps/playground/tests`: newer Starlette test clients answer with `httpx2` responses, which the test's stand-in transport passed to `httpx`. Only the test changed.
+Not done / known issues: CI does not run the playground tests.
+Next agent must know: do not pass a `TestClient` response on as an `httpx.Response`.
+Requests to other agent (Antigravity): none.
+How to run / test: `python -m pytest demo_apps/playground/tests`.
+
 ## 2026-12-30 18:55, Claude Code, sign-in check (T67)
 Done: checked sign-in and ownership. Added a two-user isolation test on real PostgreSQL. Fixed: an optional id sent as `null` got 404 with sign-in on; and, at the owner's request in `frontend/App.tsx`, an admin key typed on the sign-in screen was ignored while the browser held a session token. New `docs/SIGN_IN_SETUP.md`. Sign-in was not turned on.
 Not done / known issues: never tried against a real Supabase project. Numbers of apps, imports, facts and versions are not limited for other users.
