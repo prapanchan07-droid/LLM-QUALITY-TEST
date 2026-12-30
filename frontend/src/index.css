@@ -412,7 +412,7 @@ th {
 }
 
 .muted {
-  color: #6b7280;
+  color: #4b5563;
 }
 
 .small-note {
@@ -458,7 +458,7 @@ th {
 
 .judge-quota-note {
   font-size: 0.78rem;
-  color: #6b7280;
+  color: #4b5563;
 }
 
 .compare-report {
@@ -896,6 +896,7 @@ a:focus-visible {
 }
 
 @media (min-width: 1440px) {
+
   .topbar-inner,
   .main {
     max-width: 1280px;
@@ -956,6 +957,7 @@ summary:focus-visible {
 }
 
 @media (max-width: 640px) {
+
   .panel-header,
   .header-actions,
   .controls,
