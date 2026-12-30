@@ -836,7 +836,7 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
             </label>
             {operator && (
               <label className="control-label">
-                <span>Key variable name (optional, in server .env)</span>
+                <span>Key variable name (optional — leave blank if using Chatbot key)</span>
                 <input
                   type="text"
                   aria-label="Key variable name"
