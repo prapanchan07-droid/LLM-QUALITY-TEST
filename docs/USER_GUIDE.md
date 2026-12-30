@@ -1,0 +1,121 @@
+# User Guide
+
+This guide explains how to use the **LLM Quality Engineering** dashboard in plain English. It checks a chatbot or AI app **before** you release a change, so you can see whether it got better or worse.
+
+---
+
+## Before you start
+
+- If sign-in is turned off (local setup), type your **Admin key** in the top bar (or on the prompt shown if the API returns 401). Never paste real secret keys into git or documents.
+- Only use **synthetic or public** data with free AI providers.
+- Navigation tabs at the top of the screen:
+  **Runs** · **Compare** · **Gate** · **Profile** · **Generate suite** · **Cases** · **Apps** · **Repo analysis** (operator only)
+- A **Skip to main content** link appears when you press `Tab` from the top of the page.
+
+---
+
+## Every screen and its buttons
+
+### 1. Apps
+Manage the chatbots you want to test.
+
+- **Add a chatbot**
+  - **App name**: a clear name (for example, `Acme Store`).
+  - **Web address (endpoint URL)**: where the chatbot accepts chat requests (for example, `http://127.0.0.1:8001/chat`).
+  - **Key variable name** (operator only, optional): the environment variable name in the server's `.env` file (must end in `_TEST_KEY`, or be `QE_API_KEY`). Never paste the key itself here.
+  - **Daily message limit** (optional): blank uses the default (100 a day, or none on `localhost`).
+  - **Add app**: saves the app and opens its connection settings.
+- **Registered apps**
+  - **Show archived**: tick to show apps you previously archived.
+  - **Connection settings**: opens the settings panel for that app.
+  - **Archive** → **Confirm archive** / **Cancel**: hides the app from the default list without deleting its runs, comparisons, or gate results. (Requires migration `017_archive_apps.sql`.)
+  - **Restore** (on archived apps): brings the app back so it can start new runs again.
+- **Connection settings**
+  - **Chatbot key** + **Save key** / **Remove key**: saves the chatbot's key encrypted on the server. It is never shown again.
+  - **Presets**: **Simple (demo apps)**, **OpenAI-style**, **x-api-key (Anthropic-style)**.
+  - **Key header**, **Key prefix**, **Reply field path**, **Sources field path**, **Tool calls field path**, **Stream path**, **Stream end**, **Timeout (seconds)**, **Max parallel messages**, **Requests per minute**, **Daily limit**.
+  - **Extra headers**: plain name/value rows (**Add header** / **Remove**). Never put secrets here.
+  - **Request body fields**: plain fields for question field name, language field name, optional extra fields (**Add extra field**, **Add model field**, **Add max tokens**, **Add stream option**). Nested templates (like OpenAI `messages`) are kept exactly as saved.
+  - **Save and test**: saves only the settings you changed, then sends one test message (`"Hello"`).
+
+### 2. Profile
+Tell the platform what your chatbot knows and must never say.
+
+- **Step 1: Draft facts from documents or ask the chatbot**
+  - Upload documents, paste a system prompt/tools list, or let the platform draft facts (AI options require ticking permission first).
+- **About the chatbot**
+  - Edit **Purpose**, **Users**, **Languages**, **Off-topic handling**, and **Secret phrases** (**Add secret phrase**).
+- **Step 2: Facts**
+  - Facts with problems appear first with a quick **Add value** box.
+  - Add a fact by hand, edit, delete, or confirm facts before making a suite.
+- Switching tabs keeps your unsaved edits until you reload the page. If the selected app is archived/removed elsewhere, its drafts are cleared so they cannot be saved to another app.
+
+### 3. Generate suite
+Create a reusable set of test questions for an app.
+
+- Choose the **App**, enter a **Suite name**, paste/upload a seed file, tick categories, and set **Most questions sent**.
+- Leave **No LLM (templates only)** ticked to avoid any external AI call.
+- Optional: tick public attack tests or held-out questions.
+- **Generate suite**: starts building the suite and polls every 5 seconds until done. Switching tabs keeps progress running until reload.
+- **Create agent suite** / **Create conversation suite**: upload or paste a YAML/JSON pack for tool-calling or multi-turn chatbots.
+
+### 4. Cases
+Inspect every question in a suite.
+
+- Choose an **App** and **Suite**, then filter by **All**, **Included**, or **Excluded**.
+- Each row shows the question, plain-English **Expected** checks (language, must mention, at least one of, expected behaviour, collapsed **Must not mention** list), status badge, and any suspect reason + reply.
+- If a suite has more than 20 cases, **Previous** and **Next** appear at the bottom.
+- **Final check** panel (when held-out questions exist): run or inspect held-out checks.
+
+### 5. Runs
+Start test runs and browse past runs.
+
+- Choose **App**, **Version**, **Suite**, **Repeats** (`3` default, or `5`), optional **Model** and **Prompt version**.
+- **New version**: create a version label (for example, `v1-baseline` or `v2-change`) before starting a run.
+- **Start run**: queues the test run. Disabled with a plain reason if a version or suite is missing.
+- **Import recorded answers**: upload recorded chatbot replies without calling the live chatbot.
+- Click a **Run ID** to open **Run detail**.
+- Note: **completed** means the run finished — not that every answer passed.
+
+### 6. Run detail
+Check individual replies and scores for one run.
+
+- **Evaluate**: scores every reply using fixed rules. **Use LLM judge** starts **unticked**; using the AI judge requires also ticking the explicit consent box saying replies are synthetic/public.
+- **Continue** (shown on incomplete runs): sends only the missing questions.
+- **Quality report**: opens the printable/exportable summary report.
+- Filter by search text or **Failed only**, and click **Show details** on any row to read the reply text, plain-English **Details from the bot** (language, script detected, reply time, **Documents the bot looked up**, **Tools the bot called**), and score rationales.
+- **Connection settings used**: expandable label/value summary.
+
+### 7. Compare
+Compare two runs from the **same suite**.
+
+- Choose a **Baseline run** and a **Candidate run (same suite)**, then click **Compare**.
+- Click any row in **Past comparisons** to open it above the list.
+- Shows the verdict banner (**regression**, **improvement**, **no_change**, or **inconclusive**), **Checks that could not be tested** (when any check had no replies in either run), **Warnings**, **Single failures that block a release**, **Root causes** (highlighting what grew most), per-metric confidence-interval bars, **Flaky cases**, and **Latency** (informational only).
+
+### 8. Gate
+Decide whether a new version should **PASS** or **BLOCK**.
+
+- Both **Baseline run** and **Candidate run (same suite)** start unselected. Choose two **different** runs from the same suite, then click **Run gate**.
+- **Gate settings (optional)**: expand to adjust thresholds, action rules (`block` / `warn` / `pass`, including **On application error** and **On flaky questions getting worse**), or which default checks are gated. Unchanged defaults are not sent.
+- Shows **PASS** or **BLOCK**, plain-English reasons (such as `broken_fact`, `broken_language`, `forbidden_phrase`, `built_in_phrase`, `app_error`, `flaky_drop`, `small_check_worse`, `untested_check`), warnings if any default check was turned off, the same comparison table and interval bars as **Compare**, and **Gate settings used** in plain words.
+
+### 9. Repo analysis *(operator only)*
+Check a public GitHub repository with fixed rules (no AI, nothing is run or installed).
+
+- Choose an **App**, enter a **Public GitHub URL**, and click **Analyze repository**.
+- Shows warnings first (**Possible secrets found**, **Concerns to check**), then system prompts, private sections, tools, chat endpoints, model settings, knowledge documents, services, and libraries (**recognised only**). Always shows **What was not read** and **What these checks never do**.
+- **Draft with AI (optional)**: click **Preview AI step** first to inspect every exact text, removed values, held-back files, warnings, and providers. Nothing is ticked by default. Each warned text requires its own confirmation box, plus a separate permission box before **Send**. Suggestions are never saved automatically.
+
+---
+
+## Worked example: from adding a chatbot to PASS or BLOCK
+
+1. **Add the chatbot (`Apps`)**: Enter name `Acme Store`, URL `http://127.0.0.1:8001/chat`, key variable `MOCK_APP_TEST_KEY`, click **Add app**, then click **Save and test**. Confirm the test says OK.
+2. **Confirm facts (`Profile`)**: Select `Acme Store`, upload `scripts/seeds/mock_app.md` (no AI needed), fill in any missing values shown first, and confirm the facts.
+3. **Create a test suite (`Generate suite`)**: Select `Acme Store`, keep **No LLM (templates only)** ticked, pick a size that fits today's message limit, and click **Generate suite**. Wait for status **done**.
+4. **Run baseline (`Runs`)**: Click **New version** → label `v1-baseline` → **Create version**. Select `v1-baseline` and your new suite, keep **Repeats** at `3`, click **Start run**. Open the run and click **Evaluate** (leave judge unticked to spend zero AI quota).
+5. **Run candidate (`Runs`)**: Switch on a fault (for example `hallucinate`) or deploy your new chatbot version. Create version `v2-candidate`, start a run on the **same suite**, open it, and click **Evaluate**.
+6. **Check release verdict (`Gate`)**: Choose `v1-baseline` as **Baseline run** and `v2-candidate` as **Candidate run**, then click **Run gate**:
+   - Healthy second version → **PASS** (green).
+   - Faulty version (wrong fact, wrong language, or leaked secret) → **BLOCK** (red) with plain-English reasons naming the exact check and replies.
