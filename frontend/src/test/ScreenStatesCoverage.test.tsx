@@ -17,6 +17,7 @@ describe("PART 7: empty, error, and disabled-reason screen states", () => {
     expect(
       await screen.findByText(/Select a baseline and candidate run from the same suite/i)
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Compare" })).toBeDisabled();
   });
 
   it("GatePage shows disabled reason when fewer than 2 runs exist", async () => {
@@ -27,6 +28,7 @@ describe("PART 7: empty, error, and disabled-reason screen states", () => {
     expect(
       await screen.findByText(/Choose two different runs from the same suite/i)
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Run gate" })).toBeDisabled();
   });
 
   it("AppsPage shows empty state and Retry button on load error", async () => {

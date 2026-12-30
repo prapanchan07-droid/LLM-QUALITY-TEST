@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, Runs screen load errors (T69)
+Done, at the owner's request, in `frontend/`:
+- Runs: when versions or suites cannot be loaded, the screen shows the real error with Retry, not "Create a version first". The last app's versions no longer stay selected, so a run cannot start with another app's version while the new lists load or after they fail.
+- A version that was created is no longer reported as failed when only reading the list again fails.
+- The two weak tests now check something: disabled Compare and Run gate buttons; where long Tamil and Hindi text is put, the scroll and wrap rules, and no raw JSON.
+Not done / known issues: the new error box was not looked at in a real browser (same classes as the other error boxes). jsdom lays nothing out, so the wrapping test reads the rules, not the picture.
+Next agent must know: `listsFor` in `RunsPage.tsx` says which app the version and suite lists belong to; Start run is off until it matches.
+Requests to other agent (Antigravity): none. Pull before changing `RunsPage.tsx`.
+How to run / test: `cd frontend && npm test && npm run build`.
+
 ## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
 Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
 Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
