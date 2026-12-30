@@ -58,7 +58,7 @@ Archived apps are left out. `?include_archived=true` lists them too, and then ea
 ### POST /apps/{id}/archive and /restore
 Hides an app, or shows it again (needs migration 017). Nothing is deleted: its versions, suites, runs, comparisons and gate results stay and can be read.
 - Response: `200 {id, archived_at}`. Archiving twice keeps the first time. `404` unknown app; `503` without migration 017, which only these two need.
-- An archived app cannot start a new run or final check (`422`). **This stops new runs only:** continuing a run it already has, a connection test, a profile draft and making a suite still send it messages.
+- An archived app cannot start a new run or final check (`422`), continue a run, or get a new test set: generating, an agent or conversation pack, and an import are refused (`409`, T74). A connection test and a profile draft still send it messages.
 
 ### GET /apps/{id}/versions
 Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
@@ -105,7 +105,7 @@ Sends only the questions that have no result yet (T17b), for example on the day 
 - A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away. The one exception is the unanswered end of a run that stopped early (above).
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
-- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `409`, with the reason in `detail`: the app is archived (T74), the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
 - `429` (T36): another user has 2 other runs going.
 - `404` unknown run.
 

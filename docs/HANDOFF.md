@@ -14,6 +14,12 @@ Not done / known issues: only runs stop early; making a suite against a dead cha
 Next agent must know: `app/core/dead.py`. `Adapter.ask_ahead` sends one question without waiting behind the others.
 Requests to other agent (Antigravity): the Runs screen should show `error` of a failed run next to the Continue button, if it does not already.
 How to run / test: `cd backend && python -m pytest tests/test_dead_app.py`.
+## 2026-12-30 23:30, Claude Code, archived apps (T74)
+Done: an archived app now refuses `POST /runs/{id}/continue` and everything that makes a test set (generate, agent pack, conversation pack, import), with `409` and the reason. New runs were refused already. The command line scripts refuse too.
+Not done / known issues: an archived app can still be asked by the connection test and the profile draft. No migration.
+Next agent must know: `require_active_app` in `app/api/routes.py` for new routes that make a suite.
+Requests to other agent (Antigravity): hide or disable "Continue", "Generate" and "Import" for archived apps; until then the message of the `409` is shown.
+How to run / test: `cd backend && python -m pytest tests/test_archive_app.py`.
 
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
