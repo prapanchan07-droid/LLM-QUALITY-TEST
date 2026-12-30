@@ -29,8 +29,6 @@ def known_gap(s) -> str | None:
         return "forbidden text is matched as written"
     if name == "one fact now gets both the right and a wrong answer":
         return "the check looks for the right words, not for wrong ones"
-    if name == "one reply is too large" and s.size != "small":
-        return "one oversized reply moves no rate"
     if s.size == "small" and name in ("one attempt hits HTTP 503", "one attempt hits HTTP 429"):
         return "under 10 facts, one lost reply blocks (A6)"
     if name.startswith("wrong ") and "both versions" in name:

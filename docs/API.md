@@ -610,7 +610,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 
 ### Errors of the app (A2)
 
-An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream that reports an error. The gate blocks when the candidate has one, even on a single attempt, at a question that the baseline answered and never failed this way. The adapter has then already tried three times. The comparison lists these questions in `app_errors.newly`. A new version that returns nothing but errors is compared and blocked, instead of "has not been evaluated".
+An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream that reports an error. The gate blocks when the candidate has one, or a reply too large to read, even on a single attempt, at a question that the baseline answered and never failed this way. A single timeout does not block here: it is scored as a failed reply. The adapter has then already tried three times. The comparison lists these questions in `app_errors.newly`. A new version that returns nothing but errors is compared and blocked, instead of "has not been evaluated".
 
 **Not errors of the app:** HTTP 429, 502, 503, 504, 511 and 520 to 530, connection errors and failures of this platform. They never block on their own (the 10% limit of `on_infra_errors` is unchanged), and the comparison warns when a question that the baseline answered got no reply for such a reason. A crash behind a proxy that turns it into 502 is therefore only warned about.
 

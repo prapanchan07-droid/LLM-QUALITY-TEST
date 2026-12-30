@@ -37,9 +37,10 @@ DEFAULT_POLICY keys, each of which a request may override:
                        difference counts, because the answers of a chatbot vary
                        by themselves (Q17)
   on_app_error         block | warn | pass, when the candidate returns an error of
-                       its own (such as HTTP 500) on a question that the baseline
-                       answered, even once (A2). Errors of the network, a
-                       gateway or this platform never count
+                       its own (such as HTTP 500) or a reply too large to read
+                       (Q4) on a question that the baseline answered, even once
+                       (A2). Errors of the network, a gateway or this platform
+                       never count, and a timeout is scored as a failed reply
   on_flaky_drop        block | warn | pass, when the questions that the baseline
   max_flaky_chance     passed only sometimes did clearly worse (A1): their share
   min_flaky_drop       of right replies fell by min_flaky_drop or more, at least

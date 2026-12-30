@@ -452,10 +452,16 @@ def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     }
 
 
+def _failed_by_app(error: str | None) -> bool:
+    """A failed attempt that blocks at a question the baseline answered: an error
+    of the app (A2), or a reply too large to read (Q4). Not a timeout."""
+    return is_app_error(error) or classify_error(error) == "oversized"
+
+
 def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
                 load_replies) -> dict | None:
-    """Questions that the baseline answered, and never with an error of the app,
-    and that the candidate now fails with one (A2). `unreachable`: attempts at
+    """Questions that the baseline answered, and never failing this way, and that
+    the candidate now fails with an error of the app (A2) or an oversized reply. `unreachable`: attempts at
     them that failed on the network or on our side, which says nothing about the
     app. None if there is neither."""
     own: dict = {name: {} for name in results}  # run: {case: [result]}
@@ -467,8 +473,8 @@ def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     answered = sorted(
         case for case, rows in own["baseline"].items()
         if case in own["candidate"] and any(row["error"] is None for row in rows)
-        and not any(is_app_error(row["error"]) for row in rows))
-    newly = {case: [row for row in own["candidate"][case] if is_app_error(row["error"])] for case in answered}
+        and not any(_failed_by_app(row["error"]) for row in rows))
+    newly = {case: [row for row in own["candidate"][case] if _failed_by_app(row["error"])] for case in answered}
     newly = {case: rows for case, rows in newly.items() if rows}
     lost = [row for case in answered for row in own["candidate"][case]
             if classify_error(row["error"]) == "infra_error" and not is_app_error(row["error"])]
