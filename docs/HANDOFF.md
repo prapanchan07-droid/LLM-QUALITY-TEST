@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, test question quality (T84)
+Done: suites made from English, Tamil and Hindi seed texts with a bot that answers every fact exactly. Fixed: times, dates and phone numbers were checked in parts (a right reply failed); a table was one fact; points of a list were one fact; a page title was a fact; Tamil and Hindi facts without a question were asked with an English sentence; repeated and contradicting facts; `Rs.` ended a sentence.
+Not done / known issues: a fact with no number, address or code is hardly tested (a warning now says how many). A reply that says the opposite of a yes/no fact passes the rules. LLM-written questions were not tried (no AI calls). Stored suites do not change: make them again.
+Next agent must know: a value may now be a list of ways to write it (dates, phone numbers); the screens already allow that.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && pytest tests/test_generator.py`.
+
 ## 2026-12-30, Claude Code, plan for a test with real chatbots (T80)
 Done: `docs/REAL_TEST_PLAN.md`: the steps for the owner to test the platform on the college bot and AURA, with message counts and expected verdicts.
 Not done / known issues: the steps were not run against real chatbots. The verdicts were rehearsed offline with fake chatbots on `main` and on the T79 branch; the AURA start commands were read from its code.
