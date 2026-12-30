@@ -496,7 +496,15 @@ export function GatePage({ client }: GatePageProps) {
   return (
     <section className="panel" aria-labelledby="gate-heading">
       <div className="panel-header">
-        <h2 id="gate-heading">Release Gate</h2>
+        <div>
+          <h2 id="gate-heading">Release Gate</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Pick an older baseline run and a newer
+            candidate run from the same suite, then click{" "}
+            <strong>Run gate</strong> to see <strong>PASS</strong> or{" "}
+            <strong>BLOCK</strong>.
+          </p>
+        </div>
       </div>
 
       {loading && <div className="state-box">Loading release gates…</div>}

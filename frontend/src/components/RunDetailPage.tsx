@@ -497,6 +497,12 @@ export function RunDetailPage({
                   .join(" • ")} (${shortId(runId)})`
               : `Run ${shortId(runId)}`}
           </h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Click <strong>Evaluate</strong> to score
+            this run&apos;s replies. Then open <strong>Quality report</strong> to
+            read the summary, or go to <strong>Gate</strong> to compare it
+            against another version.
+          </p>
           {run && (
             <p className="muted small-note">
               Created {formatLocalTime(run.created_at)} •{" "}

@@ -350,7 +350,14 @@ export function GenerateSuitePage({
   return (
     <section className="panel" aria-labelledby="generate-heading">
       <div className="panel-header">
-        <h2 id="generate-heading">Generate Suite</h2>
+        <div>
+          <h2 id="generate-heading">Generate Suite</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Choose your app and test size, click{" "}
+            <strong>Generate suite</strong>, wait until it finishes, then open{" "}
+            <strong>Runs</strong> to test your chatbot.
+          </p>
+        </div>
       </div>
 
       {appRemovedNote && (
