@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 18:55, Claude Code, sign-in check (T67)
+Done: checked sign-in and ownership. Added a two-user isolation test on real PostgreSQL. Fixed: an optional id sent as `null` got 404 with sign-in on; and, at the owner's request in `frontend/App.tsx`, an admin key typed on the sign-in screen was ignored while the browser held a session token. New `docs/SIGN_IN_SETUP.md`. Sign-in was not turned on.
+Not done / known issues: never tried against a real Supabase project. Numbers of apps, imports, facts and versions are not limited for other users.
+Next agent must know: the guard skips `null`; a new optional id needs nothing more.
+Requests to other agent (Antigravity): none. Pull before changing `App.tsx`.
+How to run / test: `python -m pytest backend/tests/test_access.py`; the database part needs `TEST_DATABASE_URL`.
+
 ## 2026-12-30 18:20, Claude Code, gate accuracy (T66)
 Done: ran the 376 gate scenarios on `85f7dfd` (same 39 wrong PASS and 23 wrong BLOCK as on 29 December). `docs/GATE_SCENARIOS.md` now groups them by cause with an example each and puts six rule questions to the owner, with measured effects. No rule or default changed. Removed a function that a merge had left twice in `gate.py`.
 Not done / known issues: all 62 wrong verdicts remain until the owner answers the questions.

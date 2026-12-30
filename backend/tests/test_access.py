@@ -1,5 +1,6 @@
 """Sign-in (T35): who a token stands for, and that each user reaches only their own."""
 
+import base64
 import json
 import re
 import time
@@ -186,11 +187,31 @@ def test_the_body_is_checked_whatever_it_is_called(world, content_type):
     assert response.status_code == 404
 
 
-@pytest.mark.parametrize("value", [None, 1, ["x"], "not-an-id", ""])
+@pytest.mark.parametrize("value", [1, ["x"], "not-an-id", ""])
 def test_an_id_that_is_not_one_is_refused(world, value):
     body = {"app_version_id": world["anna"]["app_version_id"], "suite_id": value}
 
     assert as_user(ANNA).post("/runs", json=body).status_code == 404
+
+
+def test_a_required_id_sent_as_null_is_an_invalid_request(world, repo):
+    body = {"app_version_id": world["anna"]["app_version_id"], "suite_id": None}
+    runs = len(repo.runs)
+
+    assert as_user(ANNA).post("/runs", json=body).status_code == 422
+    assert len(repo.runs) == runs
+
+
+def test_an_optional_id_sent_as_null_names_nothing(world):
+    """As without sign-in, where null and left out are the same."""
+    anna, own = as_user(ANNA), world["anna"]
+    check = {"app_version_id": own["app_version_id"], "baseline_check_id": None}
+    recording = {"filename": "log.csv", "version_label": "r1", "suite_name": "recorded", "suite_id": None,
+                 "content_base64": base64.b64encode(b"question,reply\nWhen do you open?,At 9.\n").decode()}
+
+    assert anna.post(f"/suites/{own['suite_id']}/final-check", json=check).status_code in (200, 202)
+    made = anna.post(f"/apps/{own['app_id']}/imports", json=recording)
+    assert made.status_code == 201, made.text
 
 
 @pytest.mark.parametrize("form", ["{%s}", "urn:uuid:%s"])

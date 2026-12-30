@@ -116,3 +116,4 @@ Status values: todo, in progress, review, done.
 | Reliability (night part 5) | review | Claude Code | night-5-reliability | 2026-12-30 |
 | Saved judge verdicts (T64) | review | Claude Code | fix-keep-judge-scores | 2026-12-30 |
 | Gate accuracy (T66) | review | Claude Code | t66-gate-accuracy | 2026-12-30 |
+| Sign-in check (T67) | review | Claude Code | t67-sign-in-check | 2026-12-30 |
