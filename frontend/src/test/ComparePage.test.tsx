@@ -28,7 +28,7 @@ describe("ComparePage", () => {
     expect(warnings).toHaveTextContent("some results are unjudged");
 
     expect(screen.getByTestId("excluded-errors-note")).toHaveTextContent(
-      "baseline 0 config_error / 1 infra_error; candidate 1 config_error / 0 infra_error"
+      "baseline 0 setup errors / 1 server/network errors; candidate 1 setup errors / 0 server/network errors"
     );
     expect(screen.getByTestId("unjudged-compare-note")).toHaveTextContent(
       "baseline 0, candidate 4"

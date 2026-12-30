@@ -487,8 +487,8 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                   </>
                 )}
                 {report.errors.timeouts} timeouts,{" "}
-                {report.errors.config_errors} config,{" "}
-                {report.errors.infra_errors} infra,{" "}
+                {report.errors.config_errors} setup,{" "}
+                {report.errors.infra_errors} server/network,{" "}
                 {report.errors.without_result} without result.
               </p>
               {report.response_times && (
