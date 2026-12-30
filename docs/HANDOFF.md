@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 18:55, Claude Code, sign-in check (T67)
+Done: checked sign-in and ownership. Added a two-user isolation test on real PostgreSQL. Fixed: an optional id sent as `null` got 404 with sign-in on; and, at the owner's request in `frontend/App.tsx`, an admin key typed on the sign-in screen was ignored while the browser held a session token. New `docs/SIGN_IN_SETUP.md`. Sign-in was not turned on.
+Not done / known issues: never tried against a real Supabase project. Numbers of apps, imports, facts and versions are not limited for other users.
+Next agent must know: the guard skips `null`; a new optional id needs nothing more.
+Requests to other agent (Antigravity): none. Pull before changing `App.tsx`.
+How to run / test: `python -m pytest backend/tests/test_access.py`; the database part needs `TEST_DATABASE_URL`.
+
 ## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
 Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
 Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
