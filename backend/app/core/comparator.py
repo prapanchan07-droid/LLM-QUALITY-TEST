@@ -301,8 +301,10 @@ def compare_latency(
     b = np.array([np.mean(cand[c]) for c in paired])
     picks = _resample(len(paired))
     report = {"cases": len(paired)}
-    for name, q in (("median", 50), ("p95", 95)):
-        diffs = np.percentile(b[picks], q, axis=1) - np.percentile(a[picks], q, axis=1)
+    # Both at once for each side: going through the resamples is what takes the time.
+    was, now = (np.percentile(side[picks], (50, 95), axis=1) for side in (a, b))
+    for i, (name, q) in enumerate((("median", 50), ("p95", 95))):
+        diffs = now[i] - was[i]
         report[name] = {
             "baseline_ms": float(np.percentile(a, q)),
             "candidate_ms": float(np.percentile(b, q)),
