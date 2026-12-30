@@ -11,7 +11,7 @@ from app.core.repository import Repository
 from app.core.root_cause import source_texts
 from app.core.runner import is_incomplete
 from app.judge.llm_judge import JudgeItem, judge
-from app.judge.rules import (AGAINST_APP, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
+from app.judge.rules import (AGAINST_APP, CARRIED_OVER, NEEDS_REVIEW, RULE_VERSION, Score, check, classify_error,
                              nothing_answered, same_answer)
 from app.packs.agent import check_tools, tool_calls
 
@@ -172,7 +172,11 @@ def _score_run(
 
     note = None
     old = [score for score in repo.list_scores(run_id) if score["judge"] != "rule"]
-    saved = _still_fit(old, {item.key for item in pending})
+    eligible = {item.key for item in pending}
+    saved = _saved(old, eligible, (RULE_VERSION,))
+    # An older verdict needs a reply that passes every check of today.
+    passing = {key for key in eligible if all(s.passed for s in scores[key] if s.metric != NEEDS_REVIEW)}
+    carried = _saved(old, passing, CARRIED_OVER.get(RULE_VERSION, ()))
     judged_by_key: dict[str, list[Score]] = {}
     if use_judge and pending:
         if client is None:
@@ -184,11 +188,17 @@ def _score_run(
     # down, no key). Not beside new verdicts of another judge: a run that holds
     # two judges cannot be compared on them.
     judges_now = {score.judge for found in judged_by_key.values() for score in found}
+    # Carrying over never puts two judges into a run.
+    if len(judges_now | {score.judge for found in carried.values() for score in found}) > 1:
+        carried = {key: found for key, found in carried.items()
+                   if len(judges_now) == 1 and {score.judge for score in found} <= judges_now}
     kept = 0
-    for key, found in saved.items():
+    moved = 0  # of them, carried over
+    for key, found in {**saved, **carried}.items():
         if key not in judged_by_key and (not judges_now or {score.judge for score in found} <= judges_now):
             scores[key].extend(found)
             kept += 1
+            moved += key in carried
     for key, judged in judged_by_key.items():
         scores[key].extend(judged)
     if use_judge:
@@ -211,6 +221,10 @@ def _score_run(
         for result_id, result_scores in scores.items()
         for score in result_scores
     ]
+    if moved:
+        versions = " and ".join(map(str, CARRIED_OVER[RULE_VERSION]))
+        said = f"saved AI verdicts of {_replies(moved)} were carried over from rule version {versions}"
+        note = f"{note}. {said}" if note else said
     removed = _removed_note(old, rows)
     if removed:
         note = f"{note}. {removed}" if note else removed
@@ -218,18 +232,26 @@ def _score_run(
     return len(rows), note
 
 
-def _still_fit(old: list[dict], eligible: set[str]) -> dict[str, list[Score]]:
-    """The saved verdicts that may stand beside today's rule scores, by result:
-    made under these rules, on a reply that the judge would still be given.
-    Verdicts of other rules are never carried over: no comparison accepts a mix."""
+def _saved(old: list[dict], keys: set[str], versions: tuple[int, ...]) -> dict[str, list[Score]]:
+    """The saved verdicts on these results that were made under one of these rule
+    versions, as scores of the current one: no comparison accepts a mix. One from
+    an older version says so in its rationale, which outlasts the run's note."""
     found: dict[str, list[Score]] = {}
     for score in old:
         key = str(score["result_id"])
-        if score.get("rule_version") == RULE_VERSION and key in eligible:
+        version = score.get("rule_version")
+        if version in versions and key in keys:
+            why = score["rationale"]
+            if version != RULE_VERSION:
+                why = f"{why} (carried over from rule version {version})"
             found.setdefault(key, []).append(Score(
-                score["metric"], score["passed"], score["rationale"], judge=score["judge"],
-                value=score["value"], rule_version=score["rule_version"]))
+                score["metric"], score["passed"], why, judge=score["judge"],
+                value=score["value"], rule_version=RULE_VERSION))
     return found
+
+
+def _replies(count: int) -> str:
+    return "1 reply" if count == 1 else f"{count} replies"
 
 
 def _removed_note(old: list[dict], rows: list[dict]) -> str | None:
@@ -241,9 +263,9 @@ def _removed_note(old: list[dict], rows: list[dict]) -> str | None:
             if (str(score["result_id"]), score["metric"], score["judge"]) not in stays}
     if not gone:
         return None
-    replies = "1 reply" if len(gone) == 1 else f"{len(gone)} replies"
-    return (f"saved verdicts of the AI judge on {replies} were removed: they were made under other rules or by "
-            "another judge, or the reply no longer passes the rules. To have them again, evaluate with the judge")
+    return (f"saved verdicts of the AI judge on {_replies(len(gone))} were removed: they were made under rules too "
+            "old to carry over or by another judge, or the reply no longer passes the rules. To have them again, "
+            "evaluate with the judge")
 
 
 def _tally(outcomes: list[bool]) -> dict:

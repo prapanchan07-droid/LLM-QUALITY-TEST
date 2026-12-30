@@ -124,8 +124,12 @@ Same rules as the runs API, `404` for an unknown run.
 - To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. A verdict it cannot get again stays as it is saved.
 
 #### Saved verdicts
-A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key). It is **removed** when:
-- it was made under an older rule version (rule scores and verdicts of two versions are never mixed);
+A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key).
+
+**Carried over from version 6.** Under rule version 7, a verdict made under version 6 is kept too, and stored as version 7, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 6)`, and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
+
+It is **removed** when:
+- it was made under a rule version older than 6, or one that `CARRIED_OVER` does not list;
 - another judge answered in this evaluation (a run holds the verdicts of one judge only: replies that judge did not reach stay unjudged);
 - the reply no longer passes the rules, for example because a connection setting changed.
 

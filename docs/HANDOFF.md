@@ -4,7 +4,8 @@ Newest first.
 
 ## 2026-12-30, Claude Code, saved judge verdicts (T64)
 Done: an evaluation no longer drops saved AI verdicts when the judge gives no answer (quota, provider down, no key). Every other case that removes them now says so in `evaluation_error` of the summary.
-Not done / known issues: verdicts of an older rule version, or replaced by another judge, are still removed. Waiting for the owner's decision. Stored verdicts do not record the judge's prompt version, so a later prompt change needs a rule-version bump too, or a kept verdict would stand beside new ones.
+Also: the owner chose to carry verdicts of rule version 6 over to version 7 (see DECISIONS.md), marked as such in the rationale and the note.
+Not done / known issues: verdicts of versions before 6, or replaced by another judge, are still removed. Stored verdicts do not record the judge's prompt version, so a later prompt change needs a rule-version bump too, or a kept verdict would stand beside new ones.
 Next agent must know: `evaluation_error` can hold two sentences. A note starting with "the judge" means the judge was asked (the comparison reads that).
 Requests to other agent (Antigravity): none. The dashboard already shows the note.
 How to run / test: `python -m pytest backend/tests/test_saved_verdicts.py` (fake judges, no AI).
