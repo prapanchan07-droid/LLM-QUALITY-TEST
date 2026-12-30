@@ -11,13 +11,23 @@ like one that does not exist. Without sign-in nothing is checked.
 """
 
 import asyncio
+import logging
+import time
 import uuid
 
 from fastapi import Depends, HTTPException, Request
 
 from app.api.auth import Caller, current_caller
 from app.api.routes import get_repository
+from app.config import get_secret
 from app.core.repository import Repository
+
+logger = logging.getLogger(__name__)
+
+# A token stays good until it runs out, up to an hour. So whether its user still
+# exists is asked, and remembered this long (T75).
+ACCOUNT_SECONDS = 30
+_accounts: dict[str, tuple[float, bool | None]] = {}  # user id: (when asked, there)
 
 # The names under which a request can name a thing, and the kind of thing.
 ID_KINDS = {
@@ -54,6 +64,22 @@ async def _named(request: Request) -> list[tuple[str, object]]:
     return named
 
 
+async def _require_account(repo: Repository, user_id: str) -> None:
+    """401 once the user was deleted or blocked."""
+    if (get_secret("QE_ACCOUNT_CHECK") or "").strip().lower() == "off":
+        return
+    known = _accounts.get(user_id)
+    if known is None or time.monotonic() - known[0] >= ACCOUNT_SECONDS:
+        known = (time.monotonic(), await asyncio.to_thread(repo.account_active, user_id))
+        _accounts[user_id] = known
+    if known[1] is None:
+        logger.error("accounts cannot be read: give the database user SELECT on auth.users, or set "
+                     "QE_ACCOUNT_CHECK=off to let tokens run out by themselves")
+        raise HTTPException(503, "your account could not be checked: tell the operator of this platform")
+    if not known[1]:
+        raise HTTPException(401, "this account was deleted or blocked", headers={"WWW-Authenticate": "Bearer"})
+
+
 async def guard(
     request: Request,
     caller: Caller = Depends(current_caller),
@@ -61,6 +87,8 @@ async def guard(
 ) -> None:
     if caller.user_id is None:
         return
+    if not caller.operator:
+        await _require_account(repo, caller.user_id)
     unknown = set(request.path_params) - set(ID_KINDS) - set(WITHIN_A_PARENT)
     if unknown:  # a new kind of id that nobody added here
         raise HTTPException(404, "not found")

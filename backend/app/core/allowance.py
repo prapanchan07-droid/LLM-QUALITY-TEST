@@ -24,13 +24,14 @@ from app.adapters.base import Adapter, NotSent
 from app.adapters.keys import restricted, stored_key
 from app.adapters.settings import connection
 from app.core.repository import Repository
+from app.core.user_limits import DAILY_MESSAGES, daily_messages
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_DAILY_LIMIT = 100
 # For other users: the most that all their apps take in a day, and the limit of an
-# app that names none. It fits a suite of 240 cases and two runs with 3 repeats.
-USER_DAILY_LIMIT = 2_000
+# app that names none. `daily_messages()` is the setting of this server.
+USER_DAILY_LIMIT = DAILY_MESSAGES
 # The requests of a minute are spread over a little more than one, because the
 # app sees them with varying delays.
 PACE_SECONDS = 62.0
@@ -47,7 +48,7 @@ def is_local(url: str) -> bool:
 
 def default_limit(app: dict) -> int | None:
     if restricted(app):
-        return USER_DAILY_LIMIT
+        return daily_messages()
     return None if is_local(app["endpoint_url"]) else DEFAULT_DAILY_LIMIT
 
 
@@ -57,8 +58,8 @@ def limits(repo: Repository, app: dict) -> dict:
     limit = default_limit(app) if limit is None else limit
     sent = repo.messages_today(str(app["id"]))
     if restricted(app):
-        limit = min(limit, USER_DAILY_LIMIT)
-        of_all = USER_DAILY_LIMIT - repo.messages_today_of(str(app["owner_id"]))
+        limit = min(limit, daily_messages())
+        of_all = daily_messages() - repo.messages_today_of(str(app["owner_id"]))
         left = max(0, min(limit - sent, of_all))
     else:
         left = None if limit is None else max(0, limit - sent)
@@ -88,7 +89,7 @@ class Allowance:
                  clock: Callable[[], float] = time.monotonic):
         self.repo, self.app_id = repo, str(app["id"])
         self._default, self._gap = default_limit(app), seconds_between(app)
-        self._owner = ({"owner_id": str(app["owner_id"]), "owner_limit": USER_DAILY_LIMIT}
+        self._owner = ({"owner_id": str(app["owner_id"]), "owner_limit": daily_messages()}
                        if restricted(app) else {})
         # Nothing to ask the database for: such an app is counted when the job ends.
         self._free = self._default is None and app.get("daily_limit") is None and not self._gap
@@ -136,7 +137,7 @@ class Allowance:
                 "were sent today, and the rest was not sent. The next day begins at 00:00 UTC. The "
                 "limit is daily_limit in the app's connection settings")
             if self._owner:
-                self._stopped += f". All your apps together take at most {USER_DAILY_LIMIT} messages a day"
+                self._stopped += f". All your apps together take at most {daily_messages()} messages a day"
 
     def _ask(self, wanted: int) -> dict | None:
         def claim():

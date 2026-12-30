@@ -2,6 +2,33 @@
 
 Newest first.
 
+## 2026-12-30 22:00, Claude Code, denials and `<h1>` (T72)
+Done: a denied amount fails only when the "no" is about the amount itself (rule version 9), so "It does not expire before 20 days. Refunds take 5 days." passes and "It does not last 20 days, it lasts 120 days." still fails. An HTML `<h1>` in a seed file is a heading, not a fact.
+Not done / known issues: a wrong reply that denies the amount with an unusual verb is now only marked "needs review". Saved runs need **Evaluate** again (AI scores carry over from versions 6 to 8).
+Next agent must know: the words allowed between "no" and the amount are `_DIRECT` in `app/judge/negation.py`.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m pytest tests/test_rules.py tests/test_saved_verdicts.py`.
+## 2026-12-30 23:00, Claude Code, stop a run when the chatbot is dead (T73)
+Done: a run stops after 10 attempts in a row without an answer on 4 or more questions, says why in `error` (it starts with `stopped early:`), and can be continued. Details under `POST /runs/{id}/continue` in `docs/API.md`.
+Not done / known issues: only runs stop early; making a suite against a dead chatbot and the held-out check behave as before (a held-out check that stops is shown as failed). Tried with a fake chatbot only. No migration.
+Next agent must know: `app/core/dead.py`. `Adapter.ask_ahead` sends one question without waiting behind the others.
+Requests to other agent (Antigravity): the Runs screen should show `error` of a failed run next to the Continue button, if it does not already.
+How to run / test: `cd backend && python -m pytest tests/test_dead_app.py`.
+## 2026-12-30 23:30, Claude Code, archived apps (T74)
+Done: an archived app now refuses `POST /runs/{id}/continue` and everything that makes a test set (generate, agent pack, conversation pack, import), with `409` and the reason. New runs were refused already. The command line scripts refuse too.
+Not done / known issues: an archived app can still be asked by the connection test and the profile draft. No migration.
+Next agent must know: `require_active_app` in `app/api/routes.py` for new routes that make a suite.
+Requests to other agent (Antigravity): hide or disable "Continue", "Generate" and "Import" for archived apps; until then the message of the `409` is shown.
+How to run / test: `cd backend && python -m pytest tests/test_archive_app.py`.
+## 2026-12-30, Claude Code, API and requirements docs (T78)
+Done, in one open PR (not merged): `docs/API.md` and the change table of `docs/SRS.md` now match `main` as of 79e4d78. Fixed: missing reason codes, the rule for oversized replies, rule version 8, the place of the AI suggestions section. What the other open pull requests change is described in those, not here.
+## 2026-12-30, Claude Code, limits per user and deleted users (T75)
+Done, in one open PR (not merged): a user who is not the operator has at most 10 apps, 50 test sets and 2,000 messages a day (`QE_USER_MAX_APPS`, `QE_USER_MAX_SUITES`, `QE_USER_DAILY_MESSAGES`), and a deleted or blocked Supabase user is refused within 30 seconds. No migration. Nothing changes while sign-in is off. See `docs/API.md`.
+Not done / known issues: the account check reads `auth.users`; it was tried on a local PostgreSQL with a stand-in table, not on Supabase. Running jobs of a deleted user go on. The limits are the same for every user. Versions and imported runs are not counted.
+Requests to other agent (Antigravity): `POST /apps` and the routes that make a test set can now answer `429` with a `detail` to show; any request can answer `401` "this account was deleted or blocked" (sign the user out) or `503` "your account could not be checked".
+## 2026-12-30, Claude Code, a difficult chatbot (T76)
+Done, in one open PR (not merged): the whole flow, from connecting to PASS or BLOCK, is tested against a real local server that limits, cuts off, delays and streams awkwardly in English, Hindi and Tamil (`backend/tests/difficult_bot.py`). Fixed: a stream starting with a byte-order mark could not be read; a reply holding U+2028 broke its stream; a stream that stopped half way was never asked again.
+Not done / known issues: in a suite with fewer than 10 independent facts, one missing reply (for example a timeout) still blocks and asks to run again: a gate rule, not changed. A required fact with an invisible character inside (zero-width space, soft hyphen) is not found. No real chatbot or provider was called.
 ## 2026-12-30 22:00, Claude Code, the remaining wrong verdicts (T77)
 Done: went through the 17 wrong PASS and 16 wrong BLOCK of T71. None is a coding slip; five rule questions (R1 to R5) with examples, measured effect and advice are in `docs/GATE_SCENARIOS.md`. Documents only, no code changed. Open PR, not merged.
 Not done / known issues: the owner has not answered R1 to R5. The false-block chances are calculations for independent errors, not measurements of a real chatbot.

@@ -226,7 +226,7 @@ def _score_run(
         older = sorted({s["rule_version"] for s in old
                         if str(s["result_id"]) in moved and s.get("rule_version") != RULE_VERSION})
         said = (f"saved AI verdicts of {_replies(len(moved))} were carried over from rule "
-                f"version{'s' if len(older) > 1 else ''} {' and '.join(map(str, older))}")
+                f"version{'s' if len(older) > 1 else ''} {_listed(older)}")
         note = f"{note}. {said}" if note else said
     removed = _removed_note(old, rows)
     if removed:
@@ -251,6 +251,12 @@ def _saved(old: list[dict], keys: set[str], versions: tuple[int, ...]) -> dict[s
                 score["metric"], score["passed"], why, judge=score["judge"],
                 value=score["value"], rule_version=RULE_VERSION))
     return found
+
+
+def _listed(numbers: list[int]) -> str:
+    """"6", "6 and 7", "6, 7 and 8"."""
+    *first, last = map(str, numbers)
+    return f"{', '.join(first)} and {last}" if first else last
 
 
 def _replies(count: int) -> str:

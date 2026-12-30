@@ -12,6 +12,7 @@ import re
 import time
 import zlib
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -21,7 +22,7 @@ import httpx
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.public import REFUSED, NotPublic, PublicOnly
-from app.adapters.streams import StreamError, assemble
+from app.adapters.streams import ENDED_EARLY, StreamError, assemble
 from app.adapters.settings import (
     DEFAULT_REQUEST_MAP, DEFAULT_RESPONSE_MAP, NO_HISTORY, filled, takes_history,
 )
@@ -189,14 +190,17 @@ class HttpChatAdapter(Adapter):
     def read_key(self) -> str | None:
         return get_secret(self.auth_env_var) if self.auth_env_var else None
 
-    async def send(self, case_input: dict) -> AdapterResponse:
+    async def ask_ahead(self, case_input: dict) -> AdapterResponse:
+        return await self.send(case_input, slot=False)
+
+    async def send(self, case_input: dict, slot: bool = True) -> AdapterResponse:
         # Never sent without its history: that would be another question.
         if case_input.get("history") and not takes_history(self.body):
             raise NotSent(NO_HISTORY)
         key = self.read_key()
         if not key:  # "is not set" makes it a setup error (app/judge/rules.py)
             return AdapterResponse(error=f"{self.auth_env_var or 'the key of this app'} is not set")
-        async with self._slots:
+        async with self._slots if slot else nullcontext():
             tries, warmed = 0, False
             while True:
                 await self.before_request()
@@ -310,7 +314,9 @@ class HttpChatAdapter(Adapter):
 
         status = response.status_code
         if self.stream_path and response.is_success:
-            return self._streamed(response, outcome), None, None
+            streamed = self._streamed(response, outcome)
+            # A stream that stopped half way is a failed delivery, not an answer.
+            return streamed, "server" if streamed.error == ENDED_EARLY else None, None
         try:
             data = response.json()
         except ValueError:

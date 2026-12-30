@@ -6,6 +6,7 @@ if it says that it is complete, so that half an answer is never scored as one.
 """
 
 import json
+import re
 from typing import Any
 
 # Error texts, classified in app/judge/rules.py. The first is a setup error.
@@ -15,6 +16,14 @@ REPORTED = "the stream reported an error"
 UNREADABLE = "stream could not be read"
 
 END_WORD = "[DONE]"
+# A line of a stream ends only so. A reply may hold U+2028 and the like as they are
+# inside its JSON, which str.splitlines would cut apart.
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def lines_of(body: str) -> list[str]:
+    """Without the byte-order mark that a stream may start with."""
+    return _LINE_END.split(body.removeprefix("\ufeff"))
 
 
 class StreamError(Exception):
@@ -33,8 +42,8 @@ def _event(text: str) -> dict:
 
 def parse(body: str) -> tuple[list[dict], bool]:
     """(events, whether the stream ended with `[DONE]`)."""
-    lines = body.splitlines()
-    if not body.lstrip().startswith(("data:", "event:", ":", "id:", "retry:")):
+    lines = lines_of(body)
+    if not "\n".join(lines).lstrip().startswith(("data:", "event:", ":", "id:", "retry:")):
         return [_event(line) for line in lines if line.strip()], False
     events, data = [], []
     for line in [*lines, ""]:  # an empty line ends an event
