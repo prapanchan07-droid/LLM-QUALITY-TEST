@@ -500,9 +500,8 @@ export function GatePage({ client }: GatePageProps) {
           <h2 id="gate-heading">Release Gate</h2>
           <p className="next-step-note" data-testid="screen-next-step">
             <strong>Next step:</strong> Pick an older baseline run and a newer
-            candidate run from the same suite, then click{" "}
-            <strong>Run gate</strong> to see <strong>PASS</strong> or{" "}
-            <strong>BLOCK</strong>.
+            candidate run from the same suite, then run the release check below
+            to see <strong>PASS</strong> or <strong>BLOCK</strong>.
           </p>
         </div>
       </div>

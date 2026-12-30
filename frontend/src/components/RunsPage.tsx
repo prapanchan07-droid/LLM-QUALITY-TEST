@@ -285,6 +285,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               <button
                 type="button"
                 className="btn-secondary"
+                style={{ whiteSpace: "nowrap" }}
                 disabled={!selectedAppId}
                 onClick={() => {
                   setShowNewVersion((v) => !v);
@@ -596,8 +597,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                         </div>
                       )}
                     </td>
-                    <td className="mono">{versionDisplay}</td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{versionDisplay}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       {formatNameWithId(run.suite_name, run.suite_id)}
                     </td>
                     <td className="mono">{run.model ?? "—"}</td>
