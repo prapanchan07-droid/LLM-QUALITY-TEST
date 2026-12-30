@@ -119,4 +119,5 @@ Status values: todo, in progress, review, done.
 | Sign-in check (T67) | done | Claude Code | t67-sign-in-check (merged, PR #134) | 2026-12-30 |
 | Playground tests (T68) | done | Claude Code | t68-playground-tests (merged, PR #135) | 2026-12-30 |
 | Runs screen load errors (T69) | done | Claude Code | t69-runs-screen (merged, PR #136) | 2026-12-30 |
-| Gate rule changes (T71) | review | Claude Code | t71-gate-rules | 2026-12-30 |
+| Gate rule changes (T71) | done | Claude Code | t71-gate-rules (merged, PR #137) | 2026-12-30 |
+| Archived apps refuse work (T74) | review | Claude Code | t74-archived-apps | 2026-12-30 |

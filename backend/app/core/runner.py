@@ -18,7 +18,7 @@ from app.adapters.keys import app_key, restricted
 from app.adapters.settings import NO_HISTORY, connection, takes_history
 from app.core.allowance import counted, limits
 from app.core.jobs import working_on
-from app.core.marks import FINAL_CHECK, IMPORTED, is_final
+from app.core.marks import FINAL_CHECK, IMPORTED, NO_CONTINUE, is_archived, is_final
 from app.core.repository import PostgresRepository, Repository
 from app.core.run_settings import as_started, snapshot, why_not_again
 from app.judge.rules import classify_error, is_app_error, nothing_answered
@@ -143,7 +143,7 @@ def create_run(
     if final_check is None and not cases:
         raise ValueError("the suite has no test cases to run")
     app = repo.get_app(version["app_id"])
-    if app and app.get("archived_at") is not None:
+    if app and is_archived(app):
         raise ValueError("this app is archived and cannot start new runs; restore it first")
     if any(c["input"].get("history") for c in cases) and not takes_history(connection(app).body):
         raise ValueError(NO_HISTORY)
@@ -205,6 +205,8 @@ def continue_run(repo: Repository, run: dict) -> int:
     if not missing:
         raise ValueError("every question of the run has its result, so there is nothing to ask again")
     app = repo.get_app(repo.get_version(run["app_version_id"])["app_id"])
+    if is_archived(app):
+        raise ValueError(NO_CONTINUE)
     problem = why_not_again(app, run.get("connection_settings"))
     if problem:
         raise ValueError(f"{problem}: start a new run")
