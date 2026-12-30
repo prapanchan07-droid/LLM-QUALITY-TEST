@@ -81,6 +81,11 @@ function hasModelPlaceholder(body: Record<string, unknown> | null): boolean {
 
 export function AppsPage({ client, operator = true }: AppsPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
+  const [archiveBusyId, setArchiveBusyId] = useState<string | null>(null);
+  const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -156,14 +161,55 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
     setLoading(true);
     setListError(null);
     try {
-      const list = await client.listApps();
+      const list = await client.listApps(200, showArchived);
       setApps(list);
     } catch (err: unknown) {
       setListError(formatApiError(err, "Failed to load apps"));
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, showArchived]);
+
+  async function handleConfirmArchive(app: AppListItem) {
+    setArchiveBusyId(app.id);
+    setArchiveError(null);
+    setArchiveMessage(null);
+    try {
+      await client.archiveApp(app.id);
+      setConfirmArchiveId(null);
+      if (selectedAppId === app.id && !showArchived) {
+        setSelectedAppId(null);
+      }
+      setArchiveMessage(
+        `Archived "${app.name}". Its runs, comparisons, and gate results are kept.`
+      );
+      await loadApps();
+    } catch (err: unknown) {
+      const msg = formatApiError(err, "Failed to archive app");
+      setArchiveError(
+        /017|migration/i.test(msg)
+          ? msg
+          : `${msg} (If the database is older, migration 017_archive_apps.sql must be applied first.)`
+      );
+    } finally {
+      setArchiveBusyId(null);
+    }
+  }
+
+  async function handleRestoreApp(app: AppListItem) {
+    setArchiveBusyId(app.id);
+    setArchiveError(null);
+    setArchiveMessage(null);
+    try {
+      await client.restoreApp(app.id);
+      setArchiveMessage(`Restored "${app.name}". It can start new runs again.`);
+      await loadApps();
+    } catch (err: unknown) {
+      setArchiveError(formatApiError(err, "Failed to restore app"));
+    } finally {
+      setArchiveBusyId(null);
+    }
+  }
 
   useEffect(() => {
     loadApps();
@@ -288,7 +334,7 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
       setNewEndpoint("");
       setNewKeyVar("");
       setNewDailyLimit("");
-      const list = await client.listApps();
+      const list = await client.listApps(200, showArchived);
       setApps(list);
       await selectApp(created.id);
     } catch (err: unknown) {
@@ -643,13 +689,55 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
       </div>
 
       <div className="compare-section">
-        <h3>Registered apps</h3>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.5rem",
+          }}
+        >
+          <h3 style={{ margin: 0 }}>Registered apps</h3>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              data-testid="show-archived-toggle"
+              checked={showArchived}
+              onChange={(e) => {
+                setShowArchived(e.target.checked);
+                setConfirmArchiveId(null);
+              }}
+            />
+            <span>Show archived</span>
+          </label>
+        </div>
+        {archiveError && (
+          <div
+            className="state-box state-error"
+            role="alert"
+            data-testid="archive-error"
+            style={{ marginTop: "0.5rem" }}
+          >
+            {archiveError}
+          </div>
+        )}
+        {archiveMessage && (
+          <div
+            className="state-box state-info"
+            role="status"
+            data-testid="archive-message"
+            style={{ marginTop: "0.5rem" }}
+          >
+            {archiveMessage}
+          </div>
+        )}
         {loading ? (
           <div className="state-box">Loading apps…</div>
         ) : apps.length === 0 ? (
           <div className="state-box">No apps yet.</div>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" style={{ marginTop: "0.5rem" }}>
             <table>
               <thead>
                 <tr>
@@ -659,25 +747,99 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {apps.map((app) => (
-                  <tr
-                    key={app.id}
-                    className={selectedAppId === app.id ? "row-selected" : ""}
-                    data-testid={`app-row-${app.id}`}
-                  >
-                    <td>{app.name}</td>
-                    <td className="mono">{shortId(app.id)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => selectApp(app.id)}
-                      >
-                        Connection settings
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {apps.map((app) => {
+                  const isArchived = Boolean(app.archived_at);
+                  const isConfirming = confirmArchiveId === app.id;
+                  const isBusy = archiveBusyId === app.id;
+                  return (
+                    <tr
+                      key={app.id}
+                      className={selectedAppId === app.id ? "row-selected" : ""}
+                      data-testid={`app-row-${app.id}`}
+                    >
+                      <td>
+                        {app.name}{" "}
+                        {isArchived && (
+                          <span
+                            className="badge badge-failed"
+                            data-testid={`archived-badge-${app.id}`}
+                            title={formatLocalTime(app.archived_at)}
+                          >
+                            archived
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono">{shortId(app.id)}</td>
+                      <td>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "0.5rem",
+                            alignItems: "center",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => selectApp(app.id)}
+                          >
+                            Connection settings
+                          </button>
+                          {isArchived ? (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              data-testid={`restore-app-${app.id}`}
+                              disabled={isBusy}
+                              onClick={() => handleRestoreApp(app)}
+                            >
+                              {isBusy ? "Restoring…" : "Restore"}
+                            </button>
+                          ) : isConfirming ? (
+                            <>
+                              <span className="small-note muted">
+                                Archive &ldquo;{app.name}&rdquo;? Runs stay
+                                readable.
+                              </span>
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                data-testid={`confirm-archive-${app.id}`}
+                                disabled={isBusy}
+                                onClick={() => handleConfirmArchive(app)}
+                              >
+                                {isBusy ? "Archiving…" : "Confirm archive"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                disabled={isBusy}
+                                onClick={() => setConfirmArchiveId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              data-testid={`archive-app-${app.id}`}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setArchiveError(null);
+                                setArchiveMessage(null);
+                                setConfirmArchiveId(app.id);
+                              }}
+                            >
+                              Archive
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

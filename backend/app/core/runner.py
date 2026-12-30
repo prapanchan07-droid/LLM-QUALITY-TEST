@@ -143,6 +143,8 @@ def create_run(
     if final_check is None and not cases:
         raise ValueError("the suite has no test cases to run")
     app = repo.get_app(version["app_id"])
+    if app and app.get("archived_at") is not None:
+        raise ValueError("this app is archived and cannot start new runs; restore it first")
     if any(c["input"].get("history") for c in cases) and not takes_history(connection(app).body):
         raise ValueError(NO_HISTORY)
     return repo.create_run({

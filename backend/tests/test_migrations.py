@@ -129,3 +129,11 @@ def test_016_adds_judge_corrections_and_changes_nothing_else():
     code = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
     assert not re.search(r"\b(drop|delete from|update|insert)\b", code)
 
+
+def test_017_adds_archived_at_and_deletes_nothing():
+    sql = (ROOT / "backend" / "migrations" / "017_archive_apps.sql").read_text(encoding="utf-8").lower()
+    assert "alter table apps add column if not exists archived_at timestamptz" in sql
+    assert "create index if not exists apps_archived_at on apps (archived_at)" in sql
+    code = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
+    assert not re.search(r"\b(drop|delete from|update|insert)\b", code)
+

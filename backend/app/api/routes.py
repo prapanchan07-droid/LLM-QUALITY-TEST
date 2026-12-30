@@ -163,13 +163,43 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     return {"id": app_id}
 
 
+ARCHIVE_MIGRATION = "archiving apps needs migration 017 (017_archive_apps.sql) to be applied first"
+
+
 @router.get("/apps")
 def get_apps(
-    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository),
+    limit: int = Query(200, ge=1, le=200),
+    include_archived: bool = Query(False),
+    repo: Repository = Depends(get_repository),
     caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    """Names only: neither the address nor anything about the app's key."""
-    return repo.list_apps(limit, caller.scope)
+    """Names only: neither the address nor anything about the app's key.
+    Archived apps are hidden unless include_archived=true."""
+    return repo.list_apps(limit, caller.scope, include_archived=include_archived)
+
+
+@router.post("/apps/{app_id}/archive")
+def post_archive_app(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    """Archive an app without deleting its runs, comparisons or gate results."""
+    require_app(repo, app_id)
+    updated = repo.set_app_archived(str(app_id), True)
+    if updated is False:
+        raise HTTPException(503, ARCHIVE_MIGRATION)
+    if updated is None:
+        raise HTTPException(404, "app not found")
+    return updated
+
+
+@router.post("/apps/{app_id}/restore")
+def post_restore_app(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    """Restore a previously archived app."""
+    require_app(repo, app_id)
+    updated = repo.set_app_archived(str(app_id), False)
+    if updated is False:
+        raise HTTPException(503, ARCHIVE_MIGRATION)
+    if updated is None:
+        raise HTTPException(404, "app not found")
+    return updated
 
 
 def require_app(repo: Repository, app_id: UUID) -> dict:

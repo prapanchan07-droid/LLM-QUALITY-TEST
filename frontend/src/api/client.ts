@@ -222,11 +222,29 @@ export function createHttpApiClient(
     getMe(): Promise<MeResponse> {
       return requestJson<MeResponse>(baseUrl, "/me", getAdminKey);
     },
-    listApps(limit = 200): Promise<AppListItem[]> {
+    listApps(limit = 200, includeArchived = false): Promise<AppListItem[]> {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (includeArchived) params.set("include_archived", "true");
       return requestJson<AppListItem[]>(
         baseUrl,
-        `/apps?limit=${encodeURIComponent(String(limit))}`,
+        `/apps?${params.toString()}`,
         getAdminKey
+      );
+    },
+    archiveApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      return requestJson<{ id: string; archived_at: string | null }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/archive`,
+        getAdminKey,
+        { method: "POST" }
+      );
+    },
+    restoreApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      return requestJson<{ id: string; archived_at: string | null }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/restore`,
+        getAdminKey,
+        { method: "POST" }
       );
     },
     listAppVersions(appId: string): Promise<AppVersionItem[]> {
@@ -909,8 +927,21 @@ export function createMockApiClient(): ApiClient {
     async getMe(): Promise<MeResponse> {
       return { user_id: null, operator: true, sign_in: false };
     },
-    async listApps(_limit = 200): Promise<AppListItem[]> {
-      return [...apps];
+    async listApps(_limit = 200, includeArchived = false): Promise<AppListItem[]> {
+      return apps.filter((a) => includeArchived || !a.archived_at);
+    },
+    async archiveApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      const idx = apps.findIndex((a) => a.id === appId);
+      if (idx === -1) throw new ApiError("app not found", 404);
+      const archivedAt = apps[idx].archived_at ?? new Date().toISOString();
+      apps[idx] = { ...apps[idx], archived_at: archivedAt };
+      return { id: appId, archived_at: archivedAt };
+    },
+    async restoreApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      const idx = apps.findIndex((a) => a.id === appId);
+      if (idx === -1) throw new ApiError("app not found", 404);
+      apps[idx] = { ...apps[idx], archived_at: null };
+      return { id: appId, archived_at: null };
     },
     async listAppVersions(appId: string): Promise<AppVersionItem[]> {
       return [...(MOCK_VERSIONS_BY_APP[appId] ?? [])];
