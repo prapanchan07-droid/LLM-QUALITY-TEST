@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, plan for a test with real chatbots (T80)
+Done: `docs/REAL_TEST_PLAN.md`: the steps for the owner to test the platform on the college bot and AURA, with message counts and expected verdicts.
+Not done / known issues: the steps were not run against real chatbots. The verdicts were rehearsed offline with fake chatbots on `main` and on the T79 branch; the AURA start commands were read from its code.
+Next agent must know: AURA's `--env-file` does not override variables already set, which is how the plan switches sign-in off without editing `.env`.
+Requests to other agent (Antigravity): none.
+How to run / test: follow the plan.
+
 ## 2026-12-30 22:00, Claude Code, denials and `<h1>` (T72)
 Done: a denied amount fails only when the "no" is about the amount itself (rule version 9), so "It does not expire before 20 days. Refunds take 5 days." passes and "It does not last 20 days, it lasts 120 days." still fails. An HTML `<h1>` in a seed file is a heading, not a fact.
 Not done / known issues: a wrong reply that denies the amount with an unusual verb is now only marked "needs review". Saved runs need **Evaluate** again (AI scores carry over from versions 6 to 8).
