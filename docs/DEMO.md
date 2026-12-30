@@ -52,7 +52,7 @@ Open **http://127.0.0.1:5173**. When the **Sign in** screen appears, enter `QE_A
 ### Step 6 — A good version passes *(~60 s)*
 - **Click:** **Runs** → click **New version** → label `v2-healthy` → **Create version** → start a second healthy run on the same 60-question suite (`3` repeats) → open it when `completed` → **Evaluate** (rules only) → **Gate** → select `v1-baseline` (baseline) and `v2-healthy` (candidate) → **Run gate**.
 - **Say:** "Comparing an unchanged second version against the baseline shows every metric inside ±5% and the gate returns **PASS**."
-- **Screen shows:** Green **Gate: PASS** banner, Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**. *(Backup: open any stored `pass` gate.)*
+- **Screen shows:** Green **Gate: PASS** banner (read any warnings under it: a small check says how few questions it had), Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**. *(Backup: open any stored `pass` gate.)*
 
 ### Step 7 — One wrong fact blocks (live fault run) *(~60 s)*
 - **Run:** `.\demo_apps\set_fault.ps1 -Fault hallucinate`
@@ -117,6 +117,13 @@ A real Groq-powered help desk bot for a fictional college (**Nilgiri Institute o
 
 ---
 
+## If an evaluator asks what is not proven
+- The release rules are tested with made-up chatbots: of 376 scenarios, 39 pass wrongly and 23 block wrongly, and each kind is listed in `docs/GATE_SCENARIOS.md`.
+- One real chatbot (an invented shop) was tried. The judge's accuracy is moderate and checked for faithfulness only.
+- Sign-in was never tried against a real Supabase project.
+
+---
+
 ## Plan B — If the laptop, Wi-Fi, or database fails
 
 Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-demo.yml`), which runs a fresh Postgres DB, `mock_app`, API server, a **pass** candidate (no fault), and a **block** candidate (`hallucinate` on `contains`) in about 1 minute:
@@ -127,6 +134,7 @@ Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-
 ## If something goes wrong
 - **"Enter the admin key" / Sign in screen (401):** Paste the full `QE_ADMIN_KEY` from `.env` into **Admin key (local setup)** and click **Apply key** (or press **Enter**).
 - **Port already in use (`8001`, `8005`, `8010`, or `5173`):** Run `.\demo_apps\stop_demo.ps1` and retry `.\demo_apps\start_demo.ps1`.
+- **Old demo apps clutter the lists:** archive them on the **Apps** page (needs migration 017). Nothing is deleted.
 - **Database timeout / unavailable (503):** Check `DATABASE_URL` uses port `5432` (one API server only, at most 15 clients in all) and click **Retry**, or use **Plan B**.
 - **Leftover fault on `mock_app`:** Run `.\demo_apps\set_fault.ps1 -Clear`.
 - **Repo analysis says to try again later:** GitHub's hourly limit or the day's 10 analyses are used up. Leave the step out.

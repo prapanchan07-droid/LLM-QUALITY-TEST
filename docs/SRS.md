@@ -37,6 +37,25 @@ These choices hold for Phase 0 and the MVP.
 | App documents | Not required (Section 7) |
 | Development | Mock app and recorded replies; the real app only for small checks |
 
+### What is built (30 December 2026)
+
+This document says what was asked for. It is not a description of the program: that is [README.md](../README.md) and [API.md](API.md). [REQUIREMENTS.md](REQUIREMENTS.md) checked each requirement on 25 December; since then:
+
+| ID | Change since 25 December |
+|---|---|
+| FR-6, NFR-9 | Histories of several turns and streamed replies can be tested. There is still no format or citation check |
+| FR-8, FR-29, NFR-3 | The judge's faithfulness verdict was checked against public human labels: test kappa 0.62 for Gemini and Claude Haiku 5.5 ([numbers](JUDGE_CALIBRATION.md)). Correctness verdicts are not checked and never block |
+| FR-11 | A small fixed set of public English prompt-injection messages was added |
+| FR-13 | The gate also blocks on app errors, on flaky questions that got worse and on checks that could not be tested |
+| FR-15 | The owner can mark a judge verdict as wrong; the marks do not yet change a gold set or a decision |
+| FR-21 | Recorded answers can be imported and scored |
+| FR-24 | Claude can be chosen as a paid second judge, off by default |
+| NFR-2 | A release check needs 3 repeats for the single-failure rules; 1 repeat is still accepted |
+| NFR-5 | A run of 2000 questions with 5 repeats, stored and evaluated on a temporary database with a stand-in chatbot, took under a minute of platform time. A real chatbot sets the real time |
+| NFR-7 | Also: optional sign-in with separate data per user, chatbot keys stored encrypted, a security self-review ([SECURITY_REVIEW.md](SECURITY_REVIEW.md)) |
+
+**Not tested:** sign-in against a real Supabase project, the GitHub Action against an API outside its own runner, AI suggestions from a repository with a real AI, more than one real chatbot, voice (not built), and load from several users at once.
+
 ## 2. Problem statement and gap
 
 Traditional QA assumes the same input gives the same output, so a test can assert an exact answer. LLM applications break that assumption, and teams today ship prompt, model or retrieval changes after trying a few questions by hand.
