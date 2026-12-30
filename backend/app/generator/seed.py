@@ -154,6 +154,16 @@ def make_fact(id: str, answer: str, question: str | None, language: str | None,
 _BLOCK_END = re.compile(r"</(?:p|h[1-6]|div|li|body|html|section|article|ul|ol|table|tr|title)>|<br\s*/?>",
                         re.IGNORECASE)
 _TAG = re.compile(r"</?[a-zA-Z][^<>]{0,300}>|<![^<>]{0,300}>")
+# A heading of level 2 to 6. Its text may hold tags, and is bounded so that a page
+# of unclosed headings stays quick.
+_HEADING = re.compile(r"<h([2-6])\b[^<>]{0,300}>(.{0,500}?)</h\1\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def _as_markdown(heading: re.Match) -> str:
+    """So that a heading is a heading, not a fact (Q7). "Forbidden" and "Out of
+    scope" then start their sections, as they do in Markdown."""
+    title = " ".join(_TAG.sub(" ", heading[2]).split())
+    return f"\n\n{'#' * int(heading[1])} {title}\n\n"
 
 
 def _without_html(text: str) -> str:
@@ -162,6 +172,7 @@ def _without_html(text: str) -> str:
     if not _BLOCK_END.search(text):
         return text
     text = re.sub(r"<(script|style)\b.*?</\1>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    text = _HEADING.sub(_as_markdown, text)
     return html.unescape(_TAG.sub(" ", _BLOCK_END.sub("\n\n", text)))
 
 
