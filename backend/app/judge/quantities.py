@@ -585,6 +585,15 @@ def with_unit(value: str, text: str) -> str:
     return value
 
 
+def written_as_one(text: str) -> list[tuple[int, int]]:
+    """(start, end) of what is read as one thing although it holds several numbers:
+    a time such as "9:30 AM", a date such as "30 June 2026", a date or phone number
+    in digits, a version, "24/7", a ratio. A part of one of them alone does not do."""
+    times = [(q.start, q.end) for q in read(text) if q.unit == "date" or (q.unit == "clock" and q.number is None)]
+    return times + [(t.start, t.end) for t in _tokens(text) if t.kind in ("whole", "clock", "ratio")
+                    and not any(start <= t.start < end for start, end in times)]
+
+
 def words(text: str) -> list[str]:
     """The words of a text that are neither numbers nor units."""
     return [text[t.start:t.end] for t in _tokens(text)
