@@ -763,7 +763,11 @@ export function RunDetailPage({
         </div>
       )}
 
-      {loading && <div className="state-box">Loading run details…</div>}
+      {loading && (
+        <div className="state-box" role="status">
+          Loading run details…
+        </div>
+      )}
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">

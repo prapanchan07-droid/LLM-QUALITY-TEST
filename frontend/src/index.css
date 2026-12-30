@@ -919,6 +919,15 @@ a:focus-visible {
   left: 0;
 }
 
+.table-wrap tbody tr:hover {
+  background: #f9fafb;
+}
+
+.state-box[role="status"] {
+  border-color: #dbeafe;
+  background: #f8fafc;
+}
+
 .next-step-note {
   margin: 0 0 1rem;
   padding: 0.6rem 0.85rem;

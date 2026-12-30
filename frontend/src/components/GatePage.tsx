@@ -538,7 +538,11 @@ export function GatePage({ client }: GatePageProps) {
         </div>
       </div>
 
-      {loading && <div className="state-box">Loading release gates…</div>}
+      {loading && (
+        <div className="state-box" role="status">
+          Loading release gates…
+        </div>
+      )}
 
       {error && (
         <div className="state-box state-error" role="alert">
