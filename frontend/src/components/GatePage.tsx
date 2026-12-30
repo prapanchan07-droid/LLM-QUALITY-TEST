@@ -11,7 +11,6 @@ import {
   formatNameWithId,
   formatRunOptionLabel,
   formatRunPairHeading,
-  pickComparablePair,
   shortId,
 } from "../utils/format";
 import { toLabelValuePairs } from "../utils/plainText";
@@ -229,15 +228,10 @@ export function GatePage({ client }: GatePageProps) {
       ]);
       setRuns(runList);
       setGates(gateList);
-      if (runList.length >= 1) {
-        const pair = pickComparablePair(runList);
-        setBaselineId((prev) =>
-          runList.some((r) => r.id === prev) ? prev : pair.baselineId
-        );
-        setCandidateId((prev) =>
-          runList.some((r) => r.id === prev) ? prev : pair.candidateId
-        );
-      }
+      setBaselineId((prev) => (runList.some((r) => r.id === prev) ? prev : ""));
+      setCandidateId((prev) =>
+        runList.some((r) => r.id === prev) ? prev : ""
+      );
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load gates"));
     } finally {
@@ -255,18 +249,27 @@ export function GatePage({ client }: GatePageProps) {
   );
 
   const candidateOptions = useMemo(() => {
-    if (!selectedBaseline) return runs;
-    return runs.filter((r) => r.suite_id === selectedBaseline.suite_id);
+    if (!selectedBaseline) return [];
+    return runs.filter(
+      (r) => r.suite_id === selectedBaseline.suite_id && r.id !== selectedBaseline.id
+    );
   }, [runs, selectedBaseline]);
 
   function handleBaselineChange(nextBaselineId: string) {
     setBaselineId(nextBaselineId);
     const nextBase = runs.find((r) => r.id === nextBaselineId);
-    if (!nextBase) return;
-    const sameSuite = runs.filter((r) => r.suite_id === nextBase.suite_id);
-    if (!sameSuite.some((r) => r.id === candidateId)) {
-      const alt = sameSuite.find((r) => r.id !== nextBaselineId);
-      setCandidateId(alt?.id ?? nextBaselineId);
+    if (!nextBase) {
+      setCandidateId("");
+      return;
+    }
+    const validCandidate = runs.some(
+      (r) =>
+        r.id === candidateId &&
+        r.suite_id === nextBase.suite_id &&
+        r.id !== nextBaselineId
+    );
+    if (!validCandidate) {
+      setCandidateId("");
     }
   }
 
@@ -523,6 +526,7 @@ export function GatePage({ client }: GatePageProps) {
                 value={baselineId}
                 onChange={(e) => handleBaselineChange(e.target.value)}
               >
+                <option value="">Choose a baseline run…</option>
                 {runs.map((r) => (
                   <option key={`gbase-${r.id}`} value={r.id}>
                     {formatRunOptionLabel(r)}
@@ -536,8 +540,14 @@ export function GatePage({ client }: GatePageProps) {
               <select
                 aria-label="Candidate run"
                 value={candidateId}
+                disabled={!baselineId}
                 onChange={(e) => setCandidateId(e.target.value)}
               >
+                <option value="">
+                  {baselineId
+                    ? "Choose a candidate run…"
+                    : "Choose a baseline run first…"}
+                </option>
                 {candidateOptions.map((r) => (
                   <option key={`gcand-${r.id}`} value={r.id}>
                     {formatRunOptionLabel(r)}
@@ -549,14 +559,16 @@ export function GatePage({ client }: GatePageProps) {
             <button
               type="button"
               className="btn-primary compare-btn"
-              disabled={!baselineId || !candidateId || running}
+              disabled={
+                !baselineId || !candidateId || baselineId === candidateId || running
+              }
               onClick={handleRunGate}
             >
               {running ? "Running gate…" : "Run gate"}
             </button>
-            {!running && (!baselineId || !candidateId) && (
+            {!running && (!baselineId || !candidateId || baselineId === candidateId) && (
               <span className="muted small-note">
-                Select a baseline and candidate run from the same suite.
+                Choose two different runs from the same suite.
               </span>
             )}
           </div>

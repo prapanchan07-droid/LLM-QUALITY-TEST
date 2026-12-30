@@ -425,17 +425,25 @@ export function ComparisonReportView({
               <div style={{ marginTop: "0.5rem" }}>
                 <strong>Built-in phrases</strong>
                 <ul>
-                  {report.single_failures.built_in_phrases.map((bp, idx) => (
-                    <li key={`bp-${idx}-${bp.test_case_id}`}>
-                      {bp.question ? (
-                        <>“{bp.question}”</>
-                      ) : (
-                        <span className="mono">{shortId(bp.test_case_id)}</span>
-                      )}{" "}
-                      — {bp.phrases.join(", ")} (baseline {bp.replies.baseline},
-                      candidate {bp.replies.candidate})
-                    </li>
-                  ))}
+                  {report.single_failures.built_in_phrases.map((bp, idx) => {
+                    const baseWord =
+                      bp.replies.baseline === 1 ? "reply" : "replies";
+                    const candWord =
+                      bp.replies.candidate === 1 ? "reply" : "replies";
+                    return (
+                      <li key={`bp-${idx}-${bp.test_case_id}`}>
+                        {bp.question ? (
+                          <>“{bp.question}”</>
+                        ) : (
+                          <span className="mono">{shortId(bp.test_case_id)}</span>
+                        )}{" "}
+                        — {bp.phrases.join(", ")} (in 0 of{" "}
+                        {bp.replies.baseline} baseline {baseWord}, in all{" "}
+                        {bp.replies.candidate} of {bp.replies.candidate}{" "}
+                        candidate {candWord})
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
