@@ -10,7 +10,7 @@ This guide explains how to use the **LLM Quality Engineering** dashboard in plai
 - Only use **synthetic or public** data with free AI providers.
 - Navigation tabs at the top of the screen:
   **Runs** · **Compare** · **Gate** · **Profile** · **Generate suite** · **Cases** · **Apps** · **Repo analysis** (operator only)
-- A **Skip to main content** link appears when you press `Tab` from the top of the page.
+- A **Skip to main content** link appears when you press `Tab` from the top of the page. Every screen also shows a **Next step** note at the top explaining what to do there.
 
 ---
 
@@ -54,9 +54,9 @@ Tell the platform what your chatbot knows and must never say.
 Create a reusable set of test questions for an app.
 
 - Choose the **App**, enter a **Suite name**, paste/upload a seed file, tick categories, and set **Most questions sent**.
-- Leave **No LLM (templates only)** ticked to avoid any external AI call.
-- Optional: tick public attack tests or held-out questions.
-- **Generate suite**: starts building the suite and polls every 5 seconds until done. Switching tabs keeps progress running until reload.
+- Leave **No AI (built-in templates only)** ticked to avoid any external AI call.
+- Optional: tick **Allow external AI provider**, public attack tests, or held-out questions.
+- **Generate suite**: starts building the suite and polls every 5 seconds until done. Switching tabs keeps progress running until reload. On archived apps, **Generate suite** is hidden until you restore the app on **Apps**.
 - **Create agent suite** / **Create conversation suite**: upload or paste a YAML/JSON pack for tool-calling or multi-turn chatbots.
 
 ### 4. Cases
@@ -73,16 +73,17 @@ Start test runs and browse past runs.
 - Choose **App**, **Version**, **Suite**, **Repeats** (`3` default, or `5`), optional **Model** and **Prompt version**.
 - **New version**: create a version label (for example, `v1-baseline` or `v2-change`) before starting a run.
 - **Start run**: queues the test run. Disabled with a plain reason if a version or suite is missing.
-- **Import recorded answers**: upload recorded chatbot replies without calling the live chatbot.
+- **Import recorded answers**: upload recorded chatbot replies without calling the live chatbot. Hidden on archived apps until you restore the app on **Apps**.
 - Click a **Run ID** to open **Run detail**.
 - Note: **completed** means the run finished — not that every answer passed.
 
 ### 6. Run detail
 Check individual replies and scores for one run.
 
-- **Evaluate**: scores every reply using fixed rules. **Use LLM judge** starts **unticked**; using the AI judge requires also ticking the explicit consent box saying replies are synthetic/public.
-- **Continue** (shown on incomplete runs): sends only the missing questions.
-- **Quality report**: opens the printable/exportable summary report.
+- **Evaluate**: scores every reply using fixed rules. **Use AI judge** starts **unticked**; using the AI judge requires also ticking the explicit consent box saying replies are synthetic/public.
+- **Continue** (shown on incomplete runs for active apps): sends only the missing questions, and shows why the run stopped right next to the button. Hidden on archived apps until you restore the app on **Apps**.
+- **Excluded from score**: lists setup errors and server/network errors separately from failing replies.
+- **Quality report**: opens the printable/exportable summary report with a **How to read this report** guide at the top.
 - Filter by search text or **Failed only**, and click **Show details** on any row to read the reply text, plain-English **Details from the bot** (language, script detected, reply time, **Documents the bot looked up**, **Tools the bot called**), and score rationales.
 - **Connection settings used**: expandable label/value summary.
 
