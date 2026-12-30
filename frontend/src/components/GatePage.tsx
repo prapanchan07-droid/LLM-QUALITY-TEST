@@ -859,6 +859,11 @@ export function GatePage({ client }: GatePageProps) {
                       comparison {shortId(selected.comparison_id)}
                     </span>
                   </div>
+                  <p className="verdict-explain" data-testid="gate-next-step">
+                    {selected.verdict === "pass"
+                      ? "Next step: review any warnings below. If everything looks right, you can release this version."
+                      : "Next step: do not release yet. Read the Reasons below, check the failing questions in Run detail or Quality report, fix the chatbot, and run the gate again on a new version."}
+                  </p>
                   {resultDisabledMetrics.length > 0 && (
                     <p
                       className="verdict-explain"
