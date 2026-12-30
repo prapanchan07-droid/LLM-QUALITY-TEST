@@ -1257,3 +1257,70 @@ def test_an_imported_run_is_stored_at_once_or_not_at_all(repo):
     with pytest.raises(Exception):
         repo.import_run(fields, [rows[0], rows[0]])  # the same attempt twice
     assert len(repo.list_runs(suite)) == before
+
+
+def test_what_a_failed_check_said_is_loaded_for_every_check_that_reports_it(repo):
+    """D1: the gate quotes it, so PostgreSQL must give what the fake gives."""
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite)
+    result = repo.add_result(result_fields(run, repo.list_cases(suite)[0]["id"]))
+    repo.replace_scores(run, [
+        {"result_id": result, "metric": metric, "value": 0.0, "passed": False, "judge": "rule",
+         "rationale": f"why {metric}", "rule_version": 7}
+        for metric in ("language", "contacts", "needs_review")])
+
+    [loaded] = repo.load_runs([run])["results"][run]
+
+    assert {s["metric"]: s["rationale"] for s in loaded["scores"]} == {
+        metric: f"why {metric}" for metric in ("language", "contacts", "needs_review")}
+
+
+def test_only_a_failed_attempt_is_replaced_by_a_later_one(repo):
+    """C1: a continued run asks a failed attempt again; a reply is never overwritten."""
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite, repeats=2)
+    case = repo.list_cases(suite)[0]["id"]
+    good = repo.add_result(result_fields(run, case, response={"text": "first"}))
+    bad = repo.add_result(result_fields(run, case, 1, response=None, error="HTTP 503"))
+
+    assert repo.add_result(result_fields(run, case, response={"text": "later"})) == good
+    assert repo.add_result(result_fields(run, case, 1, response={"text": "later"}, tries=2)) == bad
+
+    stored = {r["repeat_index"]: r for r in repo.list_results(run)}
+    assert [(stored[i]["response"]["text"], stored[i]["error"]) for i in (0, 1)] == [
+        ("first", None), ("later", None)]
+    assert stored[1]["tries"] == 2
+
+
+def test_an_app_can_be_archived_and_restored(repo):
+    app, _, _ = setup(repo)
+    listed = lambda **kw: [a["id"] for a in repo.list_apps(200, **kw)]
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    try:
+        client = TestClient(platform_app)
+        archived = client.post(f"/apps/{app}/archive")
+        assert archived.status_code == 200, archived.text
+        assert archived.json()["id"] == app and archived.json()["archived_at"]
+        assert app not in listed() and app in listed(include_archived=True)
+        again = client.post(f"/apps/{app}/archive")  # the first time is kept
+        assert again.json() == archived.json()
+        restored = client.post(f"/apps/{app}/restore")
+        assert restored.status_code == 200 and restored.json() == {"id": app, "archived_at": None}
+        assert app in listed()
+        assert client.post(f"/apps/{uuid.uuid4()}/archive").status_code == 404
+    finally:
+        platform_app.dependency_overrides.clear()
+
+
+def test_archiving_without_its_migration_says_so(repo, admin):
+    app, _, _ = setup(repo)
+    platform_app.dependency_overrides[get_repository] = lambda: repo
+    admin.execute("alter table apps rename column archived_at to archived_at_hidden")
+    try:
+        client = TestClient(platform_app)
+        response = client.post(f"/apps/{app}/archive")
+        assert response.status_code == 503 and "migration 017" in response.json()["detail"]
+        assert client.get("/apps").status_code == 200  # listing still works
+    finally:
+        admin.execute("alter table apps rename column archived_at_hidden to archived_at")
+        platform_app.dependency_overrides.clear()

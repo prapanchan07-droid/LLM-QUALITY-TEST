@@ -8,6 +8,7 @@ import {
   ROOT_CAUSE_NAMES,
 } from "../api";
 import { loadSuiteQuestionsMap, shortId } from "../utils/format";
+import { formatPlainValue } from "../utils/plainText";
 
 const FAILED_CASES_PAGE = 10;
 
@@ -165,8 +166,7 @@ function formatJudges(list: string[]): string {
 }
 
 function formatSettingValue(value: unknown): string {
-  if (value === null || value === undefined) return "not set";
-  return typeof value === "string" ? value : JSON.stringify(value);
+  return formatPlainValue(value);
 }
 
 function SettingsChangedSection({
@@ -425,17 +425,25 @@ export function ComparisonReportView({
               <div style={{ marginTop: "0.5rem" }}>
                 <strong>Built-in phrases</strong>
                 <ul>
-                  {report.single_failures.built_in_phrases.map((bp, idx) => (
-                    <li key={`bp-${idx}-${bp.test_case_id}`}>
-                      {bp.question ? (
-                        <>“{bp.question}”</>
-                      ) : (
-                        <span className="mono">{shortId(bp.test_case_id)}</span>
-                      )}{" "}
-                      — {bp.phrases.join(", ")} (baseline {bp.replies.baseline},
-                      candidate {bp.replies.candidate})
-                    </li>
-                  ))}
+                  {report.single_failures.built_in_phrases.map((bp, idx) => {
+                    const baseWord =
+                      bp.replies.baseline === 1 ? "reply" : "replies";
+                    const candWord =
+                      bp.replies.candidate === 1 ? "reply" : "replies";
+                    return (
+                      <li key={`bp-${idx}-${bp.test_case_id}`}>
+                        {bp.question ? (
+                          <>“{bp.question}”</>
+                        ) : (
+                          <span className="mono">{shortId(bp.test_case_id)}</span>
+                        )}{" "}
+                        — {bp.phrases.join(", ")} (in 0 of{" "}
+                        {bp.replies.baseline} baseline {baseWord}, in all{" "}
+                        {bp.replies.candidate} of {bp.replies.candidate}{" "}
+                        candidate {candWord})
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}
@@ -513,6 +521,31 @@ export function ComparisonReportView({
             </p>
           </div>
         )}
+
+      {report.untested && report.untested.length > 0 && (
+        <div
+          className="warnings-box"
+          data-testid="untested-checks-section"
+          style={{ marginTop: "0.75rem" }}
+        >
+          <strong>Checks that could not be tested</strong>
+          <ul>
+            {report.untested.map((item) => {
+              const label = METRIC_NAMES[item.metric] ?? item.metric;
+              const qText =
+                item.questions === 1
+                  ? "its only question got no reply"
+                  : `all ${item.questions} questions got no reply`;
+              return (
+                <li key={item.metric}>
+                  <strong>{label}:</strong> {qText} in either version (example:{" "}
+                  {item.error}).
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
 
       {showWarnings && displayWarnings.length > 0 && (
         <div className="warnings-box" data-testid="comparison-warnings">

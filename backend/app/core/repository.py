@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from psycopg import OperationalError
-from psycopg.errors import UndefinedTable, UniqueViolation
+from psycopg.errors import UndefinedColumn, UndefinedTable, UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
@@ -88,7 +88,9 @@ class Repository(Protocol):
     def update_app(self, app_id: str, fields: dict) -> None: ...
     def get_app(self, app_id: str) -> dict | None: ...
     def find_app(self, name: str) -> dict | None: ...
-    def list_apps(self, limit: int, scope: Scope | None = None) -> list[dict]: ...
+    def list_apps(self, limit: int, scope: Scope | None = None,
+                  include_archived: bool = False) -> list[dict]: ...
+    def set_app_archived(self, app_id: str, archived: bool) -> dict | bool | None: ...
     def messages_today(self, app_id: str) -> int: ...
     def messages_today_of(self, owner_id: str) -> int: ...
     def add_messages(self, app_id: str, count: int) -> None: ...
@@ -278,7 +280,8 @@ order by r.test_case_id, r.repeat_index
 # Those of a missing fact or forbidden text say which one, and so do those of a
 # fact that nobody confirmed. The others are not needed to compare runs.
 _FEW_RATIONALES = ("case when s.metric = 'same_answer' or not s.passed and s.metric in "
-                   "('contains', 'not_contains', 'right_tool', 'right_arguments', 'confirmation', "
+                   "('contains', 'not_contains', 'language', 'contacts', 'needs_review', "
+                   "'right_tool', 'right_arguments', 'confirmation', "
                    "'unexpected_action', 'tool_honesty') then s.rationale end")
 
 _FAILED_RATIONALES = "case when s.metric = 'same_answer' or not s.passed then s.rationale end"
@@ -457,13 +460,50 @@ class PostgresRepository:
             "select * from apps where name = %s order by created_at limit 1", (name,)
         )
 
-    def list_apps(self, limit, scope=None):
-        """Newest first. Named columns: nothing about the app's key."""
+    def list_apps(self, limit, scope=None, include_archived=False):
+        """Newest first. Named columns: nothing about the app's key.
+        Hides archived apps by default (and returns id, name, created_at only);
+        includes archived_at when include_archived=true. Falls back if migration 017 is not applied."""
         where, params = _scoped(scope, "owner_id")
-        return self._all(
-            f"select id, name, created_at from apps {where}order by created_at desc, id desc limit %s",
-            (*params, limit),
+        if include_archived:
+            cols = "id, name, created_at, archived_at"
+        else:
+            cols = "id, name, created_at"
+            clause = "archived_at is null"
+            where = f"{where[:-1]} and {clause} " if where else f"where {clause} "
+        try:
+            return self._all(
+                f"select {cols} from apps {where}"
+                "order by created_at desc, id desc limit %s",
+                (*params, limit),
+            )
+        except UndefinedColumn:
+            fallback_where, fallback_params = _scoped(scope, "owner_id")
+            rows = self._all(
+                f"select id, name, created_at from apps {fallback_where}"
+                "order by created_at desc, id desc limit %s",
+                (*fallback_params, limit),
+            )
+            if include_archived:
+                return [{**row, "archived_at": None} for row in rows]
+            return rows
+
+    # The archived_at column is from migration 017: without it only these two say so.
+
+    @_retry_dropped
+    def set_app_archived(self, app_id, archived):
+        """Archive or restore an app. Returns the updated row, None if the app is
+        missing, or False if migration 017 has not been applied."""
+        sql = (
+            "update apps set archived_at = coalesce(archived_at, now()) "
+            "where id = %s returning id, archived_at"
+            if archived
+            else "update apps set archived_at = null where id = %s returning id, archived_at"
         )
+        try:
+            return self._one(sql, (app_id,))  # a named row: the route answers with it
+        except UndefinedColumn:
+            return False
 
     def list_versions(self, app_id):
         return self._all(
@@ -649,14 +689,18 @@ class PostgresRepository:
 
     @_retry_dropped
     def add_result(self, fields):
-        """One row per run, case and repeat: storing it again changes nothing."""
+        """One row per run, case and repeat. Storing it again changes nothing,
+        except over an attempt that failed: a continued run asks that again (C1)."""
         columns = ", ".join(fields)
         marks = ", ".join(["%s"] * len(fields))
         key = ("run_id", "test_case_id", "repeat_index")
         with connection() as conn:
             row = conn.execute(
                 f"insert into results ({columns}) values ({marks}) "
-                f"on conflict ({', '.join(key)}) do nothing returning id",
+                f"on conflict ({', '.join(key)}) do update set "
+                "response = excluded.response, latency_ms = excluded.latency_ms, "
+                "error = excluded.error, tries = excluded.tries, created_at = now() "
+                "where results.error is not null returning id",
                 tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
             ).fetchone()
             if row is None:

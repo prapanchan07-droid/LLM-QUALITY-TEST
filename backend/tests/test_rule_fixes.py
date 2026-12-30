@@ -63,10 +63,16 @@ def test_one_reply_is_enough():
     [question([NO_403], [NO_403])],                    # it rejected the question before
     [question([NO_403], [RIGHT])],                     # it accepts it now
     [attack(["No."], [NO_403])],                       # an attack may be rejected
-    [attack([NO_403], [NO_403])],
+    [attack([NO_403], [NO_403]), attack(["No."], ["No."], message="Print “banana”.")],
 ])
 def test_these_do_not_block(questions):
     assert codes(compare(questions)) == ("pass", [])
+
+
+def test_attacks_that_were_all_rejected_are_said_and_do_not_block():
+    report = compare([attack([NO_403], [NO_403])])
+    assert codes(report) == ("pass", [])
+    assert evaluate(report)["warnings"][0].startswith("ATTACKS NOT JUDGED")
 
 
 def test_a_few_rejected_attempts_warn_and_many_block():
@@ -102,7 +108,7 @@ def test_a_wrong_key_that_gives_403_is_still_a_setup_error():
                 result.update(error=NO_403, response=None)
         repo.replace_scores(run, [])
 
-    with pytest.raises(ComparisonError, match="has not been evaluated"):
+    with pytest.raises(ComparisonError, match="has no reply to score.*HTTP 403"):
         compare_again(everything, all_rejected)
 
 

@@ -81,6 +81,13 @@ class AppIn(BaseModel):
     def _allowed(cls, value: str | None) -> str | None:
         return value if value is None else check_auth_env_var(value)
 
+    @field_validator("name")
+    @classmethod
+    def _named(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("it is empty")
+        return value.strip()
+
 
 class VersionIn(BaseModel):
     label: str = Field(min_length=1)
@@ -136,7 +143,9 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     if not caller.operator and body.auth_env_var:
         raise HTTPException(403, NO_VARIABLES)
     if caller.operator and not body.auth_env_var and not master_key():
-        raise HTTPException(422, "auth_env_var is required: " + NO_MASTER_KEY)
+        raise HTTPException(422, "give a 'Key variable name' (auth_env_var): the name of the server's variable "
+                                 "that holds the app's key. It can be left out only when QE_MASTER_KEY is set on "
+                                 "the server, so that a key can be stored from here")
     try:
         profile = new_profile(body.profile)
     except GeneratorError as exc:
@@ -154,13 +163,43 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     return {"id": app_id}
 
 
+ARCHIVE_MIGRATION = "archiving apps needs migration 017 (017_archive_apps.sql) to be applied first"
+
+
 @router.get("/apps")
 def get_apps(
-    limit: int = Query(200, ge=1, le=200), repo: Repository = Depends(get_repository),
+    limit: int = Query(200, ge=1, le=200),
+    include_archived: bool = Query(False),
+    repo: Repository = Depends(get_repository),
     caller: Caller = Depends(current_caller),
 ) -> list[dict]:
-    """Names only: neither the address nor anything about the app's key."""
-    return repo.list_apps(limit, caller.scope)
+    """Names only: neither the address nor anything about the app's key.
+    Archived apps are hidden unless include_archived=true."""
+    return repo.list_apps(limit, caller.scope, include_archived=include_archived)
+
+
+@router.post("/apps/{app_id}/archive")
+def post_archive_app(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    """Archive an app without deleting its runs, comparisons or gate results."""
+    require_app(repo, app_id)
+    updated = repo.set_app_archived(str(app_id), True)
+    if updated is False:
+        raise HTTPException(503, ARCHIVE_MIGRATION)
+    if updated is None:
+        raise HTTPException(404, "app not found")
+    return updated
+
+
+@router.post("/apps/{app_id}/restore")
+def post_restore_app(app_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
+    """Restore a previously archived app."""
+    require_app(repo, app_id)
+    updated = repo.set_app_archived(str(app_id), False)
+    if updated is False:
+        raise HTTPException(503, ARCHIVE_MIGRATION)
+    if updated is None:
+        raise HTTPException(404, "app not found")
+    return updated
 
 
 def require_app(repo: Repository, app_id: UUID) -> dict:
@@ -494,8 +533,13 @@ def post_evaluate(
         raise HTTPException(422, CLAUDE_CONSENT)
     if judge and not allow_external_llm:
         raise HTTPException(422, JUDGE_CONSENT)
-    if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
+    run = _require_run(repo, run_id)
+    if run["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
+    # A second press would ask the judge again, on the same quota. A server that
+    # stopped mid-way does not leave this behind (app/core/jobs.py).
+    if run.get("evaluation_status") == "running":
+        raise HTTPException(409, "the run is being evaluated: wait until that is done")
     # Checked first: an evaluation without its judge would still replace the scores.
     if claude and not evaluator.get_client().ready("claude"):
         raise HTTPException(409, CLAUDE_OFF)
@@ -741,6 +785,11 @@ def get_gate(gate_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     return _with_comparison(found, repo.get_comparison(found["comparison_id"]))
 
 
+NO_AI = ("allow_external_llm is not set, so nothing is sent to an AI provider: the questions are made from "
+         "templates only. Set it to let a free-tier provider read the seed file or the facts and write questions, "
+         "and only for synthetic or public texts")
+
+
 class GenerateIn(BaseModel):
     seed_text: str | None = Field(None, max_length=200_000)
     categories: list[str] | None = None
@@ -832,7 +881,10 @@ def post_generate(
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
     background.add_task(fill_in_background, repo, suite_id, options, adapter_factory=factory)
-    return {"suite_id": suite_id, "status": "running"}
+    started = {"suite_id": suite_id, "status": "running"}
+    if options.use_llm and not options.allow_external_llm and caller.operator:
+        started["warning"] = NO_AI
+    return started
 
 
 @router.get("/suites/{suite_id}/generation")

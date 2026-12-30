@@ -51,8 +51,11 @@ def _cell(name: str, value: str) -> Any:
 
 
 def _csv(text: str) -> list[dict]:
+    # Excel writes ";" between cells where "," is the decimal mark (C3).
+    header = text.split("\n", 1)[0]
+    delimiter = ";" if header.count(";") > header.count(",") else ","
     rows = []
-    for row in csv.DictReader(io.StringIO(text, newline=""), strict=True):
+    for row in csv.DictReader(io.StringIO(text, newline=""), strict=True, delimiter=delimiter):
         if None in row:
             raise GeneratorError("a row of the file has more cells than the header")
         rows.append({name: _cell(name, value) if name in _LISTS else value
@@ -75,7 +78,7 @@ def _rows(filename: str, text: str) -> list:
             if isinstance(data, list):
                 return data
             raise GeneratorError("the file must hold a list of records")
-    except (ValueError, csv.Error):
+    except (ValueError, csv.Error, RecursionError):  # also: nested too deeply
         raise GeneratorError(f"the file could not be read as {kind.upper()}") from None
     raise GeneratorError("the file must be .json, .jsonl or .csv")
 

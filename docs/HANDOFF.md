@@ -2,6 +2,86 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
+Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
+Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
+Next agent must know: do not put `overflow-wrap: anywhere` or `word-break: break-word` on anything that holds a table: they are inherited. `.main table, .main button` resets the first.
+Requests to other agent (Antigravity): none. Pull before changing `index.css`, `RunsPage.tsx` or `RepoAnalysisPage.tsx`.
+How to run / test: `cd frontend && npm test && npm run build`.
+
+## 2026-12-30, Claude Code, saved judge verdicts (T64)
+Done: an evaluation no longer drops saved AI verdicts when the judge gives no answer (quota, provider down, no key). Every other case that removes them now says so in `evaluation_error` of the summary.
+Also: the owner chose to carry verdicts of rule version 6 over to version 7 (see DECISIONS.md), marked as such in the rationale and the note.
+Not done / known issues: verdicts of versions before 6, or replaced by another judge, are still removed. Stored verdicts do not record the judge's prompt version, so a later prompt change needs a rule-version bump too, or a kept verdict would stand beside new ones.
+Next agent must know: `evaluation_error` can hold two sentences. A note starting with "the judge" means the judge was asked (the comparison reads that).
+Requests to other agent (Antigravity): none. The dashboard already shows the note.
+How to run / test: `python -m pytest backend/tests/test_saved_verdicts.py` (fake judges, no AI).
+
+## 2026-12-29 23:05, Antigravity, Overnight dashboard polish (PR #108, #114–#118)
+Done:
+- **PR #108 (`chore-plain-text-ui`)**: removed raw JSON across Run detail, Cases, Report, Gate, Comparison, and Apps (preserving nested templates, `null`, and non-text `model`); kept visited `Profile`, `Generate suite`, and `Repo analysis` tabs mounted in memory (no keys/secrets in browser storage) with quiet app-list refresh on return and full stale-state clearing when a selected app disappears; added plain reasons next to disabled buttons, fallback message for failed runs with no error, quick add buttons for `model`/`max_tokens`/`stream` on Simple apps, hidden pager when `total <= 20`, friendlier HTTP error formatting, and plain-English labels for PRs #109–#112 (`app_error`, `flaky_drop`, `small_check_worse`, `untested_check`, `on_app_error`, `on_flaky_drop`, `untested`).
+- **PR #114 (`ux-plain-words-and-states`, base `chore-plain-text-ui`)**: updated stale Repo analysis persistence note and added first-time guidance on empty Runs list.
+- **PR #115 (`ux-layout-wrapping`, base `chore-plain-text-ui`)**: added responsive wrapping, Tamil/Hindi `overflow-wrap: anywhere`, scrollable `.table-wrap`, and wide-screen max width.
+- **PR #116 (`ux-accessibility`, base `chore-plain-text-ui`)**: added skip-to-main-content link, `#main-content` landmark, and `aria-current="page"` on active nav button.
+- **PR #117 (`ux-robustness`, base `chore-plain-text-ui`)**: plain-English stopped-API message (`Failed to fetch`) and tests for Retry, 401, and rapid double-click guard on **Start run**.
+- **PR #118 (`ux-state-tests`, base `chore-plain-text-ui`)**: added empty/error/disabled-reason state tests across Compare, Gate, Apps, Generate suite, Profile, and Cases.
+
+Not done / known issues:
+- All PRs are left unmerged as instructed. `demo_apps/stop_demo.ps1` was left untouched and unstaged. No `.env` read, no AI calls, no DB touched, ports 8010/8001/5173 untouched.
+- Tests use mock clients only (no live browser run).
+
+Next agent must know:
+- PRs #114–#118 are stacked on `chore-plain-text-ui` (PR #108).
+
+How to run / test:
+- `cd frontend && npm run build && npm test`
+
+## 2026-12-29 23:00, Claude Code, overnight part 1 (filter on attacks, audit A5)
+Done: a new content filter that rejects every attack now warns. An improvement no longer excuses an inconclusive check (A5), so some releases that passed with a warning now block.
+Not done / known issues: the secret check still blocks if the filter rejects all questions that carry it.
+Next agent must know: the two entries below describe the attack rule before this change.
+Requests to other agent (Antigravity): none new.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
+## 2026-12-29 22:45, Claude Code, checks the new version got no reply to
+Done: the gate blocks (`unanswered_check`) when the new run got no reply to any question of a gated check that the old run answered. Attacks rejected in both runs now warn (`ATTACKS NOT JUDGED`) and do not block. `untested` entries have `versions` and `rejected`. See `docs/API.md`, "Checks with few questions".
+Not done / known issues: a new version that rejects every attack the old one answered blocks (as asked; T34 let it pass). An obeyed attack still blocks only when every reply obeys it with at least 3 replies; otherwise it warns.
+Next agent must know: the entry below about `untested_check` no longer holds for attacks rejected in both runs.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `unanswered_check`: "The new version got no reply for a check" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
+## 2026-12-29 21:53, Claude Code, a check that could not be tested
+Done: the gate blocks (`untested_check`) when all questions of a gated check got no reply in both runs. New comparison field `untested` (only when there is one). See `docs/API.md`, "Checks with few questions".
+Not done / known issues: (1) if only the **new** version gets no reply to a check's questions and another check improved, the gate still passes with a warning (older than this change); (2) a generated suite has the forbidden-text check on every question, so rejected leak questions alone do not trigger this.
+Next agent must know: no other blocking rule changed.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `untested_check`: "A check could not be tested" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
+## 2026-12-29 21:14, Claude Code, audit fix A6 (checks with few questions)
+Done: a gated check with under 10 cases or groups no longer blocks by itself. It is judged question by question: new reason code `small_check_worse`, new comparison field `small_checks` (only when a check is small), warning `STILL FAILING in both versions`. It still blocks as `inconclusive` if a question of it had an attempt without a reply, or if no check of what the replies say is big enough. The generator's warning about small checks says this. See `docs/API.md`, "Checks with few questions".
+Not done / known issues: one wrong reply of 3 on a small check blocks, also when it is chance. A check whose every question got no reply in both runs disappears from the comparison (so it was before). Tested with made data only.
+Next agent must know: comparisons saved before this block as before; compare the runs again. No other blocking rule changed.
+Requests to other agent (Antigravity): in `GatePage.tsx` add the label `small_check_worse`: "A question got worse in a check with few questions" to `REASON_LABELS`.
+How to run / test: `python -m pytest backend/tests/test_small_checks.py`.
+
+## 2026-12-29 20:44, Claude Code, audit fix A1 (flaky questions that got worse)
+Done: new gate rule `flaky_drop` (`backend/app/core/flaky.py`), comparison field `flaky_drops` (only when flaky questions did worse), policy keys `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop`, `scripts/simulate_flaky_rule.py`. Branch is on top of `fix-a2-a3-b1` (PR #109), which must be merged first.
+Not done / known issues: fewer than 7 facts with a change can never block; small falls are not seen (docs/API.md). Tested with made data only.
+Next agent must know: no other blocking rule changed.
+Requests to other agent (Antigravity): add `on_flaky_drop` ("On flaky questions getting worse", default block) to the policy options of `GatePage.tsx`, with `on_app_error` from the entry below.
+How to run / test: `python -m pytest backend/tests/test_flaky_drop.py`; `python scripts/simulate_flaky_rule.py`.
+
+## 2026-12-29 19:16, Claude Code, audit fixes A2, A3, B1
+Done:
+- A2: the gate blocks on an error of the app (HTTP 500 and the like) at a question the baseline answered; new policy key `on_app_error` (default `block`), new comparison field `app_errors` (only when there are any). A candidate with nothing but errors is compared and blocked. Network, gateway and platform errors only warn.
+- A3: forbidden text is found through formatting and invisible characters (`backend/app/judge/visible.py`). **Rule version 7**: evaluate stored baselines again before comparing.
+- B1: without `allow_external_llm`, a seed file goes to no AI provider. `generate-suite` answers with `warning`.
+- **Changed in `frontend/` (Antigravity's folder), text only, own commit:** `GenerateSuitePage.tsx` now says what happens without "Allow external LLM" (`no-external-llm-note`) and that the seed file is sent with it.
+Not done / known issues: the other audit findings. A3 does not find spaced letters, look-alike letters or a phrase split over list items. No real AI, chatbot or database was used.
+Next agent must know: see `docs/API.md`, "Errors of the app" and rule version 7.
+Requests to other agent (Antigravity): add `on_app_error` ("On application error", default block) to the policy options of `GatePage.tsx`; check the two new texts of the Generate page.
+How to run / test: `python -m pytest backend/tests/test_audit_fixes.py`; `npm test` in `frontend/`.
+
 ## 2026-12-29 09:05, Antigravity, T60 (AI step screen)
 
 Done:
@@ -2766,3 +2846,35 @@ suggestions: {
 - Errors: show `detail`. With `409`, run the analysis again, because what is saved has changed. `429` can have `retry_at`.
 - A take reads the repository again, so it counts as one of the 10 analyses and can take as long.
 - Facts, file names and tool names come from a repository: show them as text, never as HTML.
+
+## 2026-12-29, Claude Code, audit fixes A4, C1 to C3, D1 to D5, D7 to D10 (night part 2)
+
+No PASS or BLOCK rule changed. What a screen may see that is new:
+
+- `evaluation_status: "done"` can now come with a text in `evaluation_error`: the judge gave no verdict, or no reply could be scored.
+- `POST /runs/{id}/continue` also works when questions failed with 429, 502 to 504, a network error or a wrong key.
+- Comparing a run with itself adds a warning. A run whose attempts all failed gives `422` with the reason.
+- Starting a run of an empty suite gives `422`. An app name of only spaces gives `422`.
+
+### For Antigravity
+
+- C2: the field "Key variable name (optional)" is only optional when the server can store keys (`GET` of the app's key state says so) and the user is the operator. Otherwise do not call it optional.
+- D6: a run whose every reply failed shows "completed", "Evaluation status: done" and "not evaluated yet" together. Show `evaluation_error` as the main message there.
+- C1: offer "Continue" when a finished run has errors, not only when results are missing. The API answers `409` if there is nothing to ask again.
+- Two apps can have the same name. Show the date or the id beside them in pickers.
+
+## 2026-12-29, Claude Code, night part 3 (gate scenarios)
+
+376 scenarios and their gaps: [GATE_SCENARIOS.md](GATE_SCENARIOS.md). No rule changed. A comparison can now hold `lost_questions`, and a passing gate then starts its warnings with them; the dashboard needs no change, because it shows warnings.
+
+## 2026-12-29, Claude Code, night part 4 (security review)
+
+Findings: [SECURITY_REVIEW.md](SECURITY_REVIEW.md). With sign-in off, the API now refuses a request whose `Origin` is not on this computer; the dashboard on localhost is not affected.
+
+## 2026-12-30, Claude Code, night part 5 (reliability)
+
+See [RELIABILITY.md](RELIABILITY.md). `POST /runs/{id}/evaluate` now answers `409` while the run is being evaluated. For Antigravity: disable the Evaluate button while `evaluation_status` is `running`, and show the `detail` of a `409`.
+
+## 2026-12-30, Claude Code, night parts 6 and 7 (all open pull requests together)
+
+For Antigravity: 5 of the 9 tests in `demo_apps/playground/tests` fail (the offline test's stand-in network raises inside `httpx`); they are not part of CI. #107: an archived app can still be continued, tested and used to make a suite; decide whether the dashboard should hide those buttons for it. #125 fixes a server error in #107's archive and restore.

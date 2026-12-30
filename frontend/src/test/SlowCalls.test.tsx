@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import {
@@ -36,6 +36,19 @@ describe("Slow calls (Compare & Gate)", () => {
     await act(async () => {
       screen.getByRole("button", { name: "Gate" }).click();
       await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Baseline run"), {
+        target: { value: "run-001" },
+      });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Candidate run"), {
+        target: { value: "run-errors-only" },
+      });
       await Promise.resolve();
     });
 

@@ -136,8 +136,40 @@ export function formatApiError(err: unknown, fallback: string): string {
     if (err.status === 503 && lower.includes("database unavailable")) {
       return "The database is temporarily unavailable. Please wait a moment and retry.";
     }
+    if (err.status === 403 && !err.message) {
+      return "You do not have permission to perform this action.";
+    }
+    if (err.status === 404 && !err.message) {
+      return "The requested item was not found.";
+    }
+    if (err.status === 429 && !err.message) {
+      return "Too many requests right now. Please wait a moment and try again.";
+    }
+    if (err.status >= 500 && !err.message) {
+      return "The server hit an unexpected error. Please try again shortly.";
+    }
+    if (
+      err.message &&
+      !/^HTTP \d{3}/.test(err.message)
+    ) {
+      return err.message;
+    }
+    if (err.status === 502 || err.status === 503 || err.status === 504) {
+      return `The server is temporarily unavailable (${err.message}). Please wait a moment and retry.`;
+    }
+    if (err.status === 429) {
+      return `Too many requests right now (${err.message}). Please wait a moment and try again.`;
+    }
+    if (err.status >= 500) {
+      return `The server hit an unexpected error (${err.message}). Please try again shortly.`;
+    }
   }
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) {
+    if (/failed to fetch|networkerror|load failed/i.test(err.message)) {
+      return "Could not reach the API server. Make sure it is running and try again.";
+    }
+    return err.message;
+  }
   return fallback;
 }
 
@@ -222,11 +254,29 @@ export function createHttpApiClient(
     getMe(): Promise<MeResponse> {
       return requestJson<MeResponse>(baseUrl, "/me", getAdminKey);
     },
-    listApps(limit = 200): Promise<AppListItem[]> {
+    listApps(limit = 200, includeArchived = false): Promise<AppListItem[]> {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (includeArchived) params.set("include_archived", "true");
       return requestJson<AppListItem[]>(
         baseUrl,
-        `/apps?limit=${encodeURIComponent(String(limit))}`,
+        `/apps?${params.toString()}`,
         getAdminKey
+      );
+    },
+    archiveApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      return requestJson<{ id: string; archived_at: string | null }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/archive`,
+        getAdminKey,
+        { method: "POST" }
+      );
+    },
+    restoreApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      return requestJson<{ id: string; archived_at: string | null }>(
+        baseUrl,
+        `/apps/${encodeURIComponent(appId)}/restore`,
+        getAdminKey,
+        { method: "POST" }
       );
     },
     listAppVersions(appId: string): Promise<AppVersionItem[]> {
@@ -909,8 +959,21 @@ export function createMockApiClient(): ApiClient {
     async getMe(): Promise<MeResponse> {
       return { user_id: null, operator: true, sign_in: false };
     },
-    async listApps(_limit = 200): Promise<AppListItem[]> {
-      return [...apps];
+    async listApps(_limit = 200, includeArchived = false): Promise<AppListItem[]> {
+      return apps.filter((a) => includeArchived || !a.archived_at);
+    },
+    async archiveApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      const idx = apps.findIndex((a) => a.id === appId);
+      if (idx === -1) throw new ApiError("app not found", 404);
+      const archivedAt = apps[idx].archived_at ?? new Date().toISOString();
+      apps[idx] = { ...apps[idx], archived_at: archivedAt };
+      return { id: appId, archived_at: archivedAt };
+    },
+    async restoreApp(appId: string): Promise<{ id: string; archived_at: string | null }> {
+      const idx = apps.findIndex((a) => a.id === appId);
+      if (idx === -1) throw new ApiError("app not found", 404);
+      apps[idx] = { ...apps[idx], archived_at: null };
+      return { id: appId, archived_at: null };
     },
     async listAppVersions(appId: string): Promise<AppVersionItem[]> {
       return [...(MOCK_VERSIONS_BY_APP[appId] ?? [])];

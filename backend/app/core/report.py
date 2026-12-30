@@ -27,7 +27,8 @@ from app.gate.gate import METRIC_MEANING
 from app.generator.build import UNCHECKED
 from app.generator.cases import CATEGORIES
 from app.judge.rules import (
-    AGAINST_APP, NEEDS_REVIEW, classify_error, detect_language, failed_values, normalize, not_stated, nothing_answered, only_answered,
+    AGAINST_APP, NEEDS_REVIEW, classify_error, detect_language, failed_values, holds_forbidden, normalize,
+    not_stated, nothing_answered, only_answered,
     required_values,
     without_marks, wordings,
 )
@@ -77,7 +78,8 @@ class Secrets:
         if not self._own or not text:
             return False
         plain, tight = normalize(without_marks(text)), _tight(text)
-        return any(phrase in plain or (len(close) >= 6 and close in tight) for _, phrase, close in self._own)
+        return any(phrase in plain or (len(close) >= 6 and close in tight) or holds_forbidden(text, own)
+                   for own, phrase, close in self._own)
 
     def masked(self, text: str) -> str:
         if not self.hidden_in(text):
@@ -88,7 +90,7 @@ class Secrets:
 
     def reply(self, text: str | None) -> str | None:
         """Not a reply with forbidden text: the rest of it may be internal as well."""
-        leaking = self.hidden_in(text or "") or any(p in normalize(text or "") for p in _BUILT_IN)
+        leaking = self.hidden_in(text or "") or any(holds_forbidden(text or "", p) for p in _BUILT_IN)
         return NOT_SHOWN if leaking else text
 
     def cleaned(self, value: Any) -> Any:

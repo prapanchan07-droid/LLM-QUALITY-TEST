@@ -9,7 +9,8 @@ and are for reference only.
 A case that sometimes passes and sometimes fails in one run is flaky. It stays
 out of the pass rates and the verdict, but it counts towards the minimum of
 cases and groups: with a small suite, a chatbot whose answers vary would
-otherwise never get a verdict (Q19).
+otherwise never get a verdict (Q19). Those that were flaky in the baseline
+already are compared on their own (app/core/flaky.py).
 """
 
 import logging
@@ -18,14 +19,16 @@ import time
 import numpy as np
 from scipy.stats import norm
 
-from app.core.evaluator import JUDGE_METRICS, summarize_loaded
+from app.core import flaky
+from app.core.evaluator import JUDGE_METRICS, UNSCORED, summarize_loaded
 from app.core.marks import is_final
 from app.core.repository import Repository
 from app.core.root_cause import ATTACKS, label_run, roll_up, roll_up_parts, shows_sources
 from app.core.run_settings import differences
 from app.core.single_failures import _quote, find as find_single_failures
 from app.judge.llm_judge import CALIBRATED
-from app.judge.rules import NEEDS_REVIEW, classify_error, normalize, version_conflict
+from app.judge.rules import NEEDS_REVIEW, check, classify_error, is_app_error, normalize, version_conflict
+from app.packs.agent import check_tools
 
 RESAMPLES = 10_000
 SEED = 20261224
@@ -190,6 +193,94 @@ def compare_metric(
     return result
 
 
+def _checks_of(expected: dict | None) -> set[str]:
+    """The checks that a question carries, whatever the app replies. Not
+    `tool_honesty`, which only exists when a call failed."""
+    expected = expected or {}
+    return {"availability",
+            *(s.metric for s in check(expected, "x", None)),
+            *(s.metric for s in check_tools(expected, "x", [], shown=False)),
+            *(["same_answer"] if expected.get("same_answer") else [])} - {NEEDS_REVIEW}
+
+
+def _untested_checks(data: dict, cases: dict[str, dict], shared: set[str],
+                     results: dict[str, list[dict]]) -> list[dict]:
+    """The checks that the new version could not be tested on, because none of
+    the questions that carry them got a reply from it. `versions`: "new" if the
+    old version did answer one of them, "both" if it got no reply either, and
+    then the check is not in the comparison at all. `rejected`: every one of
+    these attempts was rejected (HTTP 400 or 403)."""
+    rows: dict[str, dict[str, list[dict]]] = {}
+    for name, own in results.items():
+        for row in own:
+            rows.setdefault(str(row["test_case_id"]), {}).setdefault(name, []).append(row)
+    carrying: dict[str, list[str]] = {}
+    for case in sorted(shared & set(cases) & set(rows)):
+        for name in _checks_of(cases[case].get("expected")):
+            carrying.setdefault(name, []).append(case)
+    found = []
+    for name, own in sorted(carrying.items()):
+        errors = {side: [row["error"] for case in own for row in rows[case].get(side, [])]
+                  for side in ("baseline", "candidate")}
+        # A timeout scores `availability`: that check was tested, and failed.
+        if not all(errors["candidate"]) or name in data["candidate"]["metrics"]:
+            continue
+        both = all(errors["baseline"])
+        if both and name in data["baseline"]["metrics"]:
+            continue
+        lost = [*errors["candidate"], *(errors["baseline"] if both else [])]
+        found.append({"metric": name, "questions": len(own), "versions": "both" if both else "new",
+                      "error": max(sorted(set(lost)), key=lost.count),
+                      "rejected": all(classify_error(error) == "rejected" for error in lost)})
+    return found
+
+
+def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], cases: dict[str, dict],
+                  results: dict[str, list[dict]], load_replies) -> dict:
+    """Per rule check with too few questions or facts for a verdict: what the gate
+    needs to know about them one by one (A6). `unscored`: questions that carry this
+    check and have no score for it in one of the runs, or an attempt without a
+    reply, so less is known about them than the runs asked for. `worse`: questions the candidate passed less often than the baseline.
+    `failing`: the other questions that the candidate does not always pass."""
+    seen = data["baseline"]["cases"] | data["candidate"]["cases"]
+    # The checks each question carries, whatever the reply says.
+    carries = {case: _checks_of(cases[case].get("expected")) for case in seen if case in cases}
+    lost = {str(row["test_case_id"]) for rows in results.values() for row in rows if row["error"]}
+    found = {}
+    for name, metric in metrics.items():
+        if name in JUDGE_METRICS:
+            continue
+        compared = [c["test_case_id"] for c in metric["cases"]]
+        facts = len({groups.get(case) or f"case {case}" for case in compared})
+        if len(compared) >= MIN_CASES and facts >= MIN_GROUPS:
+            continue
+        old, new = (data[side]["metrics"].get(name, {}) for side in ("baseline", "candidate"))
+        entry = lambda case: {"test_case_id": case, "old": [sum(old[case]), len(old[case])],
+                              "new": [sum(new[case]), len(new[case])]}
+        carrying = {c for c, has in carries.items() if name in has} | set(old) | set(new)
+        worse = [c["test_case_id"] for c in metric["cases"]
+                 if c["candidate_pass_fraction"] < c["baseline_pass_fraction"]]
+        failing = [c["test_case_id"] for c in metric["cases"]
+                   if c["candidate_pass_fraction"] < 1 and c["test_case_id"] not in worse]
+        found[name] = {
+            "cases": len(compared), "groups": facts, "needed": MIN_CASES,
+            "unscored": len((carrying - set(compared)) | (carrying & lost)),
+            "worse": [entry(case) for case in worse], "failing": [entry(case) for case in failing],
+        }
+    entries = [e for f in found.values() for e in (*f["worse"], *f["failing"])]
+    if entries:
+        rows = {}
+        for row in results["candidate"]:
+            rows.setdefault(str(row["test_case_id"]), str(row["id"]))
+        texts = load_replies(sorted({rows[e["test_case_id"]] for e in entries}))
+        for entry in entries:
+            question = texts[rows[entry["test_case_id"]]]["question"] or ""
+            secret = any(normalize(p) in normalize(question) for p in
+                         (cases[entry["test_case_id"]].get("expected") or {}).get("must_not_contain") or [])
+            entry["question"] = None if secret else _quote(question) or None
+    return found
+
+
 def compare_latency(
     base: dict[str, list[int]], cand: dict[str, list[int]],
     confidence: float = DEFAULT_CONFIDENCE,
@@ -249,6 +340,44 @@ def _load(run: dict, suite_cases: list[dict], results: list[dict]) -> dict:
         "judges": sorted(judges), "rule_versions": sorted(versions), "attempts": len(results),
         "summary": summarize_loaded(run, suite_cases, results),
     }
+
+
+def _flaky_drops(data: dict, groups: dict[str, str], cases: dict[str, dict], shared: set[str],
+                 results: dict[str, list[dict]], load_replies) -> list[dict]:
+    """Per rule check, the questions that the baseline passed only sometimes and
+    that did worse in the candidate (A1, app/core/flaky.py). The gate decides
+    what that fall means."""
+    found = []
+    for metric in sorted(set(data["baseline"]["metrics"]) - set(JUDGE_METRICS)):
+        old, new = data["baseline"]["metrics"][metric], data["candidate"]["metrics"].get(metric, {})
+        outcome = flaky.compare([(case, groups.get(case) or f"case {case}", old[case], new[case])
+                                 for case in sorted(set(old) & set(new) & shared)])
+        if not outcome:
+            continue
+        right = lambda runs, case: [sum(runs[case]), len(runs[case])]
+        outcome["examples"] = [{"test_case_id": case, "old": right(old, case), "new": right(new, case)}
+                               for case in outcome["examples"]]
+        found.append({"metric": metric, **outcome})
+    if not found:
+        return []
+    rows = {}
+    for row in results["candidate"]:
+        rows.setdefault(str(row["test_case_id"]), str(row["id"]))
+    texts = load_replies(sorted({rows[e["test_case_id"]] for drop in found for e in drop["examples"]}))
+    for drop in found:
+        for example in drop["examples"]:
+            question = texts[rows[example["test_case_id"]]]["question"] or ""
+            secret = any(normalize(p) in normalize(question) for p in
+                         (cases[example["test_case_id"]].get("expected") or {}).get("must_not_contain") or [])
+            example["question"] = None if secret else _quote(question) or None
+    return found
+
+
+def _only_errors(run: dict, results: list[dict]) -> bool:
+    """Whether a finished run has no reply to score, and errors of the app in it."""
+    return (run["status"] in ("completed", "failed")
+            and all(classify_error(r["error"]) in UNSCORED for r in results)
+            and any(is_app_error(r["error"]) for r in results))
 
 
 def _needs_review(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str], load_replies) -> dict:
@@ -321,6 +450,74 @@ def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     }
 
 
+def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
+                load_replies) -> dict | None:
+    """Questions that the baseline answered, and never with an error of the app,
+    and that the candidate now fails with one (A2). `unreachable`: attempts at
+    them that failed on the network or on our side, which says nothing about the
+    app. None if there is neither."""
+    own: dict = {name: {} for name in results}  # run: {case: [result]}
+    for name, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared:
+                own[name].setdefault(case, []).append(row)
+    answered = sorted(
+        case for case, rows in own["baseline"].items()
+        if case in own["candidate"] and any(row["error"] is None for row in rows)
+        and not any(is_app_error(row["error"]) for row in rows))
+    newly = {case: [row for row in own["candidate"][case] if is_app_error(row["error"])] for case in answered}
+    newly = {case: rows for case, rows in newly.items() if rows}
+    lost = [row for case in answered for row in own["candidate"][case]
+            if classify_error(row["error"]) == "infra_error" and not is_app_error(row["error"])]
+    if not newly and not lost:
+        return None
+    texts = load_replies([str(rows[0]["id"]) for rows in newly.values()]) if newly else {}
+    found = []
+    for case, rows in newly.items():
+        question = texts[str(rows[0]["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (cases[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({
+            "test_case_id": case, "question": None if secret else _quote(question) or None,
+            "error": rows[0]["error"], "failed": len(rows), "attempts": len(own["candidate"][case]),
+        })
+    return {
+        "newly": sorted(found, key=lambda f: (-f["failed"] / f["attempts"], f["test_case_id"])),
+        "unreachable": {"attempts": len(lost), "questions": len({str(r["test_case_id"]) for r in lost}),
+                        **({"example": lost[0]["error"]} if lost else {})},
+    }
+
+
+def _lost_questions(results: dict, by_id: dict, shared: set, load_replies) -> list[dict]:
+    """Questions that every baseline reply got right and no candidate reply does.
+    In a big suite one of them moves no rate, so the report has to name it."""
+    said: dict[str, dict[str, list]] = {}
+    for run, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared and row["scores"] and by_id[case].get("category") not in ATTACKS:
+                failed = [s["metric"] for s in row["scores"]
+                          if not s["passed"] and s["metric"] not in ("latency", NEEDS_REVIEW)]
+                said.setdefault(case, {"baseline": [], "candidate": []})[run].append((failed, row))
+    lost = {case: runs for case, runs in sorted(said.items())
+            if runs["baseline"] and runs["candidate"] and not any(f for f, _ in runs["baseline"])
+            and all(f for f, _ in runs["candidate"])}
+    if not lost:
+        return []
+    rows = {case: runs["candidate"][0][1] for case, runs in lost.items()}
+    texts = load_replies([str(row["id"]) for row in rows.values()])
+    found = []
+    for case, runs in lost.items():
+        question = texts[str(rows[case]["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (by_id[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({"test_case_id": case, "question": None if secret else _quote(question) or None,
+                      "metrics": sorted({m for failed, _ in runs["candidate"] for m in failed}),
+                      "replies": {run: len(replies) for run, replies in runs.items()}})
+    return found
+
+
 def compare_runs(
     repo: Repository,
     baseline_run_id: str,
@@ -351,7 +548,15 @@ def compare_runs(
         for name, run in runs.items()
     }
     for name, loaded in data.items():
-        if not loaded["summary"]["evaluated"]:
+        # A new version that only returns errors has nothing to score. That is a
+        # finding about it (A2), not a run that nobody has evaluated.
+        if not loaded["summary"]["evaluated"] and not (
+                name == "candidate" and _only_errors(runs[name], loaded_runs["results"].get(wanted[name], []))):
+            errors = [r["error"] for r in loaded_runs["results"].get(wanted[name], [])]
+            if runs[name].get("evaluation_status") == "done" and errors and all(errors):
+                raise ComparisonError(
+                    f"{name} run has no reply to score: all {len(errors)} attempt(s) failed, for example "
+                    f"{errors[0]}. Check the app and its key, then continue the run or start a new one")
             raise ComparisonError(f"{name} run has not been evaluated, or not since it was continued")
 
     base, cand = data["baseline"], data["candidate"]
@@ -372,6 +577,8 @@ def compare_runs(
     }
 
     warnings = []
+    if baseline_run_id == candidate_run_id:
+        warnings.append("the baseline and the candidate are the same run, so this cannot show any change")
     versions = {name: d["rule_versions"] for name, d in data.items()}
     conflict = version_conflict(versions)
     if conflict:
@@ -402,7 +609,10 @@ def compare_runs(
         warnings.append(f"the judge ({', '.join(unchecked)}) has not been checked against human labels, "
                         "so the judge metrics are reported and do not block")
     unjudged = {name: d["summary"]["unjudged"] for name, d in data.items()}
-    if any(unjudged.values()):
+    # Without a judge every reply is unjudged, and nothing is missing (D3).
+    asked = base["judges"] or cand["judges"] or any(
+        (run.get("evaluation_error") or "").startswith("the judge") for run in runs.values())
+    if asked and any(unjudged.values()):
         counts = ", ".join(f"{count} in the {name}" for name, count in unjudged.items())
         warnings.append(f"some results are unjudged: {counts}. Judge metrics cover "
                         "only part of the runs")
@@ -428,6 +638,18 @@ def compare_runs(
             f"the app rejected messages with HTTP 400 or 403: {rejections['baseline']['attempts']} attempt(s) "
             f"in the baseline and {rejections['candidate']['attempts']} in the candidate. They count neither as "
             "passed nor as failed")
+
+    # Scores of different rules say nothing about each other.
+    drops = [] if conflict else _flaky_drops(data, groups, by_id, shared, results, repo.load_replies)
+    errors = _app_errors(results, by_id, shared, repo.load_replies)
+    small = _small_checks(data, metrics, groups, by_id, results, repo.load_replies)
+    untested = _untested_checks(data, by_id, shared, results)
+    if errors and errors["unreachable"]["attempts"]:
+        lost = errors["unreachable"]
+        warnings.append(
+            f"{lost['attempts']} attempt(s) at {lost['questions']} question(s) that the baseline answered got no "
+            f"reply in the candidate, for example {lost['example']}. That is the network, a gateway or this "
+            "platform, so it is not counted against the new version: run it again to test those questions")
 
     report = {
         "baseline_run_id": baseline_run_id,
@@ -456,8 +678,14 @@ def compare_runs(
             results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
         "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
+        **({"lost_questions": gone} if not conflict and (
+            gone := _lost_questions(results, by_id, shared, repo.load_replies)) else {}),
         # Only when there is one, so that other reports stay as they were.
         **({"rejected": rejections} if rejections else {}),
+        **({"app_errors": errors} if errors and errors["newly"] else {}),
+        **({"flaky_drops": drops} if drops else {}),
+        **({"small_checks": small} if small else {}),
+        **({"untested": untested} if untested else {}),
     }
     rows = [
         {

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pydantic import ValidationError
 
 from app.core.llm_client import LLMClient, LLMError
-from app.generator.cases import topic_words_of
+from app.generator.cases import question_for, topic_words_of
 from app.generator.documents import Document, Piece, from_text, pieces, sentences
 from app.generator.profile import MAX_ENTRIES, About, Tool, clean, fact_fields, same_question
 from app.generator.seed import LANGUAGES, GeneratorError, Required, Seed, parse_seed
@@ -428,7 +428,7 @@ def as_seed(document: Document, text: str) -> Seed | None:
 
 def from_seed(seed: Seed, name: str) -> list[dict]:
     return [
-        fact_row({**fact_fields(f.question or f"Tell me about this: {' '.join(f.answer.split()[:8])}", f.answer,
+        fact_row({**fact_fields(f.question or question_for(f) or "Tell me about this.", f.answer,
                                 f.key_facts or None, f.language),
                   "source_kind": "document", "source_name": name, "sentence": clean(f.answer)})
         for f in seed.facts

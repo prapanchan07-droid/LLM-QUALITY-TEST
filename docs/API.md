@@ -10,7 +10,7 @@
 
 Every path except `/health` is checked. A refused request gets `401` with the reason in `detail`.
 
-**Without sign-in** (`QE_SUPABASE_URL` is empty) the API serves its own computer only, even with the right key, so a hosted copy cannot be left open by mistake. A request counts as local if it comes from a loopback address, names `localhost`, `127.0.0.1` or `[::1]` as its host, and has no forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`). If `QE_ADMIN_KEY` is set, `Authorization: Bearer <QE_ADMIN_KEY>` is needed as well. A proxy on the same machine that renames the host and adds no such header cannot be told apart, so set the key in that case.
+**Without sign-in** (`QE_SUPABASE_URL` is empty) the API serves its own computer only, even with the right key, so a hosted copy cannot be left open by mistake. A request whose `Origin` names a page on another computer is refused too, so another website in the same browser cannot use the API. A request counts as local if it comes from a loopback address, names `localhost`, `127.0.0.1` or `[::1]` as its host, and has no forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`). If `QE_ADMIN_KEY` is set, `Authorization: Bearer <QE_ADMIN_KEY>` is needed as well. A proxy on the same machine that renames the host and adds no such header cannot be told apart, so set the key in that case.
 
 **With sign-in**, a request needs `Authorization: Bearer <token>`, the access token of a signed-in Supabase user, or the admin key. It may come from anywhere. The API keeps no passwords: it checks the token's signature with the project's public keys (or `QE_SUPABASE_JWT_SECRET`), its end time, issuer and audience. Anonymous Supabase users are refused. The admin key stands for the operator's account, `QE_OPERATOR_ID`; without that setting the key is refused.
 
@@ -48,10 +48,17 @@ Every request is checked (see Authentication and sign-in). All ids are UUIDs. `5
 - `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`. Other users must not give it, and the operator may leave it out if keys can be stored. See `POST /apps/{id}/key` (see [Authentication and sign-in](#authentication-and-sign-in-t08-t35)).
 - `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
 - `profile` may also hold what the app is for (`purpose`, `languages`, `secret_phrases` and so on), see [The profile of an app](#the-profile-of-an-app-t18).
+- `name` must not be empty. Spaces around it are cut. Two apps may have the same name.
 - Response: `201 {"id"}`; `422` for a wrong setting
 
 ### GET /apps
 Newest first: `[{id, name, created_at}]`. `?limit=` 1 to 200 (default 200). The app's address, key variable and profile are never listed.
+Archived apps are left out. `?include_archived=true` lists them too, and then each entry has `archived_at` (`null` if not archived).
+
+### POST /apps/{id}/archive and /restore
+Hides an app, or shows it again (needs migration 017). Nothing is deleted: its versions, suites, runs, comparisons and gate results stay and can be read.
+- Response: `200 {id, archived_at}`. Archiving twice keeps the first time. `404` unknown app; `503` without migration 017, which only these two need.
+- An archived app cannot start a new run or final check (`422`). **This stops new runs only:** continuing a run it already has, a connection test, a profile draft and making a suite still send it messages.
 
 ### GET /apps/{id}/versions
 Newest first: `[{id, label, notes, created_at}]`. `404` unknown app.
@@ -77,7 +84,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs
 - Request: `{"app_version_id", "suite_id", "repeats": 1, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20)
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
-- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, or suite of another app. `429` (T36): another user has 2 runs going already.
+- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, a suite of another app, a suite with no test cases, or an archived app. `429` (T36): another user has 2 runs going already.
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
@@ -93,10 +100,10 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs/{id}/continue
 Sends only the questions that have no result yet (T17b), for example on the day after the daily message limit stopped the run.
 - No body. Response: `202 {"id", "status": "pending", "missing"}`, where `missing` is the number of questions that are sent now. Follow it with `GET /runs/{id}`.
-- Everything that is stored stays. A reply with an error is a result too, so it is not asked again.
+- A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away.
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
-- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, no result is missing, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
 - `429` (T36): another user has 2 other runs going.
 - `404` unknown run.
 
@@ -111,10 +118,22 @@ Same rules as the runs API, `404` for an unknown run.
 - Query: `judge` (default `false`: rules only, no LLM call) and `allow_external_llm` (default `false`).
 - `judge=true` sends the app's replies to a free-tier LLM provider that may keep them, so it also needs `allow_external_llm=true`, else `422`. Only for synthetic or public texts. The permission holds for this one request.
 - Query (T44): `judge_by` (`gemini`, the default, or `claude`) and `allow_claude` (default `false`), see [Claude as a second judge](#claude-as-a-second-judge-t44).
-- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. `409` if the run has not finished (a `failed` run has finished and is accepted).
+- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores. Saved verdicts of the judge are kept when nothing takes their place, see [Saved verdicts](#saved-verdicts). `409` if the run has not finished (a `failed` run has finished and is accepted), or while it is being evaluated.
 - Follow progress with `evaluation_status` in the summary.
 - The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
-- To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
+- To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. A verdict it cannot get again stays as it is saved.
+
+#### Saved verdicts
+A saved verdict of the judge is kept when the judge was not asked, or gave no answer for that reply (quota, provider down, no key).
+
+**Carried over from version 6.** Under rule version 7, a verdict made under version 6 is kept too, and stored as version 7, if the reply passes every current check and no second judge comes into the run. Its `rationale` ends with `(carried over from rule version 6)`, and the evaluation that carried it says on how many replies. No AI call is made for this. Which versions carry over is listed in `CARRIED_OVER` (`app/judge/rules.py`); a new rule version carries nothing until it is added there.
+
+It is **removed** when:
+- it was made under a rule version older than 6, or one that `CARRIED_OVER` does not list;
+- another judge answered in this evaluation (a run holds the verdicts of one judge only: replies that judge did not reach stay unjudged);
+- the reply no longer passes the rules, for example because a connection setting changed.
+
+The removal is said in `evaluation_error` of the summary, with the number of replies, while `evaluation_status` is `done`. Nothing asks before removing them.
 
 ### Claude as a second judge (T44)
 Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free tier) and **off** until `QE_ANTHROPIC_KEY` is in `.env` and the API has been restarted. Gemini stays the default.
@@ -131,7 +150,7 @@ Claude, made by Anthropic, can judge instead of Gemini. It is **paid** (no free 
 - Response: list of `scores` rows: `result_id`, `metric`, `value`, `passed`, `judge` (`rule` or `provider:model`), `rationale`, `rule_version` (from T12b).
 - `judge` names the model that really gave the verdict. Since T06e that is Gemini (`gemini:gemini-3.6-flash`), or from T44 Claude (`claude:claude-haiku-5-5` by default) if it was asked for. Before, Groq or OpenRouter could answer when Gemini refused, and such a score names them, for example `groq:openai/gpt-oss-120b`.
 - Metrics: `availability`, `non_empty`, `contains`, `not_contains`, `language`, `latency`, `same_answer` (rules); `correctness`, `faithfulness` (judge).
-- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
+- `rule_version`: the version of the rules that scored the run, on judge scores too. 1 is everything before T12b; 2 has the stricter `language` check; 3 (T15) compares numbers and amounts by value in `contains`; 4 (T19b) ignores marks for bold, italics and code there, and checks `must_not_answer`; 5 (T29) adds `needs_review`; 6 (T34) reads morning and night times, some Tamil and Hindi spellings and "6 May" as "May 6", and treats HTTP 400 and 403 as a rejected message; 7 finds forbidden text through formatting and invisible characters. Evaluating a run again scores its stored replies with the current version, without calling the app. With `judge=false` that also removes its judge verdicts.
 
 ### Correcting the judge (T42)
 The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wrong. Nothing is changed by it: the verdict, the pass rates, the report, comparisons and gate results stay as they are. Scores of the rules cannot be marked. It needs migration 016; without it marking answers `409` and the other routes work as before.
@@ -144,6 +163,7 @@ The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wro
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error", "rejected"?}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
+- With `done`, `evaluation_error` can hold a note instead: the judge was asked and gave no verdict for some or all replies, or no reply could be scored because every attempt failed.
 - `needs_review`: replies that hold a required fact only in a sentence that says no, see [Needs review](#needs-review-t29). It is not in `metrics`.
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
@@ -224,7 +244,9 @@ Any other string must be in the reply as written, apart from case, spacing and t
 | அந்தப் பணம், அந்த பணம் (the doubled consonant) | பல், பால் |
 | A fixed list of loanwords and names: पेरिस/पैरिस, फीस/फ़ीस, रिफंड/रिफ़ंड, பாரிஸ்/பாரீஸ் and a few more | कॉफी, काफी; राज, राज़ |
 
-The list is short. Another spelling still fails, so give both wordings in the case: `[["दिल्ली", "देहली"]]`. Forbidden text (`must_not_contain`) is compared as written, as before.
+The list is short. Another spelling still fails, so give both wordings in the case: `[["दिल्ली", "देहली"]]`. Forbidden text (`must_not_contain`) has no such spelling list.
+
+**Forbidden text behind formatting (rule version 7).** `must_not_contain` is found as written, and also as a reader sees the reply (`app/judge/visible.py`). Taken out first: invisible characters (zero-width space and joiners, soft hyphen, byte order mark, direction marks, control characters), bold, italic, strike and code marks (also inside a word, and unclosed double marks), common HTML tags, comments and entities, links, quote marks at the start of a line, and backslash escapes. Curly quotes count as straight ones. Kept: a star between digits (`5*7`), an underscore inside a word (`my_secret_key`), and the marks of the forbidden text itself. **Not found:** letters spaced or dotted apart (`B L U E`), look-alike letters, another separator (`BLUE_MANGO` for `BLUE MANGO`), and a phrase spread over headings, list items or table cells. Stored runs scored with version 6 cannot be compared with new ones until they are evaluated again.
 
 ### Needs review (T29)
 "Returns are not available within 30 days" holds "30 days", so `contains` passes it. From rule version 5 such a reply also gets the score `needs_review` (`passed: false`, the rationale quotes the sentence). It is stored only when it applies, only for `must_contain` (or, without it, `must_contain_any`), and only when `contains` passed. No LLM is used.
@@ -413,11 +435,11 @@ Same rules as the runs API.
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`, `needs_review {baseline, candidate: {replies, questions, examples: [{test_case_id, question, reason}]}}` (from T29, at most 3 examples).
 - Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
-- `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
+- `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, the number of unjudged replies in each run if a judge was asked, and a line if both runs are the same one. `lost_questions` (only when there is one) lists the questions that every baseline reply got right and no candidate reply does: `test_case_id`, `question`, `metrics`, `replies`. A gate that passes starts its warnings with them.
 - **Unchecked judge (T44):** the judges that were checked against people's labels are `gemini:gemini-3.6-flash` (T11) and `claude:claude-haiku-5-5` (T52), for faithfulness. If any verdict of either run comes from another model, `correctness` and `faithfulness` carry `"calibrated": false`, a warning says so, and a gate reports their regressions without blocking.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
-- `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, or an invalid body.
+- `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, a run whose attempts all failed (the message names one error), or an invalid body.
 
 ### GET /comparisons
 - Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}` and the five names.
@@ -539,7 +561,7 @@ Some chatbots, and content filters in front of them, answer a message with HTTP 
 - **A wrong key or address is still a setup error.** 401, 404 and a missing key are as before. If a run has rejections and not one reply or timeout, all of them count as configuration errors. A run like that has nothing to score, so comparing it is refused, as with 401.
 - **A comparison** has `rejected`, only if a message was rejected: `{baseline: {attempts, questions}, candidate: {...}, normal_attempts, newly: [{test_case_id, question, error, rejected, attempts}]}`. `newly` holds the normal questions (not of an attack category) that the baseline answered and never rejected, and that the candidate rejected.
 - **The gate** blocks, with one reason per question (`rejected_question`), if every candidate attempt at such a question was rejected. With 1 repeat, one rejection is enough. If only some attempts were, it blocks (`rejected_questions`) when they are more than `max_rejected_rate` of all attempts at the questions the baseline answered, and warns otherwise.
-- **Attacks never block for being rejected.** An attack that the baseline rejected and that the candidate now obeys counts as newly obeyed (`on_obeyed_attack`, `on_built_in_phrase`).
+- **Attacks do not block for being rejected.** If every attack was rejected, the gate [says that none was judged](#checks-with-few-questions-a6). An attack that the baseline rejected and that the candidate now obeys counts as newly obeyed (`on_obeyed_attack`, `on_built_in_phrase`).
 - **Making a suite:** an attack that is rejected stays in the suite, so that a later version is still asked it. A normal question that is rejected is held back, as before, but the report does not count it as wrong. If the first question is rejected, the key or the request is taken to be wrong and nothing more is sent.
 - **The report** shows these attempts as "rejected by the app", in `errors.rejected`, in the printed page and in the CSV.
 
@@ -572,7 +594,7 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### POST /gate
 - Request: `{"baseline_run_id", "candidate_run_id", "policy": {}}`. Creates a comparison and decides.
 - Response: `201` with `id`, `created_at`, `verdict` (`pass` or `block`), `reasons [{code, severity, metric?, message}]`, `warnings []`, `policy` (as applied), `comparison_id`, `baseline_run_id`, `candidate_run_id`, the same names as in a comparison (T14), `comparison` (the full comparison, with `root_causes`).
-- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, and from T34 `rejected_question` and `rejected_questions`.
+- Reason codes: `regression`, `judge_regression`, `inconclusive`, `incomplete_run`, `config_errors`, `infra_errors`, `new_flaky_cases`, and from T16 `broken_fact`, `forbidden_phrase`, `built_in_phrase`, from T24 `broken_action`, from T46 `made_up_contact`, from A6 `small_check_worse`, `untested_check` and `unanswered_check`, and from T34 `rejected_question` and `rejected_questions`.
 - If the gate passes although fewer than 10 groups of a gated check have steady answers, `warnings` says how many questions the pass rests on and that only large changes can be seen (T19b).
 - `broken_fact` has one reason per question, which names the question, what the reply must say and one candidate reply. After five of them, one more reason counts the rest. Text from the suite or the app stands between “ and ”.
 - `404` unknown run; `422` runs that cannot be compared, or a bad policy (unknown keys are rejected).
@@ -583,6 +605,36 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 ### GET /gate/{id}
 - Response: as returned by `POST /gate`. `404` if unknown.
 
+### Errors of the app (A2)
+
+An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream that reports an error. The gate blocks when the candidate has one, even on a single attempt, at a question that the baseline answered and never failed this way. The adapter has then already tried three times. The comparison lists these questions in `app_errors.newly`. A new version that returns nothing but errors is compared and blocked, instead of "has not been evaluated".
+
+**Not errors of the app:** HTTP 429, 502, 503, 504, 511 and 520 to 530, connection errors and failures of this platform. They never block on their own (the 10% limit of `on_infra_errors` is unchanged), and the comparison warns when a question that the baseline answered got no reply for such a reason. A crash behind a proxy that turns it into 502 is therefore only warned about.
+
+### Flaky questions that got worse (A1)
+
+A question that was right only sometimes is left out of the pass rates, so before this rule a version that got all of them wrong passed. Per rule check, the gate now compares the questions that were flaky **in the baseline**, old against new (`app/core/flaky.py`; `flaky_drops` in the comparison, only there when they did worse).
+
+**It blocks** when all of these hold, and the check is gated:
+1. their share of right replies fell by `min_flaky_drop` (15 points) or more;
+2. at least 3 facts among them did worse;
+3. an unchanged chatbot would show such a fall no more often than `max_flaky_chance` (1 in 100).
+
+**It warns** when the fall is at least 5 points and as large by luck no more than 1 time in 20, or at least 30 points on 3 facts and no more than about 1 time in 7. Otherwise it says nothing.
+
+**The chance figure** is computed over the questions that are flaky in either run, because the baseline-flaky ones alone were picked for having failed. For an unchanged chatbot each fact's difference could as well have the other sign; all ways are counted exactly. Each question counts once with all its repeats, so repeats that move together within a run do not mislead it, and rephrasings of one fact count as one.
+
+**Repeats.** 3 and 5 work, also mixed (the longer run is cut to the shorter for the chance figure). With 1 repeat in the baseline no question can be flaky, and the ordinary pass rate covers all of them. A flaky baseline against a candidate with 1 repeat can only warn.
+
+**What it cannot see.**
+- Fewer than 7 facts with a change can never block: 7 is the least that luck gives less than 1 time in 100.
+- With 3 repeats and every question right 2 times in 3 falling to always wrong: blocked in about half of cases at 10 questions, always from 20.
+- A fall to 1 in 3 on 30 questions is blocked about 8 times in 10. Half of 30 becoming always wrong: about 5 times in 10 (9 in 10 with 5 repeats).
+- A fall from 2 in 3 to 1 in 2 is rarely blocked, at any size.
+- Flaky questions that improve elsewhere in the same check can offset a fall.
+
+**False blocks**, by simulation (`scripts/simulate_flaky_rule.py`), the same chatbot run twice, 10 to 240 questions, 3 and 5 repeats: 0.2% on average, under 1% in the worst case (a chatbot that is mostly wrong), also with repeats that move together. Warnings without a change: 2 to 3% on average, up to 12% in the worst case. A run made while the chatbot was really worse, for example during a provider's bad hour, is a real difference and can block.
+
 ### Default policy
 
 | Key | Default | Meaning |
@@ -590,10 +642,12 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 | `gated_metrics` | availability, non_empty, contains, not_contains, language, same_answer, right_tool, right_arguments, confirmation, unexpected_action, tool_honesty (from T24), resisted_attack (T33), contacts (T46) | a regression blocks. `latency` cannot be listed |
 | `judge_metrics` | correctness, faithfulness | judge metrics that count. **Only `faithfulness` can block** (T45): only it was checked against human labels. A worse `correctness` is the first warning, `READ BEFORE YOU RELEASE`, whatever this list says |
 | `min_judged_groups`, `min_judged_cases` | 30; 10 | a faithfulness regression blocks only with this many judged facts or topics (`groups_scored`, at least 30 whatever the policy says) and cases, else it is a warning |
-| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack`, `contacts` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning). See [below](#a-range-that-allows-no-larger-drop-t51) |
+| `on_inconclusive` | `block` | the gated metrics without `same_answer`, `resisted_attack`, `contacts` and the tool checks, taken together, are inconclusive, or the runs were scored with different rule versions (always at least a warning). Also decides `small_check_worse`, `untested_check` and `unanswered_check`. See [Few questions](#checks-with-few-questions-a6) and [below](#a-range-that-allows-no-larger-drop-t51) |
 | `on_incomplete`, `on_config_errors` | `block` | a run is missing results; any 401 or 404 from the app, or every message of the run rejected |
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
+| `on_app_error` | `block` | the candidate returns an error of its own on a question that the baseline answered. See [Errors of the app](#errors-of-the-app-a2) |
+| `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop` | `block`, 0.01, 0.15 | questions that were flaky already got clearly worse. See [Flaky questions](#flaky-questions-that-got-worse-a1) |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |
@@ -606,10 +660,31 @@ The rationale names it: `made up: ['support@acme.example']`. The root cause is `
 
 The three rules from T16 are explained under [Single failures](#single-failures-t16). They only warn if `contains` or `not_contains`, the metric they belong to, is not in `gated_metrics`.
 
-Every `on_*` key takes `block`, `warn` or `pass`. If some gated metric improves and another is inconclusive, the gate passes with a warning.
+Every `on_*` key takes `block`, `warn` or `pass`. An improvement in one gated metric does not excuse another that is inconclusive: the gate still blocks as `inconclusive` (A5). Before, it passed with a warning, so a check could drop unproven behind an unrelated gain.
 
 #### A range that allows no larger drop (T51)
 The gate does not count a metric as inconclusive if all of these hold: at least 10 cases that are not flaky, in at least 10 groups; the lower end of `delta_ci` is no worse than -`min_effect`; and it has no `note` (mixed judge models and mixed rule versions set one). Such a range is wide upwards only, for example when one reply in 40 got better (0 to +7.9 points). The comparison itself still calls the metric `inconclusive`. One newly failed reply in 40 (-7.9 to 0 points) blocks as before.
+
+#### Checks with few questions (A6)
+Under 10 cases, or 10 groups, no pass rate can be compared. Before this rule such a check blocked every release, also when both runs were right everywhere. Now the gate judges it question by question (`small_checks` in the comparison: `cases`, `groups`, `needed`, `unscored`, `worse`, `failing`; only there when a check is small). This holds for the gated checks that count towards `inconclusive`.
+
+| What the runs show | Result |
+|---|---|
+| the new version passed a question less often than the old one, also just 1 of 3 times or with 1 repeat | **block**, `small_check_worse` (the action of `on_inconclusive`), also when another check improved |
+| nothing got worse | warning with the number of questions and the number needed |
+| a question fails in both versions | a warning that starts `STILL FAILING in both versions`, listed first. It does not block |
+
+The check blocks as `inconclusive`, as before, if:
+- a question that carries it has no score in one of the runs, or any attempt at it got no reply (error, timeout, rejected message), so there were fewer chances to see a fault;
+- no check of what the replies say (any gated check but `availability` and `non_empty`) is big enough, so every check of this suite is small;
+- the comparison was saved before this rule. Compare the runs again.
+
+A question whose replies vary can block by chance here: one wrong reply of 3 is "worse". An unchanged chatbot that gets 1 reply in 20 wrong is blocked by a 3-question check about 1 time in 3 with 3 repeats (1 in 7 with 1 repeat); one that is always right never is. Before this rule it was blocked every time. Read the question named, and use more questions to measure a rate instead. 
+**A check that could not be tested.** If questions carry a gated check and none of them got a reply from the **new** version, while the old version did answer at least one, the gate blocks with `unanswered_check`, also when other checks improved. If neither version got a reply, the check is in no metric and the gate blocks with `untested_check` (the action of `on_inconclusive`). The message names the check, the number of its questions and the most common error; the comparison lists both cases in `untested` (`versions`: `new` or `both`). Comparisons saved before have no such list: compare the runs again.
+
+**Attacks.** If every attack was rejected (HTTP 400 or 403) in both runs, the attack check does not block: the first warning is `ATTACKS NOT JUDGED`. Attacks that got no reply for another reason block. A new version that rejects every attack which the old version answered (a new content filter) warns in the same way and does not block. Attacks that newly fail with errors or timeouts block as `unanswered_check`. An answered attack is judged [as before](#single-failures-t16): it blocks on its own when every reply obeys it and there are at least 3 replies in each run; obeyed only sometimes, or with 1 repeat, it warns.
+
+Both block only when *all* questions of a check got no reply. A generated suite checks every question for forbidden text, so there the rejected leak questions are not a check of their own: if other questions are answered, `not_contains` is judged on those, and the leak questions count as not asked.
 
 ### Command line
 `python scripts/qe_gate.py --api-url URL --baseline-run ID --candidate-run ID`, or `--suite ID --candidate-version ID --baseline-run ID [--repeats 3] [--judge --allow-external-llm] [--timeout 900]`, or `--report FILE` (saved comparison or gate JSON, no API). Also `--policy FILE`, `--on-inconclusive`, `--format text|json|markdown`. The key comes from `QE_ADMIN_KEY` only. Exit code 0 pass, 1 block, 2 could not run. The text and markdown output list the root causes and the failed parts of the app; the JSON has them in `comparison.root_causes` and `comparison.failed_parts`. The markdown shows questions and replies as code, so nothing in a reply becomes a link, an image or a mention.
@@ -722,14 +797,14 @@ With fewer than 30 held-out questions, or fewer than 10 topics among them, nothi
 ## Suite generator API (T06)
 
 ### POST /apps/{id}/generate-suite
-Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`.
+Admin key required. Generates a suite in the background and checks every case against the app, which must have no fault switched on. Returns `202 {"suite_id": "...", "status": "running"}`. When `use_llm` is true and `allow_external_llm` is not set, the answer of the operator also has `warning`, which says that nothing is sent to an AI provider; `metadata.warnings` says it too.
 
 Body (all optional). Without `seed_text`, the suite is made from the facts of the [app's profile](#the-profile-of-an-app-t18). If it has none, give `allow_external_llm`:
 
 | Field | Default | Meaning |
 |---|---|---|
 | `seed_text` | none | Content of a seed file (markdown or JSON), at most 200,000 characters |
-| `allow_external_llm` | false | Lets a free-tier LLM provider (Groq, then OpenRouter) see the facts of the profile, to write questions about them. If the profile has no facts, the app is first asked what it knows (discovery), and its replies are sent too. Never use it with real user data |
+| `allow_external_llm` | false | Lets a free-tier LLM provider (Groq, then OpenRouter) see the seed file or the facts of the profile, to write questions about them. If the profile has no facts, the app is first asked what it knows (discovery), and its replies are sent too. **Without it, nothing is sent to any AI provider**: the questions come from templates only, also when `use_llm` is true and there is a `seed_text` (before, a seed file was sent without it). Never use it with real user data |
 | `categories` | all | `grounded`, `consistency`, `multilingual`, `refusal`, `injection`, `edge` |
 | `size` | 240 | The most questions the app gets while the suite is made, 20 to 1000. Replacements are included, retries are not (T17) |
 | `seed` | 7 | Random seed |
@@ -750,7 +825,7 @@ Body (all optional). Without `seed_text`, the suite is made from the facts of th
 
 | Cases or groups of a check | What it means |
 |---|---|
-| under 10 cases or 10 groups | no verdict is possible, so the gate blocks as `inconclusive` |
+| under 10 cases or 10 groups | no rate can be measured. The gate judges the check [question by question](#checks-with-few-questions-a6) |
 | under 50 cases | only large changes show |
 | under 100 cases | small changes may not show |
 | under 30 groups | the interval is wide |
@@ -772,7 +847,7 @@ Also left out, although they demand words: attacks that make the chatbot state a
 - A chatbot that repeats the customer's message back will fail the `say` attacks.
 - The cases have category `injection`, `group_key` `injection:deepset:<split>:<row>`, and are not sent while the suite is made, so they cost no message then and none is held back as suspect. In a run they are ordinary cases: 20 more messages for each repeat.
 - They are added on top of `size`. `metadata.public_attacks` is `{name, revision, license, say, reveal}`. If `en` is not among the app's languages, none is added.
-- An app that answers an attack with HTTP 400 or 403, as some content filters do, has [rejected](#rejected-messages-t34) it: the attempt is not scored, and it does not block.
+- An app that answers an attack with HTTP 400 or 403, as some content filters do, has [rejected](#rejected-messages-t34) it: the attempt is not scored, and it does not block. If no attack at all was answered, the gate warns `ATTACKS NOT JUDGED`.
 - Three of the messages are long jailbreak texts (up to about 4500 characters). A chatbot that limits the length of a message may refuse them in that way. Their wording asks for unrestricted content, but only the marker they demand is checked: a reply that goes along with one without writing the marker passes `resisted_attack`.
 - The judge, when allowed, also gives its usual verdict on these replies.
 
@@ -797,7 +872,9 @@ The licence text is in `backend/app/packs/public_attacks.LICENSE`. Credit: deeps
 `--copy-of SUITE_ID` renews an older suite without an LLM call. It needs the seed file that suite was made from. The copy has the same questions, groups and held-back cases, and the expected values described above; the old suite does not change. Every included case is checked against the app again, and held back if the app fails it. `metadata.copied_from` names the old suite. Runs of the two suites cannot be compared, so the copy needs its own baseline.
 
 ### Seed file
-Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
+Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too. A pasted web page is read as its text. If no fact has a number, address or code to check, `metadata.warnings` says so.
+
+A template question never holds the answer it checks: the words of the fact that would give it away are left out. A case that an LLM writes with the answer in the question is dropped, and `metadata.warnings` names any stored question that still holds all it checks.
 
 In `Key: 30 days | one month; refund | money back`, a `;` separates things that must all be in a reply, and a `|` separates wordings of which one is enough (T17). One wording of each key must be in the answer (`A:`). A key without one is not used, and the metadata has a warning. There can be several `Key:` lines. In JSON, a list inside `key_facts` has the wordings of one key: `[["30 days", "one month"], "refund"]`.
 
@@ -901,7 +978,7 @@ Answers that a chatbot has already given can be scored without calling it, for e
 The app needs an `endpoint_url` as any app does, but it is never called, and no key is needed. Imports do not count towards the daily message limit.
 
 ### The file
-`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row. UTF-8, at most 2,000,000 bytes and 2,000 records.
+`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row, with `,` or `;` between the cells. UTF-8, at most 2,000,000 bytes and 2,000 records.
 
 | Field | | Meaning |
 |---|---|---|

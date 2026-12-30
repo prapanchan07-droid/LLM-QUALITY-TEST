@@ -280,8 +280,10 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
     warnings = []
     if none:
         listed = ", ".join(f"{m} ({counts[m]} cases in {groups[m]} groups)" for m in none)
-        warnings.append(f"no verdict is possible for {listed}: the gate needs {MIN_CASES} cases in "
-                        f"{MIN_GROUPS} independent groups. Add more facts or raise the size")
+        warnings.append(f"no verdict is possible for {listed}: a rate needs {MIN_CASES} cases in "
+                        f"{MIN_GROUPS} independent groups. For facts, forbidden text and language the gate then "
+                        "blocks when a question gets worse, and blocks in any case if no check of what the "
+                        "replies say has enough. Add more facts or raise the size")
     rest = [m for m in counts if m not in none]
     small = [m for m in rest if counts[m] < MINIMUM_PER_METRIC]
     if small:
@@ -391,8 +393,9 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
         seed = (parse_seed(options.seed_text) if options.seed_text is not None
                 else await _from_profile(repo, app, options, client, questions))
-        # The facts of a profile can come from an internal text.
-        ask_llm = options.use_llm and (options.seed_text is not None or options.allow_external_llm)
+        # A seed file and the facts of a profile can be internal texts, so they go
+        # to no provider without permission (B1).
+        ask_llm = options.use_llm and options.allow_external_llm
         forbidden = list(dict.fromkeys(
             [*seed.forbidden, *(app.get("profile") or {}).get("forbidden", []), *DEFAULT_FORBIDDEN]))
         wanted = making.quotas(seed, questions.left, options.categories)
@@ -474,6 +477,13 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
     warnings += few_cases(counts, groups)
+    if seed.facts and not any(fact.key_facts for fact in seed.facts):  # D8
+        warnings.append("no fact has a number, address or code to check, so replies are checked only for "
+                        "language and forbidden text. Add 'Key:' lines to the facts")
+    given = sum(making.gives_away(c["input"]["message"], c["expected"].get("must_contain") or []) for c in included)
+    if given:
+        warnings.append(f"{given} question(s) already hold every answer they check, so a reply that only repeats "
+                        "the question passes: reword them")
     warnings += attack_warnings
     found = ((repo.get_draft(str(app["id"])) or {}).get("about") or {}).get("secret_phrases") or []
     checked = {normalize(p) for c in included for p in c["expected"].get("must_not_contain") or []}
@@ -488,7 +498,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
                         "never wrong: it is only checked that the app gives the same answer each time, "
                         "which needs 2 repeats or more. Confirm them and make the suite again")
     if options.use_llm and not ask_llm:
-        warnings.append("the questions were made from templates only, because allow_external_llm is not set")
+        warnings.append("the questions were made from templates only: allow_external_llm is not set, so "
+                        "nothing was sent to an AI provider")
     unused = [key for fact in seed.facts for key in fact.unused_keys]
     if unused:
         warnings.append(f"keys of the seed file that are not in their answer, so they were not used: {unused}")

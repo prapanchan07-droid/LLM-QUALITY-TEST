@@ -5,8 +5,10 @@
     python scripts/generate_suite.py --app-id ID --allow-external-llm   # the same, or see below
     python scripts/generate_suite.py --app-id ID --seed-file facts.md --copy-of SUITE_ID
 
-With --allow-external-llm, an LLM also writes questions about the facts of the
-profile. If it has no facts, the app is asked what it knows (discovery). The last
+Nothing is sent to an AI provider without --allow-external-llm: without it the
+questions come from templates only. With it, an LLM also writes questions about
+the facts of the seed file or of the profile. If the profile has no facts, the
+app is asked what it knows (discovery). The last
 line makes no new questions and no LLM call: it copies a suite that was made from
 this seed file, with the expected values of today's generator.
 
@@ -47,7 +49,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--name", help="suite name")
     parser.add_argument("--keep-suspect", action="store_true")
-    parser.add_argument("--allow-external-llm", action="store_true")
+    parser.add_argument("--allow-external-llm", action="store_true",
+                        help="let a free-tier AI provider read the seed file or the facts (else templates only)")
     parser.add_argument("--no-llm", action="store_true", help="templates only")
     parser.add_argument("--max-llm-calls", type=int, default=10)
     parser.add_argument("--copy-of", help="suite id: same cases, renewed expected values, no LLM")

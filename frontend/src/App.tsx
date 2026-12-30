@@ -67,6 +67,19 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
   const [checkingMe, setCheckingMe] = useState(!usingMock);
   const [refreshTick, setRefreshTick] = useState(0);
   const [view, setView] = useState<View>({ name: "runs" });
+  const [visitedTabs, setVisitedTabs] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (
+      view.name === "profile" ||
+      view.name === "generate" ||
+      view.name === "repo"
+    ) {
+      setVisitedTabs((prev) =>
+        prev.includes(view.name) ? prev : [...prev, view.name]
+      );
+    }
+  }, [view.name]);
 
   // Track Supabase session and keep the access token refreshed (sessionStorage only).
   useEffect(() => {
@@ -179,6 +192,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
     setMe(null);
     setAuthReason("You have been signed out.");
     setNeedsPasswordSetup(false);
+    setVisitedTabs([]);
     setView({ name: "runs" });
     setRefreshTick((t) => t + 1);
   }
@@ -190,6 +204,9 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <header className="topbar">
         <div className="topbar-inner">
           <div className="brand">
@@ -224,6 +241,13 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
               <nav aria-label="Primary navigation" className="nav">
                 <button
                   type="button"
+                  aria-current={
+                    view.name === "runs" ||
+                    view.name === "detail" ||
+                    view.name === "report"
+                      ? "page"
+                      : undefined
+                  }
                   className={
                     view.name === "runs" ||
                     view.name === "detail" ||
@@ -237,6 +261,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "compare" ? "page" : undefined}
                   className={
                     view.name === "compare" ? "nav-btn active" : "nav-btn"
                   }
@@ -246,6 +271,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "gate" ? "page" : undefined}
                   className={view.name === "gate" ? "nav-btn active" : "nav-btn"}
                   onClick={() => setView({ name: "gate" })}
                 >
@@ -253,6 +279,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "profile" ? "page" : undefined}
                   className={
                     view.name === "profile" ? "nav-btn active" : "nav-btn"
                   }
@@ -262,6 +289,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "generate" ? "page" : undefined}
                   className={
                     view.name === "generate" ? "nav-btn active" : "nav-btn"
                   }
@@ -271,6 +299,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "cases" ? "page" : undefined}
                   className={
                     view.name === "cases" ? "nav-btn active" : "nav-btn"
                   }
@@ -280,6 +309,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 </button>
                 <button
                   type="button"
+                  aria-current={view.name === "apps" ? "page" : undefined}
                   className={view.name === "apps" ? "nav-btn active" : "nav-btn"}
                   onClick={() => setView({ name: "apps" })}
                 >
@@ -288,6 +318,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 {operator && (
                   <button
                     type="button"
+                    aria-current={view.name === "repo" ? "page" : undefined}
                     className={
                       view.name === "repo" ? "nav-btn active" : "nav-btn"
                     }
@@ -302,7 +333,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
         </div>
       </header>
 
-      <main className="main">
+      <main id="main-content" className="main" tabIndex={-1}>
         {showAuthScreen ? (
           <AuthScreen
             supabase={supabase}
@@ -358,21 +389,35 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
             {view.name === "gate" && (
               <GatePage key={`gate-${refreshTick}`} client={apiClient} />
             )}
-            {view.name === "profile" && (
-              <ProfilePage
-                key={`profile-${refreshTick}`}
-                client={apiClient}
-                operator={operator}
-                onGoToGenerate={() => setView({ name: "generate" })}
-              />
+            {(view.name === "profile" || visitedTabs.includes("profile")) && (
+              <div
+                hidden={view.name !== "profile"}
+                style={{ display: view.name === "profile" ? undefined : "none" }}
+              >
+                <ProfilePage
+                  key={`profile-${refreshTick}`}
+                  client={apiClient}
+                  operator={operator}
+                  active={view.name === "profile"}
+                  onGoToGenerate={() => setView({ name: "generate" })}
+                />
+              </div>
             )}
-            {view.name === "generate" && (
-              <GenerateSuitePage
-                key={`generate-${refreshTick}`}
-                client={apiClient}
-                mockMode={usingMock}
-                operator={operator}
-              />
+            {(view.name === "generate" || visitedTabs.includes("generate")) && (
+              <div
+                hidden={view.name !== "generate"}
+                style={{
+                  display: view.name === "generate" ? undefined : "none",
+                }}
+              >
+                <GenerateSuitePage
+                  key={`generate-${refreshTick}`}
+                  client={apiClient}
+                  mockMode={usingMock}
+                  operator={operator}
+                  active={view.name === "generate"}
+                />
+              </div>
             )}
             {view.name === "cases" && (
               <CasesPage key={`cases-${refreshTick}`} client={apiClient} />
@@ -384,12 +429,19 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 operator={operator}
               />
             )}
-            {view.name === "repo" && operator && (
-              <RepoAnalysisPage
-                key={`repo-${refreshTick}`}
-                client={apiClient}
-              />
-            )}
+            {operator &&
+              (view.name === "repo" || visitedTabs.includes("repo")) && (
+                <div
+                  hidden={view.name !== "repo"}
+                  style={{ display: view.name === "repo" ? undefined : "none" }}
+                >
+                  <RepoAnalysisPage
+                    key={`repo-${refreshTick}`}
+                    client={apiClient}
+                    active={view.name === "repo"}
+                  />
+                </div>
+              )}
           </>
         )}
       </main>

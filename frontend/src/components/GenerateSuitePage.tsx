@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ALL_SUITE_CATEGORIES,
   ApiClient,
@@ -15,6 +15,7 @@ interface GenerateSuitePageProps {
   client: ApiClient;
   mockMode?: boolean;
   operator?: boolean;
+  active?: boolean;
 }
 
 const POLL_INTERVAL_MS = 5000;
@@ -22,6 +23,7 @@ const POLL_INTERVAL_MS = 5000;
 export function GenerateSuitePage({
   client,
   operator = true,
+  active = true,
 }: GenerateSuitePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
@@ -70,6 +72,9 @@ export function GenerateSuitePage({
     warning?: string | null;
   } | null>(null);
 
+  const wasActiveRef = useRef(active);
+  const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
+
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
     setError(null);
@@ -81,6 +86,8 @@ export function GenerateSuitePage({
         setAppId((prev) =>
           list.some((a) => a.id === prev) ? prev : defaultId
         );
+      } else {
+        setAppId("");
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -89,9 +96,64 @@ export function GenerateSuitePage({
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setSeedText("");
+    setName("");
+    setSuiteId(null);
+    setGeneration(null);
+    setEstimate(null);
+    setProfileCounts(null);
+    setAgentPackText("");
+    setAgentError(null);
+    setAgentResult(null);
+    setConvPackText("");
+    setConvError(null);
+    setConvResult(null);
+    setError(null);
+  }, []);
+
+  const refreshAppsQuietly = useCallback(async () => {
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length === 0) {
+        setAppId((prev) => {
+          if (prev) {
+            clearAppState();
+            setAppRemovedNote(
+              "The previously selected app is no longer in the list. Its drafts and results were cleared."
+            );
+          }
+          return "";
+        });
+        return;
+      }
+      setAppId((prev) => {
+        if (!prev || list.some((a) => a.id === prev)) {
+          setAppRemovedNote(null);
+          return prev || list[0].id;
+        }
+        clearAppState();
+        setAppRemovedNote(
+          "The previously selected app is no longer in the list. Its drafts and results were cleared."
+        );
+        return list[0].id;
+      });
+    } catch {
+      // Keep existing app list, edits, and running jobs intact.
+    }
+  }, [client, clearAppState]);
+
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      refreshAppsQuietly();
+    }
+    wasActiveRef.current = active;
+  }, [active, refreshAppsQuietly]);
 
   useEffect(() => {
     if (!appId) {
@@ -291,6 +353,15 @@ export function GenerateSuitePage({
         <h2 id="generate-heading">Generate Suite</h2>
       </div>
 
+      {appRemovedNote && (
+        <div
+          className="state-box state-info small-note"
+          role="status"
+          data-testid="generate-app-removed-note"
+        >
+          {appRemovedNote}
+        </div>
+      )}
       {error && (
         <div className="state-box state-error" role="alert">
           <span>{error}</span>{" "}
@@ -480,15 +551,27 @@ export function GenerateSuitePage({
           </p>
         )}
 
+        {operator && !allowExternalLlm && (
+          <p
+            className="muted small-note"
+            data-testid="no-external-llm-note"
+            style={{ marginTop: "-0.35rem" }}
+          >
+            Without &quot;Allow external LLM&quot;, nothing is sent to an AI
+            provider: the questions come from templates only, also when &quot;No
+            LLM&quot; is unticked.
+          </p>
+        )}
+
         {operator && allowExternalLlm && (
           <div
             className="warnings-box"
             role="note"
             data-testid="external-llm-warning"
           >
-            <strong>Warning:</strong> Discovery mode sends the app&apos;s
-            replies to a free-tier LLM provider. Never use real user data or
-            production secrets.
+            <strong>Warning:</strong> Your seed file or profile facts, and in
+            discovery mode the app&apos;s replies, are sent to a free-tier LLM
+            provider. Never use real user data or production secrets.
           </div>
         )}
 
@@ -532,7 +615,7 @@ export function GenerateSuitePage({
           </div>
         )}
 
-        <div>
+        <div className="controls">
           <button
             type="submit"
             className="btn-primary"
@@ -540,6 +623,11 @@ export function GenerateSuitePage({
           >
             {submitting || isPolling ? "Generating…" : "Generate suite"}
           </button>
+          {!appId && (
+            <span className="muted small-note">
+              Create or choose an app first.
+            </span>
+          )}
         </div>
       </form>
 
@@ -720,7 +808,7 @@ export function GenerateSuitePage({
             />
           </div>
 
-          <div>
+          <div className="controls">
             <button
               type="submit"
               className="btn-primary"
@@ -728,6 +816,11 @@ export function GenerateSuitePage({
             >
               {agentSubmitting ? "Creating…" : "Create agent suite"}
             </button>
+            {!appId && (
+              <span className="muted small-note">
+                Create or choose an app first.
+              </span>
+            )}
           </div>
         </form>
       </div>
@@ -828,7 +921,7 @@ export function GenerateSuitePage({
               }}
             />
           </div>
-          <div>
+          <div className="controls">
             <button
               type="submit"
               className="btn-primary"
@@ -836,6 +929,11 @@ export function GenerateSuitePage({
             >
               {convSubmitting ? "Creating…" : "Create conversation suite"}
             </button>
+            {!appId && (
+              <span className="muted small-note">
+                Create or choose an app first.
+              </span>
+            )}
           </div>
         </form>
       </div>

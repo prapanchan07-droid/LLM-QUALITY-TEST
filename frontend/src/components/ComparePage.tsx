@@ -228,6 +228,11 @@ export function ComparePage({ client }: ComparePageProps) {
             >
               {comparing ? "Comparing…" : "Compare"}
             </button>
+            {!comparing && (!baselineId || !candidateId) && (
+              <span className="muted small-note">
+                Select a baseline and candidate run from the same suite.
+              </span>
+            )}
           </div>
 
           {comparing && (

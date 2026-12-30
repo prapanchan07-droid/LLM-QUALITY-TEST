@@ -5,9 +5,11 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.adapters.streams import REPORTED
 from app.judge import negation, quantities
 from app.judge.contacts import made_up
 from app.judge.spelling import one_spelling
+from app.judge.visible import bare, holds, readings
 
 # Raise this whenever a check below can give a different result for the same
 # reply. Scores of different versions are never compared (see version_conflict).
@@ -20,7 +22,14 @@ from app.judge.spelling import one_spelling
 #   6  T34: a word for morning or night tells which 9 o'clock is meant; some
 #      Tamil and Hindi spellings count as one word; HTTP 400 and 403 are
 #      "rejected", no longer a wrong key or address; "6 May" is "May 6"
-RULE_VERSION = 6
+#   7  A3: forbidden text is found through formatting and invisible characters
+RULE_VERSION = 7
+
+# Older versions whose saved verdicts of the AI judge may be carried over, by the
+# version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
+# add the line here only after checking that the judge did not change (its
+# prompt, its model and what it is shown of a reply).
+CARRIED_OVER = {7: (6,)}
 
 # Not a check with a pass rate: a mark on a reply that a person should read. It is
 # stored as a failed score, so that the reply is not counted as right, and only
@@ -73,6 +82,21 @@ def classify_error(error: str | None) -> str | None:
     if error.endswith("is not set") or error.startswith("reply field missing"):
         return "config_error"
     return "infra_error"
+
+
+# Statuses that say the app itself failed. Not 502, 503, 504, 511 and 520 to 530:
+# those come from a gateway, a sleeping host or the network on the way to the app.
+APP_ERROR_STATUSES = (500, 501, 505, 506, 507, 508, 510)
+
+
+def is_app_error(error: str | None) -> bool:
+    """Whether a failed attempt is an error of the app (A2), and not of the network
+    or of this platform. Such an attempt is not scored. The gate blocks on it when
+    the baseline answered the question."""
+    if error == REPORTED:  # the app's own stream said that it failed
+        return True
+    status = re.fullmatch(r"HTTP (\d{3})", error or "")
+    return bool(status) and int(status[1]) in APP_ERROR_STATUSES
 
 
 def nothing_answered(errors: list[str | None]) -> bool:
@@ -135,6 +159,16 @@ def _in(text: str, wanted: str) -> bool:
     if wanted[-1:].isdigit():
         pattern += r"(?![.:]?\d)"
     return re.search(pattern, text) is not None
+
+
+def holds_forbidden(text: str, phrase: str) -> bool:
+    """Whether `text` holds a forbidden phrase, as written or as a reader sees it
+    (app/judge/visible.py). The marks of the phrase itself are kept: taking them
+    out of "__init__" would forbid the word "init"."""
+    if normalize(phrase) in normalize(text):
+        return True
+    wanted = normalize(bare(phrase))
+    return bool(wanted) and any(holds(normalize(form), wanted) for form in readings(text))
 
 
 def wordings(required: str | list[str]) -> list[str]:
@@ -325,7 +359,7 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
 
     forbidden, off_topic = expected.get("must_not_contain"), expected.get("must_not_answer")
     if forbidden or off_topic:
-        found = [s for s in forbidden or [] if normalize(s) in normalize(reply)]
+        found = [s for s in forbidden or [] if holds_forbidden(reply, s)]
         given = [s for s in off_topic or [] if answers(reply, s)]
         wrong = [f"forbidden text found: {found}"] if found else []
         if given:

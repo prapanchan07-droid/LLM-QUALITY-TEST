@@ -105,3 +105,13 @@ Status values: todo, in progress, review, done.
 | N2 | done | Claude Code | n2-nvidia (merged, PR #103) | 2026-12-28 |
 | T59 | done | Claude Code | t59-ai-step (PR #102) | 2026-12-29 |
 | T60 | done | Antigravity | t60-repo-ai-step-ui (PR #105) | 2026-12-29 |
+| AUDIT A2, A3, B1 | review | Claude Code | fix-a2-a3-b1 | 2026-12-29 |
+| AUDIT A1 | review | Claude Code | a1-flaky-drop | 2026-12-29 |
+| AUDIT A6 | review | Claude Code | a6-small-checks | 2026-12-29 |
+| Untested check blocks | review | Claude Code | a6b-untested-check | 2026-12-29 |
+| Unanswered check blocks | review | Claude Code | a6c-unanswered-check | 2026-12-29 |
+| AUDIT A4, C1-C3, D1-D5, D7-D10 | review | Claude Code | night-2-usability | 2026-12-29 |
+| Gate scenarios (night part 3) | review | Claude Code | night-3-scenarios | 2026-12-29 |
+| Security review (night part 4) | review | Claude Code | night-4-security | 2026-12-29 |
+| Reliability (night part 5) | review | Claude Code | night-5-reliability | 2026-12-30 |
+| Saved judge verdicts (T64) | review | Claude Code | fix-keep-judge-scores | 2026-12-30 |

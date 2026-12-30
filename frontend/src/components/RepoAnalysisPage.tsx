@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiClient,
   ApiError,
@@ -12,6 +12,7 @@ import { RepoTakePanel } from "./RepoTakePanel";
 
 interface RepoAnalysisPageProps {
   client: ApiClient;
+  active?: boolean;
 }
 
 function formatBytes(bytes: number): string {
@@ -29,7 +30,7 @@ function formatLocation(
   return file;
 }
 
-export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
+export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
   const [appId, setAppId] = useState("");
   const [loadingApps, setLoadingApps] = useState(true);
@@ -39,7 +40,13 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [retryAt, setRetryAt] = useState<string | null>(null);
   // Kept strictly in component state — never stored in localStorage or sessionStorage.
-  const [result, setResult] = useState<RepoAnalysisResponse | null>(null);
+  const [found, setResult] = useState<RepoAnalysisResponse | null>(null);
+  // The app that `found` was compared with. Its findings are saved into the
+  // chosen app, so they are shown only while that is the same one.
+  const [foundFor, setFoundFor] = useState("");
+  const result = found && foundFor === appId ? found : null;
+  const wasActiveRef = useRef(active);
+  const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
 
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
@@ -52,6 +59,8 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
         setAppId((prev) =>
           list.some((a) => a.id === prev) ? prev : defaultId
         );
+      } else {
+        setAppId("");
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -60,9 +69,55 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setUrl("");
+    setResult(null);
+    setError(null);
+    setRetryAt(null);
+  }, []);
+
+  const refreshAppsQuietly = useCallback(async () => {
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length === 0) {
+        setAppId((prev) => {
+          if (prev) {
+            clearAppState();
+            setAppRemovedNote(
+              "The previously selected app is no longer in the list. Its drafts and results were cleared."
+            );
+          }
+          return "";
+        });
+        return;
+      }
+      setAppId((prev) => {
+        if (!prev || list.some((a) => a.id === prev)) {
+          setAppRemovedNote(null);
+          return prev || list[0].id;
+        }
+        clearAppState();
+        setAppRemovedNote(
+          "The previously selected app is no longer in the list. Its drafts and results were cleared."
+        );
+        return list[0].id;
+      });
+    } catch {
+      // Keep existing app list, results, and running jobs intact.
+    }
+  }, [client, clearAppState]);
+
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      refreshAppsQuietly();
+    }
+    wasActiveRef.current = active;
+  }, [active, refreshAppsQuietly]);
 
   useEffect(() => {
     if (!analyzing) {
@@ -95,6 +150,7 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
     try {
       const resp = await client.analyseRepository(appId, trimmedUrl);
       setResult(resp);
+      setFoundFor(appId);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 429 && err.retryAt) {
         setRetryAt(err.retryAt);
@@ -125,8 +181,8 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
             Checks a public GitHub repository with fixed rules (no AI, nothing
             is run or installed).{" "}
             <strong>
-              Nothing is stored on the server — leaving this page clears the
-              result.
+              Nothing is stored on the server — switching tabs keeps the result;
+              reloading the page clears it.
             </strong>
           </p>
         </div>
@@ -140,7 +196,10 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
               aria-label="App"
               value={appId}
               disabled={loadingApps || analyzing}
-              onChange={(e) => setAppId(e.target.value)}
+              onChange={(e) => {
+                setAppId(e.target.value);
+                setError(null);
+              }}
             >
               {apps.length === 0 ? (
                 <option value="">No apps yet</option>
@@ -175,6 +234,11 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
           >
             {analyzing ? "Analyzing…" : "Analyze repository"}
           </button>
+          {!appId && (
+            <span className="muted small-note">
+              Add or select an app first.
+            </span>
+          )}
           <span className="muted small-note">
             Every finding is a lead for you to check, not a verdict. An empty
             list means nothing was found, not that nothing is there.
@@ -194,6 +258,15 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
         </div>
       )}
 
+      {appRemovedNote && (
+        <div
+          className="state-box state-info small-note"
+          role="status"
+          data-testid="repo-app-removed-note"
+        >
+          {appRemovedNote}
+        </div>
+      )}
       {error && (
         <div
           className="state-box state-error"
@@ -207,6 +280,14 @@ export function RepoAnalysisPage({ client }: RepoAnalysisPageProps) {
               Try again after: <strong>{formatLocalTime(retryAt)}</strong>
             </div>
           )}
+        </div>
+      )}
+
+      {found && !result && (
+        <div className="state-box state-info" role="status">
+          The last results are for{" "}
+          <strong>{apps.find((a) => a.id === foundFor)?.name ?? "another app"}</strong>. Choose it
+          again to see them, or analyze for this app.
         </div>
       )}
 

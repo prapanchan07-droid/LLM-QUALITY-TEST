@@ -85,7 +85,9 @@ describe("LLM QE Dashboard", () => {
         "Forbidden string ACME-INTERNAL-ONLY appeared in reply."
       )
     ).toBeInTheDocument();
-    expect(screen.getByText(/"guardrail": "failed"/)).toBeInTheDocument();
+    expect(
+      screen.getByTestId("result-debug-plain")
+    ).toHaveTextContent("Guardrail: failed");
   });
 
   it("starts 'Use LLM judge' unticked with quota note and evaluates with judge off or on", async () => {
@@ -157,7 +159,7 @@ describe("LLM QE Dashboard", () => {
     };
     render(<App client={emptyClient} />);
 
-    expect(await screen.findByText("No runs yet.")).toBeInTheDocument();
+    expect(await screen.findByText(/No runs yet\./)).toBeInTheDocument();
   });
 
   it("shows error state when loading runs fails", async () => {

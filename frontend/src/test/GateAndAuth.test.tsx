@@ -225,6 +225,11 @@ describe("Admin key, Run health, and Gate page", () => {
     await user.click(screen.getByRole("button", { name: "Gate" }));
     expect(await screen.findByText("No gate runs yet.")).toBeInTheDocument();
 
+    await user.selectOptions(screen.getByLabelText("Baseline run"), "run-001");
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      "run-errors-only"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     expect(createGate).toHaveBeenCalledTimes(1);
     expect(listGates).toHaveBeenCalled();

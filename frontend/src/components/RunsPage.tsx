@@ -45,6 +45,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [startMessage, setStartMessage] = useState<string | null>(null);
+  // Apart from `error`, which means the list could not be read and replaces it.
+  const [startError, setStartError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
@@ -182,6 +184,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
     if (!selectedVersionId || !selectedSuiteId) return;
     setStarting(true);
     setStartMessage(null);
+    setStartError(null);
     setError(null);
     try {
       const config: Record<string, unknown> = {};
@@ -196,10 +199,15 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         ...(Object.keys(config).length > 0 ? { config } : {}),
       });
       setStartMessage(`Started run ${created.id} (${created.status}).`);
-      const refreshed = await client.listRuns();
-      setRuns(refreshed);
     } catch (err: unknown) {
-      setError(formatApiError(err, "Failed to start run"));
+      setStartError(formatApiError(err, "Failed to start run"));
+      setStarting(false);
+      return;
+    }
+    try {
+      setRuns(await client.listRuns());
+    } catch (err: unknown) {
+      setError(formatApiError(err, "Failed to load runs"));
     } finally {
       setStarting(false);
     }
@@ -339,6 +347,15 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           >
             {starting ? "Starting…" : "Start run"}
           </button>
+          {!starting && (!selectedVersionId || !selectedSuiteId) && (
+            <span className="muted small-note">
+              {!selectedVersionId && !selectedSuiteId
+                ? "Create a version and make a suite first."
+                : !selectedVersionId
+                ? "Create a version first."
+                : "Make a suite first."}
+            </span>
+          )}
         </div>
       )}
 
@@ -438,6 +455,14 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         </div>
       )}
 
+      {startError && (
+        <div className="state-box state-error" role="alert">
+          {startError === "Enter the admin key"
+            ? startError
+            : `Could not start the run: ${startError}`}
+        </div>
+      )}
+
       {loading && <div className="state-box">Loading runs…</div>}
 
       {!loading && error && (
@@ -458,7 +483,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       )}
 
       {!loading && !error && runs.length === 0 && (
-        <div className="state-box">No runs yet.</div>
+        <div className="state-box">
+          No runs yet. To start one: add a chatbot on <strong>Apps</strong>,
+          confirm facts on <strong>Profile</strong>, make a suite on{" "}
+          <strong>Generate suite</strong>, then come back here, create a version
+          and click <strong>Start run</strong>.
+        </div>
       )}
 
       {!loading && !error && runs.length > 0 && (
@@ -514,12 +544,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                           </span>
                         )}
                       </div>
-                      {run.status === "failed" && run.error && (
+                      {run.status === "failed" && (
                         <div
                           className="text-error small-note"
                           data-testid={`run-error-${run.id}`}
                         >
-                          {run.error}
+                          {run.error || "No error message recorded."}
                         </div>
                       )}
                     </td>

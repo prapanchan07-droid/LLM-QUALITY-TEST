@@ -21,6 +21,7 @@ from app.core.jobs import working_on
 from app.core.marks import FINAL_CHECK, IMPORTED, is_final
 from app.core.repository import PostgresRepository, Repository
 from app.core.run_settings import as_started, snapshot, why_not_again
+from app.judge.rules import classify_error, is_app_error, nothing_answered
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +140,11 @@ def create_run(
     else:
         cases = held_cases(repo, suite_id)
         config[FINAL_CHECK] = final_check
+    if final_check is None and not cases:
+        raise ValueError("the suite has no test cases to run")
     app = repo.get_app(version["app_id"])
+    if app and app.get("archived_at") is not None:
+        raise ValueError("this app is archived and cannot start new runs; restore it first")
     if any(c["input"].get("history") for c in cases) and not takes_history(connection(app).body):
         raise ValueError(NO_HISTORY)
     return repo.create_run({
@@ -154,6 +159,25 @@ def create_run(
         "temperature": temperature,
         "config": {**config, "repeats": repeats},
     }, **_run_cap(app))
+
+
+def _ask_again(error: str | None) -> bool:
+    """A failed attempt that says nothing about the app: the network, a gateway,
+    a rate limit, or a wrong key (C1). A continued run asks it once more. Not an
+    error of the app, a timeout or a rejected message: those are its answers."""
+    kind = classify_error(error)
+    if kind == "infra_error":
+        return not is_app_error(error)
+    return kind == "config_error" and (error in ("HTTP 401", "HTTP 404") or error.endswith("is not set"))
+
+
+def _answered(repo: Repository, run_id: str) -> set[tuple[str, int]]:
+    """(case id, repeat index) of the attempts that are not to be asked again."""
+    results = repo.list_results(run_id)
+    # Every question refused is a wrong key or address, not the app's answer.
+    refused = nothing_answered([r["error"] for r in results])
+    return {(str(r["test_case_id"]), r["repeat_index"]) for r in results
+            if not _ask_again(r["error"]) and not (refused and classify_error(r["error"]) == "rejected")}
 
 
 def _missing(run: dict, cases: list[dict], stored: set[tuple[str, int]]) -> list[tuple[dict, int]]:
@@ -177,9 +201,9 @@ def continue_run(repo: Repository, run: dict) -> int:
     cases = cases_of(repo, run)
     if run.get("dataset_version") not in (None, dataset_version(cases)):
         raise ValueError("the suite was changed after the run started: start a new run")
-    missing = len(_missing(run, cases, repo.stored_attempts(run_id)))
+    missing = len(_missing(run, cases, _answered(repo, run_id)))
     if not missing:
-        raise ValueError("every question of the run has its result")
+        raise ValueError("every question of the run has its result, so there is nothing to ask again")
     app = repo.get_app(repo.get_version(run["app_version_id"])["app_id"])
     problem = why_not_again(app, run.get("connection_settings"))
     if problem:
@@ -211,7 +235,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         settings, stored = None, set()
         if run.get("started_at"):  # it goes on, with the settings it began with
             app = as_started(app, run.get("connection_settings"))
-            stored = await asyncio.to_thread(repo.stored_attempts, run_id)
+            stored = await asyncio.to_thread(_answered, repo, run_id)
         else:
             settings = snapshot(app, await asyncio.to_thread(app_key, repo, app))
         await asyncio.to_thread(repo.set_run_status, run_id, "running", None, settings)

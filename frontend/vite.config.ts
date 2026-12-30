@@ -10,5 +10,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Without this the stylesheet reads as empty in tests (ReviewFixes.test.tsx).
+    css: { include: /index\.css/ },
   },
 });

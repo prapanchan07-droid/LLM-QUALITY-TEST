@@ -19,14 +19,180 @@ const NON_OPERATOR_MAX_DAILY_LIMIT = 2000;
 
 type PresetKey = "simple" | "openai" | "x-api-key";
 
+type HeaderRow = { name: string; value: string };
+type ExtraBodyRow = {
+  name: string;
+  value: string;
+  kind: "string" | "number" | "boolean" | "null";
+};
+
+function parseBodyIntoFields(body: Record<string, unknown> | null): {
+  questionField: string;
+  languageField: string;
+  modelValue: string;
+  hasModel: boolean;
+  maxTokensValue: string;
+  hasMaxTokens: boolean;
+  streamValue: boolean;
+  hasStream: boolean;
+  extraRows: ExtraBodyRow[];
+  nestedKeys: string[];
+  original: Record<string, unknown> | null;
+} {
+  if (!body || typeof body !== "object") {
+    return {
+      questionField: "",
+      languageField: "",
+      modelValue: "",
+      hasModel: false,
+      maxTokensValue: "",
+      hasMaxTokens: false,
+      streamValue: false,
+      hasStream: false,
+      extraRows: [],
+      nestedKeys: [],
+      original: null,
+    };
+  }
+  let questionField = "";
+  let languageField = "";
+  const extraRows: ExtraBodyRow[] = [];
+  const nestedKeys: string[] = [];
+
+  for (const [k, v] of Object.entries(body)) {
+    if (k === "model") {
+      if (typeof v !== "string") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
+    if (k === "max_tokens") {
+      if (typeof v !== "number") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
+    if (k === "stream") {
+      if (typeof v !== "boolean") {
+        nestedKeys.push(k);
+      }
+      continue;
+    }
+    if (v === "{{question}}" && !questionField) {
+      questionField = k;
+      continue;
+    }
+    if (v === "{{language}}" && !languageField) {
+      languageField = k;
+      continue;
+    }
+    if (v !== null && typeof v === "object") {
+      nestedKeys.push(k);
+      continue;
+    }
+    if (v === null) {
+      extraRows.push({ name: k, value: "", kind: "null" });
+    } else if (typeof v === "number") {
+      extraRows.push({ name: k, value: String(v), kind: "number" });
+    } else if (typeof v === "boolean") {
+      extraRows.push({ name: k, value: String(v), kind: "boolean" });
+    } else {
+      extraRows.push({ name: k, value: String(v), kind: "string" });
+    }
+  }
+
+  return {
+    questionField,
+    languageField,
+    modelValue: typeof body.model === "string" ? body.model : "",
+    hasModel:
+      Object.prototype.hasOwnProperty.call(body, "model") &&
+      typeof body.model === "string",
+    maxTokensValue:
+      typeof body.max_tokens === "number" ? String(body.max_tokens) : "",
+    hasMaxTokens:
+      Object.prototype.hasOwnProperty.call(body, "max_tokens") &&
+      typeof body.max_tokens === "number",
+    streamValue: Boolean(body.stream),
+    hasStream:
+      Object.prototype.hasOwnProperty.call(body, "stream") &&
+      typeof body.stream === "boolean",
+    extraRows,
+    nestedKeys,
+    original: body,
+  };
+}
+
+function buildBodyFromFields(state: {
+  original: Record<string, unknown> | null;
+  questionField: string;
+  languageField: string;
+  hasModel: boolean;
+  modelValue: string;
+  hasMaxTokens: boolean;
+  maxTokensValue: string;
+  hasStream: boolean;
+  streamValue: boolean;
+  extraRows: ExtraBodyRow[];
+  nestedKeys: string[];
+}): Record<string, unknown> | null {
+  const qField = state.questionField.trim();
+  const lField = state.languageField.trim();
+  const cleanExtras = state.extraRows.filter((r) => r.name.trim());
+  const hasAnyField =
+    Boolean(qField) ||
+    Boolean(lField) ||
+    state.hasModel ||
+    state.hasMaxTokens ||
+    state.hasStream ||
+    cleanExtras.length > 0 ||
+    state.nestedKeys.length > 0;
+
+  if (!hasAnyField) return null;
+
+  const next: Record<string, unknown> = {};
+
+  // Preserve nested objects/arrays (e.g. messages template) untouched.
+  if (state.original) {
+    for (const k of state.nestedKeys) {
+      if (Object.prototype.hasOwnProperty.call(state.original, k)) {
+        next[k] = state.original[k];
+      }
+    }
+  }
+  if (state.hasModel) next.model = state.modelValue;
+  if (state.hasMaxTokens) {
+    const num = Number(state.maxTokensValue);
+    next.max_tokens =
+      state.maxTokensValue.trim() && !Number.isNaN(num) ? num : state.maxTokensValue;
+  }
+  if (state.hasStream) next.stream = state.streamValue;
+  if (qField) next[qField] = "{{question}}";
+  if (lField) next[lField] = "{{language}}";
+  for (const row of cleanExtras) {
+    const name = row.name.trim();
+    if (row.kind === "null") {
+      next[name] = null;
+    } else if (row.kind === "number") {
+      const n = Number(row.value);
+      next[name] = row.value.trim() && !Number.isNaN(n) ? n : row.value;
+    } else if (row.kind === "boolean") {
+      next[name] = row.value.toLowerCase() === "true";
+    } else {
+      next[name] = row.value;
+    }
+  }
+  return next;
+}
+
 const PRESETS: Record<
   PresetKey,
   {
     label: string;
     key_header: string;
     key_prefix: string;
-    headers: string;
-    body: string;
+    headers: HeaderRow[];
+    body: Record<string, unknown> | null;
     reply_path: string;
   }
 > = {
@@ -34,43 +200,55 @@ const PRESETS: Record<
     label: "Simple (demo apps)",
     key_header: "Authorization",
     key_prefix: "Bearer",
-    headers: "{}",
-    body: "",
+    headers: [],
+    body: null,
     reply_path: "reply",
   },
   openai: {
     label: "OpenAI-style",
     key_header: "Authorization",
     key_prefix: "Bearer",
-    headers: "{}",
-    body: JSON.stringify(
-      {
-        model: "MODEL",
-        stream: false,
-        messages: [{ role: "user", content: "{{question}}" }],
-      },
-      null,
-      2
-    ),
+    headers: [],
+    body: {
+      model: "MODEL",
+      stream: false,
+      messages: [{ role: "user", content: "{{question}}" }],
+    },
     reply_path: "choices.0.message.content",
   },
   "x-api-key": {
     label: "x-api-key (Anthropic-style)",
     key_header: "x-api-key",
     key_prefix: "",
-    headers: JSON.stringify({ "anthropic-version": "2023-06-01" }, null, 2),
-    body: JSON.stringify(
-      {
-        model: "MODEL",
-        max_tokens: 500,
-        messages: [{ role: "user", content: "{{question}}" }],
-      },
-      null,
-      2
-    ),
+    headers: [{ name: "anthropic-version", value: "2023-06-01" }],
+    body: {
+      model: "MODEL",
+      max_tokens: 500,
+      messages: [{ role: "user", content: "{{question}}" }],
+    },
     reply_path: "content.0.text",
   },
 };
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null || typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, i) => deepEqual(item, b[i]));
+  }
+  if (typeof a === "object" && typeof b === "object") {
+    const oa = a as Record<string, unknown>;
+    const ob = b as Record<string, unknown>;
+    const ka = Object.keys(oa);
+    const kb = Object.keys(ob);
+    if (ka.length !== kb.length) return false;
+    return ka.every((k) => Object.prototype.hasOwnProperty.call(ob, k) && deepEqual(oa[k], ob[k]));
+  }
+  return false;
+}
 
 function hasModelPlaceholder(body: Record<string, unknown> | null): boolean {
   if (!body) return false;
@@ -81,6 +259,11 @@ function hasModelPlaceholder(body: Record<string, unknown> | null): boolean {
 
 export function AppsPage({ client, operator = true }: AppsPageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
+  const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
+  const [archiveBusyId, setArchiveBusyId] = useState<string | null>(null);
+  const [archiveMessage, setArchiveMessage] = useState<string | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -104,8 +287,18 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
 
   const [keyHeader, setKeyHeader] = useState("Authorization");
   const [keyPrefix, setKeyPrefix] = useState("Bearer");
-  const [headersText, setHeadersText] = useState("{}");
-  const [bodyText, setBodyText] = useState("");
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([]);
+  const [bodyTemplate, setBodyTemplate] = useState<Record<string, unknown> | null>(null);
+  const [questionField, setQuestionField] = useState("");
+  const [languageField, setLanguageField] = useState("");
+  const [hasModelField, setHasModelField] = useState(false);
+  const [modelValue, setModelValue] = useState("");
+  const [hasMaxTokensField, setHasMaxTokensField] = useState(false);
+  const [maxTokensValue, setMaxTokensValue] = useState("");
+  const [hasStreamField, setHasStreamField] = useState(false);
+  const [streamValue, setStreamValue] = useState(false);
+  const [extraBodyRows, setExtraBodyRows] = useState<ExtraBodyRow[]>([]);
+  const [nestedBodyKeys, setNestedBodyKeys] = useState<string[]>([]);
   const [replyPath, setReplyPath] = useState("reply");
   const [sourcesPath, setSourcesPath] = useState("");
   const [toolCallsPath, setToolCallsPath] = useState("");
@@ -156,25 +349,86 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
     setLoading(true);
     setListError(null);
     try {
-      const list = await client.listApps();
+      const list = await client.listApps(200, showArchived);
       setApps(list);
     } catch (err: unknown) {
       setListError(formatApiError(err, "Failed to load apps"));
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, showArchived]);
+
+  async function handleConfirmArchive(app: AppListItem) {
+    setArchiveBusyId(app.id);
+    setArchiveError(null);
+    setArchiveMessage(null);
+    try {
+      await client.archiveApp(app.id);
+      setConfirmArchiveId(null);
+      if (selectedAppId === app.id && !showArchived) {
+        setSelectedAppId(null);
+      }
+      setArchiveMessage(
+        `Archived "${app.name}". Its runs, comparisons, and gate results are kept.`
+      );
+      await loadApps();
+    } catch (err: unknown) {
+      const msg = formatApiError(err, "Failed to archive app");
+      setArchiveError(
+        /017|migration/i.test(msg)
+          ? msg
+          : `${msg} (If the database is older, migration 017_archive_apps.sql must be applied first.)`
+      );
+    } finally {
+      setArchiveBusyId(null);
+    }
+  }
+
+  async function handleRestoreApp(app: AppListItem) {
+    setArchiveBusyId(app.id);
+    setArchiveError(null);
+    setArchiveMessage(null);
+    try {
+      await client.restoreApp(app.id);
+      setArchiveMessage(`Restored "${app.name}". It can start new runs again.`);
+      await loadApps();
+    } catch (err: unknown) {
+      setArchiveError(formatApiError(err, "Failed to restore app"));
+    } finally {
+      setArchiveBusyId(null);
+    }
+  }
 
   useEffect(() => {
     loadApps();
   }, [loadApps]);
 
+  const hydrateBodyFields = useCallback((body: Record<string, unknown> | null) => {
+    const parsed = parseBodyIntoFields(body);
+    setBodyTemplate(parsed.original);
+    setQuestionField(parsed.questionField);
+    setLanguageField(parsed.languageField);
+    setHasModelField(parsed.hasModel);
+    setModelValue(parsed.modelValue);
+    setHasMaxTokensField(parsed.hasMaxTokens);
+    setMaxTokensValue(parsed.maxTokensValue);
+    setHasStreamField(parsed.hasStream);
+    setStreamValue(parsed.streamValue);
+    setExtraBodyRows(parsed.extraRows);
+    setNestedBodyKeys(parsed.nestedKeys);
+  }, []);
+
   const hydrateForm = useCallback((conn: AppConnectionSettings) => {
     setSettings(conn);
     setKeyHeader(conn.key_header || "Authorization");
     setKeyPrefix(conn.key_prefix ?? "");
-    setHeadersText(JSON.stringify(conn.headers ?? {}, null, 2));
-    setBodyText(conn.body ? JSON.stringify(conn.body, null, 2) : "");
+    setHeaderRows(
+      Object.entries(conn.headers ?? {}).map(([name, value]) => ({
+        name,
+        value: String(value),
+      }))
+    );
+    hydrateBodyFields(conn.body ?? null);
     setReplyPath(conn.response?.reply || "reply");
     setSourcesPath(conn.response?.sources || "");
     setToolCallsPath(conn.response?.tool_calls || "");
@@ -220,8 +474,8 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
     const p = PRESETS[presetKey];
     setKeyHeader(p.key_header);
     setKeyPrefix(p.key_prefix);
-    setHeadersText(p.headers);
-    setBodyText(p.body);
+    setHeaderRows(p.headers.map((h) => ({ ...h })));
+    hydrateBodyFields(p.body);
     setReplyPath(p.reply_path);
     setDirty(true);
     setSettingsError(null);
@@ -288,7 +542,7 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
       setNewEndpoint("");
       setNewKeyVar("");
       setNewDailyLimit("");
-      const list = await client.listApps();
+      const list = await client.listApps(200, showArchived);
       setApps(list);
       await selectApp(created.id);
     } catch (err: unknown) {
@@ -301,47 +555,32 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
   function buildChangedPayload(
     current: AppConnectionSettings
   ): { payload: UpdateAppConnectionRequest; error: string | null } {
-    let parsedHeaders: Record<string, string> = {};
-    try {
-      const h = headersText.trim() ? JSON.parse(headersText) : {};
-      if (!h || typeof h !== "object" || Array.isArray(h)) {
-        throw new Error("Headers must be a JSON object.");
-      }
-      parsedHeaders = h as Record<string, string>;
-    } catch (err: unknown) {
-      return {
-        payload: {},
-        error:
-          err instanceof Error
-            ? `Invalid headers JSON: ${err.message}`
-            : "Invalid headers JSON",
-      };
+    const parsedHeaders: Record<string, string> = {};
+    for (const row of headerRows) {
+      const name = row.name.trim();
+      if (!name) continue;
+      parsedHeaders[name] = row.value;
     }
 
-    let parsedBody: Record<string, unknown> | null = null;
-    if (bodyText.trim()) {
-      try {
-        const b = JSON.parse(bodyText);
-        if (!b || typeof b !== "object" || Array.isArray(b)) {
-          throw new Error("Body template must be a JSON object.");
-        }
-        parsedBody = b as Record<string, unknown>;
-      } catch (err: unknown) {
-        return {
-          payload: {},
-          error:
-            err instanceof Error
-              ? `Invalid body JSON: ${err.message}`
-              : "Invalid body JSON",
-        };
-      }
-    }
+    const parsedBody = buildBodyFromFields({
+      original: bodyTemplate,
+      questionField,
+      languageField,
+      hasModel: hasModelField,
+      modelValue,
+      hasMaxTokens: hasMaxTokensField,
+      maxTokensValue,
+      hasStream: hasStreamField,
+      streamValue,
+      extraRows: extraBodyRows,
+      nestedKeys: nestedBodyKeys,
+    });
 
     if (hasModelPlaceholder(parsedBody)) {
       return {
         payload: {},
         error:
-          'Replace the placeholder "MODEL" in the JSON body template with your actual model name before saving.',
+          'Replace the placeholder "MODEL" in the Model field with your actual model name before saving.',
       };
     }
 
@@ -364,10 +603,10 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
     if (keyPrefix !== (current.key_prefix ?? "")) {
       payload.key_prefix = keyPrefix;
     }
-    if (JSON.stringify(parsedHeaders) !== JSON.stringify(current.headers ?? {})) {
+    if (!deepEqual(parsedHeaders, current.headers ?? {})) {
       payload.headers = parsedHeaders;
     }
-    if (JSON.stringify(parsedBody) !== JSON.stringify(current.body ?? null)) {
+    if (!deepEqual(parsedBody, current.body ?? null)) {
       payload.body = parsedBody;
     }
     const nextReplyPath = replyPath.trim() || "reply";
@@ -643,13 +882,55 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
       </div>
 
       <div className="compare-section">
-        <h3>Registered apps</h3>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "0.5rem",
+          }}
+        >
+          <h3 style={{ margin: 0 }}>Registered apps</h3>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              data-testid="show-archived-toggle"
+              checked={showArchived}
+              onChange={(e) => {
+                setShowArchived(e.target.checked);
+                setConfirmArchiveId(null);
+              }}
+            />
+            <span>Show archived</span>
+          </label>
+        </div>
+        {archiveError && (
+          <div
+            className="state-box state-error"
+            role="alert"
+            data-testid="archive-error"
+            style={{ marginTop: "0.5rem" }}
+          >
+            {archiveError}
+          </div>
+        )}
+        {archiveMessage && (
+          <div
+            className="state-box state-info"
+            role="status"
+            data-testid="archive-message"
+            style={{ marginTop: "0.5rem" }}
+          >
+            {archiveMessage}
+          </div>
+        )}
         {loading ? (
           <div className="state-box">Loading apps…</div>
         ) : apps.length === 0 ? (
           <div className="state-box">No apps yet.</div>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" style={{ marginTop: "0.5rem" }}>
             <table>
               <thead>
                 <tr>
@@ -659,25 +940,99 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                 </tr>
               </thead>
               <tbody>
-                {apps.map((app) => (
-                  <tr
-                    key={app.id}
-                    className={selectedAppId === app.id ? "row-selected" : ""}
-                    data-testid={`app-row-${app.id}`}
-                  >
-                    <td>{app.name}</td>
-                    <td className="mono">{shortId(app.id)}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => selectApp(app.id)}
-                      >
-                        Connection settings
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {apps.map((app) => {
+                  const isArchived = Boolean(app.archived_at);
+                  const isConfirming = confirmArchiveId === app.id;
+                  const isBusy = archiveBusyId === app.id;
+                  return (
+                    <tr
+                      key={app.id}
+                      className={selectedAppId === app.id ? "row-selected" : ""}
+                      data-testid={`app-row-${app.id}`}
+                    >
+                      <td>
+                        {app.name}{" "}
+                        {isArchived && (
+                          <span
+                            className="badge badge-failed"
+                            data-testid={`archived-badge-${app.id}`}
+                            title={formatLocalTime(app.archived_at)}
+                          >
+                            archived
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono">{shortId(app.id)}</td>
+                      <td>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            gap: "0.5rem",
+                            alignItems: "center",
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => selectApp(app.id)}
+                          >
+                            Connection settings
+                          </button>
+                          {isArchived ? (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              data-testid={`restore-app-${app.id}`}
+                              disabled={isBusy}
+                              onClick={() => handleRestoreApp(app)}
+                            >
+                              {isBusy ? "Restoring…" : "Restore"}
+                            </button>
+                          ) : isConfirming ? (
+                            <>
+                              <span className="small-note muted">
+                                Archive &ldquo;{app.name}&rdquo;? Runs stay
+                                readable.
+                              </span>
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                data-testid={`confirm-archive-${app.id}`}
+                                disabled={isBusy}
+                                onClick={() => handleConfirmArchive(app)}
+                              >
+                                {isBusy ? "Archiving…" : "Confirm archive"}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                disabled={isBusy}
+                                onClick={() => setConfirmArchiveId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              data-testid={`archive-app-${app.id}`}
+                              disabled={isBusy}
+                              onClick={() => {
+                                setArchiveError(null);
+                                setArchiveMessage(null);
+                                setConfirmArchiveId(app.id);
+                              }}
+                            >
+                              Archive
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -772,6 +1127,15 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                     Remove key
                   </button>
                 </div>
+                {!keyWorking && (!chatbotKey.trim() || !settings.key_is_set) && (
+                  <p className="muted small-note" style={{ margin: "0.35rem 0 0" }}>
+                    {!chatbotKey.trim()
+                      ? "Type a key above to enable Save key."
+                      : ""}
+                    {!chatbotKey.trim() && !settings.key_is_set ? " " : ""}
+                    {!settings.key_is_set ? "No key is saved yet to remove." : ""}
+                  </p>
+                )}
                 {keyError && (
                   <div
                     className="state-box state-error"
@@ -1003,42 +1367,268 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                   )}
                 </div>
 
-                <label className="control-label">
-                  <span>Extra headers (JSON object, never secrets)</span>
-                  <textarea
-                    aria-label="Extra headers"
-                    rows={3}
-                    className="seed-textarea mono"
-                    value={headersText}
-                    onChange={(e) => {
-                      setHeadersText(e.target.value);
-                      setDirty(true);
-                    }}
-                  />
-                </label>
+                <fieldset className="categories-fieldset" data-testid="headers-rows-fieldset">
+                  <legend>Extra headers (never put secrets here)</legend>
+                  {headerRows.length === 0 && (
+                    <p className="muted small-note" style={{ margin: "0 0 0.4rem" }}>
+                      No extra headers.
+                    </p>
+                  )}
+                  <div style={{ display: "grid", gap: "0.4rem" }}>
+                    {headerRows.map((row, idx) => (
+                      <div
+                        key={`hdr-${idx}`}
+                        style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}
+                      >
+                        <input
+                          type="text"
+                          aria-label={`Header name ${idx + 1}`}
+                          placeholder="Header name"
+                          value={row.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setHeaderRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, name: val } : r))
+                            );
+                            setDirty(true);
+                          }}
+                        />
+                        <input
+                          type="text"
+                          aria-label={`Header value ${idx + 1}`}
+                          placeholder="Header value"
+                          value={row.value}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setHeaderRows((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, value: val } : r))
+                            );
+                            setDirty(true);
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => {
+                            setHeaderRows((prev) => prev.filter((_, i) => i !== idx));
+                            setDirty(true);
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ marginTop: "0.4rem" }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setHeaderRows((prev) => [...prev, { name: "", value: "" }]);
+                        setDirty(true);
+                      }}
+                    >
+                      Add header
+                    </button>
+                  </div>
+                </fieldset>
 
-                <label className="control-label">
-                  <span>
-                    JSON body template (optional; use{" "}
-                    <code>{"{{question}}"}</code>, <code>{"{{language}}"}</code>
-                    , and <code>{"{{history}}"}</code>)
-                  </span>
-                  <span className="muted small-note">
-                    Use <code>{"{{history}}"}</code> where earlier conversation
-                    turns should be inserted (for conversation suites).
-                  </span>
-                  <textarea
-                    aria-label="JSON body template"
-                    rows={5}
-                    className="seed-textarea mono"
-                    placeholder='Leave empty for simple {"message", "language"}'
-                    value={bodyText}
-                    onChange={(e) => {
-                      setBodyText(e.target.value);
-                      setDirty(true);
-                    }}
-                  />
-                </label>
+                <fieldset className="categories-fieldset" data-testid="request-body-fields">
+                  <legend>Request body fields (optional)</legend>
+                  <p className="muted small-note" style={{ marginTop: 0 }}>
+                    Leave blank for the simple default (message and language). Or choose a preset above.
+                    For conversation suites, a nested template keeps <code>{"{{history}}"}</code> where earlier conversation turns are sent.
+                  </p>
+                  {nestedBodyKeys.length > 0 && (
+                    <div
+                      className="state-box state-info small-note"
+                      data-testid="nested-body-preserved-note"
+                      style={{ marginBottom: "0.5rem" }}
+                    >
+                      Nested template kept exactly as saved:{" "}
+                      <strong>{nestedBodyKeys.join(", ")}</strong>. Editing the fields below will not remove it.
+                    </div>
+                  )}
+                  <div className="gen-grid">
+                    {nestedBodyKeys.length === 0 && (
+                      <label className="control-label">
+                        <span>Question field name</span>
+                        <input
+                          type="text"
+                          aria-label="Question field name"
+                          placeholder="message"
+                          value={questionField}
+                          onChange={(e) => {
+                            setQuestionField(e.target.value);
+                            setDirty(true);
+                          }}
+                        />
+                      </label>
+                    )}
+                    <label className="control-label">
+                      <span>Language field name (optional)</span>
+                      <input
+                        type="text"
+                        aria-label="Language field name"
+                        placeholder="language"
+                        value={languageField}
+                        onChange={(e) => {
+                          setLanguageField(e.target.value);
+                          setDirty(true);
+                        }}
+                      />
+                    </label>
+                    {hasModelField && (
+                      <label className="control-label">
+                        <span>Model</span>
+                        <input
+                          type="text"
+                          aria-label="Request model"
+                          placeholder="Your model name"
+                          value={modelValue}
+                          onChange={(e) => {
+                            setModelValue(e.target.value);
+                            setDirty(true);
+                          }}
+                        />
+                      </label>
+                    )}
+                    {hasMaxTokensField && (
+                      <label className="control-label">
+                        <span>Max tokens</span>
+                        <input
+                          type="number"
+                          aria-label="Request max tokens"
+                          value={maxTokensValue}
+                          onChange={(e) => {
+                            setMaxTokensValue(e.target.value);
+                            setDirty(true);
+                          }}
+                        />
+                      </label>
+                    )}
+                    {hasStreamField && (
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          aria-label="Request stream"
+                          checked={streamValue}
+                          onChange={(e) => {
+                            setStreamValue(e.target.checked);
+                            setDirty(true);
+                          }}
+                        />
+                        <span>Stream reply</span>
+                      </label>
+                    )}
+                  </div>
+                  {extraBodyRows.length > 0 && (
+                    <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.5rem" }}>
+                      <strong className="small-note">Extra fields</strong>
+                      {extraBodyRows.map((row, idx) => (
+                        <div
+                          key={`body-extra-${idx}`}
+                          style={{ display: "flex", gap: "0.4rem", flexWrap: "wrap", alignItems: "center" }}
+                        >
+                          <input
+                            type="text"
+                            aria-label={`Extra field name ${idx + 1}`}
+                            placeholder="Field name"
+                            value={row.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setExtraBodyRows((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, name: val } : r))
+                              );
+                              setDirty(true);
+                            }}
+                          />
+                          <input
+                            type="text"
+                            aria-label={`Extra field value ${idx + 1}`}
+                            placeholder={row.kind === "null" ? "null (not set)" : "Value"}
+                            value={row.value}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setExtraBodyRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? { ...r, value: val, kind: r.kind === "null" ? "string" : r.kind }
+                                    : r
+                                )
+                              );
+                              setDirty(true);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => {
+                              setExtraBodyRows((prev) => prev.filter((_, i) => i !== idx));
+                              setDirty(true);
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ marginTop: "0.4rem", display: "flex", gap: "0.4rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setExtraBodyRows((prev) => [
+                          ...prev,
+                          { name: "", value: "", kind: "string" },
+                        ]);
+                        setDirty(true);
+                      }}
+                    >
+                      Add extra field
+                    </button>
+                    {!hasModelField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasModelField(true);
+                          setModelValue("");
+                          setDirty(true);
+                        }}
+                      >
+                        Add model field
+                      </button>
+                    )}
+                    {!hasMaxTokensField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasMaxTokensField(true);
+                          setMaxTokensValue("500");
+                          setDirty(true);
+                        }}
+                      >
+                        Add max tokens
+                      </button>
+                    )}
+                    {!hasStreamField && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => {
+                          setHasStreamField(true);
+                          setStreamValue(false);
+                          setDirty(true);
+                        }}
+                      >
+                        Add stream option
+                      </button>
+                    )}
+                  </div>
+                </fieldset>
 
                 <div className="controls">
                   <button

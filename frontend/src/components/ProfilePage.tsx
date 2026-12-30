@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiClient,
   AppFact,
@@ -12,6 +12,7 @@ import { pickDefaultAppId } from "../utils/format";
 interface ProfilePageProps {
   client: ApiClient;
   operator?: boolean;
+  active?: boolean;
   onGoToGenerate?: () => void;
 }
 
@@ -281,6 +282,9 @@ function FactRow({
           >
             Add value
           </button>
+          {!busy && !quickValue.trim() && (
+            <span className="muted small-note">Enter a value first.</span>
+          )}
         </div>
       )}
     </div>
@@ -290,6 +294,7 @@ function FactRow({
 export function ProfilePage({
   client,
   operator = true,
+  active = true,
   onGoToGenerate,
 }: ProfilePageProps) {
   const [apps, setApps] = useState<AppListItem[]>([]);
@@ -327,6 +332,8 @@ export function ProfilePage({
   const [addingFact, setAddingFact] = useState(false);
   const [addFactError, setAddFactError] = useState<string | null>(null);
   const [savingAbout, setSavingAbout] = useState(false);
+  const wasActiveRef = useRef(active);
+  const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
 
   const loadApps = useCallback(async () => {
     setLoadingApps(true);
@@ -339,6 +346,8 @@ export function ProfilePage({
         setAppId((prev) =>
           list.some((a) => a.id === prev) ? prev : defaultId
         );
+      } else {
+        setAppId("");
       }
     } catch (err: unknown) {
       setError(formatApiError(err, "Failed to load apps"));
@@ -347,9 +356,70 @@ export function ProfilePage({
     }
   }, [client]);
 
+  const clearAppState = useCallback(() => {
+    setProfile(null);
+    setLeftOut([]);
+    setNotice(null);
+    setFiles([]);
+    setSystemPrompt("");
+    setToolsText("");
+    setAllowExternalLlm(false);
+    setDiscoveryEstimate(null);
+    setPurpose("");
+    setUsers("");
+    setLanguagesText("");
+    setOffTopic("refuse");
+    setNewSecretPhrase("");
+    setShowAddFact(false);
+    setNewFactQuestion("");
+    setNewFactAnswer("");
+    setNewFactRequired("");
+    setNewFactLanguage("");
+    setAddFactError(null);
+  }, []);
+
+  const refreshAppsQuietly = useCallback(async () => {
+    try {
+      const list = await client.listApps();
+      setApps(list);
+      if (list.length === 0) {
+        setAppId((prev) => {
+          if (prev) {
+            clearAppState();
+            setAppRemovedNote(
+              "The previously selected app is no longer in the list. Its unsaved drafts were cleared so they cannot be saved to another app."
+            );
+          }
+          return "";
+        });
+        return;
+      }
+      setAppId((prev) => {
+        if (!prev || list.some((a) => a.id === prev)) {
+          setAppRemovedNote(null);
+          return prev || list[0].id;
+        }
+        clearAppState();
+        setAppRemovedNote(
+          "The previously selected app is no longer in the list. Its unsaved drafts were cleared so they cannot be saved to another app."
+        );
+        return list[0].id;
+      });
+    } catch {
+      // Keep existing app list and edits intact if background refresh fails.
+    }
+  }, [client, clearAppState]);
+
   useEffect(() => {
     loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    if (active && !wasActiveRef.current) {
+      refreshAppsQuietly();
+    }
+    wasActiveRef.current = active;
+  }, [active, refreshAppsQuietly]);
 
   const hydrateAbout = useCallback((p: AppProfile) => {
     setPurpose(p.about.purpose ?? "");
@@ -692,6 +762,15 @@ export function ProfilePage({
         </label>
       </div>
 
+      {appRemovedNote && (
+        <div
+          className="state-box state-info small-note"
+          role="status"
+          data-testid="profile-app-removed-note"
+        >
+          {appRemovedNote}
+        </div>
+      )}
       {error && (
         <div className="state-box state-error" role="alert">
           {error}
@@ -999,6 +1078,11 @@ export function ProfilePage({
                   >
                     Add secret phrase
                   </button>
+                  {!savingAbout && !newSecretPhrase.trim() && (
+                    <span className="muted small-note">
+                      Type a phrase first.
+                    </span>
+                  )}
                 </div>
               </div>
               <form className="gen-form" onSubmit={handleSaveAbout}>
