@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
+Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
+Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
+Next agent must know: do not put `overflow-wrap: anywhere` or `word-break: break-word` on anything that holds a table: they are inherited. `.main table, .main button` resets the first.
+Requests to other agent (Antigravity): none. Pull before changing `index.css`, `RunsPage.tsx` or `RepoAnalysisPage.tsx`.
+How to run / test: `cd frontend && npm test && npm run build`.
+
 ## 2026-12-29 23:05, Antigravity, Overnight dashboard polish (PR #108, #114–#118)
 Done:
 - **PR #108 (`chore-plain-text-ui`)**: removed raw JSON across Run detail, Cases, Report, Gate, Comparison, and Apps (preserving nested templates, `null`, and non-text `model`); kept visited `Profile`, `Generate suite`, and `Repo analysis` tabs mounted in memory (no keys/secrets in browser storage) with quiet app-list refresh on return and full stale-state clearing when a selected app disappears; added plain reasons next to disabled buttons, fallback message for failed runs with no error, quick add buttons for `model`/`max_tokens`/`stream` on Simple apps, hidden pager when `total <= 20`, friendlier HTTP error formatting, and plain-English labels for PRs #109–#112 (`app_error`, `flaky_drop`, `small_check_worse`, `untested_check`, `on_app_error`, `on_flaky_drop`, `untested`).

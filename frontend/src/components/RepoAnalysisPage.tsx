@@ -40,7 +40,11 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
   const [error, setError] = useState<string | null>(null);
   const [retryAt, setRetryAt] = useState<string | null>(null);
   // Kept strictly in component state — never stored in localStorage or sessionStorage.
-  const [result, setResult] = useState<RepoAnalysisResponse | null>(null);
+  const [found, setResult] = useState<RepoAnalysisResponse | null>(null);
+  // The app that `found` was compared with. Its findings are saved into the
+  // chosen app, so they are shown only while that is the same one.
+  const [foundFor, setFoundFor] = useState("");
+  const result = found && foundFor === appId ? found : null;
   const wasActiveRef = useRef(active);
   const [appRemovedNote, setAppRemovedNote] = useState<string | null>(null);
 
@@ -146,6 +150,7 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
     try {
       const resp = await client.analyseRepository(appId, trimmedUrl);
       setResult(resp);
+      setFoundFor(appId);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 429 && err.retryAt) {
         setRetryAt(err.retryAt);
@@ -191,7 +196,10 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
               aria-label="App"
               value={appId}
               disabled={loadingApps || analyzing}
-              onChange={(e) => setAppId(e.target.value)}
+              onChange={(e) => {
+                setAppId(e.target.value);
+                setError(null);
+              }}
             >
               {apps.length === 0 ? (
                 <option value="">No apps yet</option>
@@ -272,6 +280,14 @@ export function RepoAnalysisPage({ client, active = true }: RepoAnalysisPageProp
               Try again after: <strong>{formatLocalTime(retryAt)}</strong>
             </div>
           )}
+        </div>
+      )}
+
+      {found && !result && (
+        <div className="state-box state-info" role="status">
+          The last results are for{" "}
+          <strong>{apps.find((a) => a.id === foundFor)?.name ?? "another app"}</strong>. Choose it
+          again to see them, or analyze for this app.
         </div>
       )}
 
