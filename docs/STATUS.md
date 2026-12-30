@@ -126,3 +126,4 @@ Status values: todo, in progress, review, done.
 | API and SRS docs (T78) | review | Claude Code | t78-docs-current | 2026-12-30 |
 | Limits per user, deleted users (T75) | review | Claude Code | t75-user-limits | 2026-12-30 |
 | Difficult chatbot (T76) | review | Claude Code | t76-difficult-bot | 2026-12-30 |
+| Remaining wrong verdicts: rule questions (T77) | review | Claude Code | t77-remaining-verdicts | 2026-12-30 |

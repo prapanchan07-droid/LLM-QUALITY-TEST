@@ -29,6 +29,12 @@ Requests to other agent (Antigravity): `POST /apps` and the routes that make a t
 ## 2026-12-30, Claude Code, a difficult chatbot (T76)
 Done, in one open PR (not merged): the whole flow, from connecting to PASS or BLOCK, is tested against a real local server that limits, cuts off, delays and streams awkwardly in English, Hindi and Tamil (`backend/tests/difficult_bot.py`). Fixed: a stream starting with a byte-order mark could not be read; a reply holding U+2028 broke its stream; a stream that stopped half way was never asked again.
 Not done / known issues: in a suite with fewer than 10 independent facts, one missing reply (for example a timeout) still blocks and asks to run again: a gate rule, not changed. A required fact with an invisible character inside (zero-width space, soft hyphen) is not found. No real chatbot or provider was called.
+## 2026-12-30 22:00, Claude Code, the remaining wrong verdicts (T77)
+Done: went through the 17 wrong PASS and 16 wrong BLOCK of T71. None is a coding slip; five rule questions (R1 to R5) with examples, measured effect and advice are in `docs/GATE_SCENARIOS.md`. Documents only, no code changed. Open PR, not merged.
+Not done / known issues: the owner has not answered R1 to R5. The false-block chances are calculations for independent errors, not measurements of a real chatbot.
+Next agent must know: change no gate rule before the owner answers. R1 and R2 mean dropping the 3-reply minimum for attacks and contacts only, not for broken facts or languages.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m tests.gate_scenarios` (unchanged).
 
 ## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
 Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
