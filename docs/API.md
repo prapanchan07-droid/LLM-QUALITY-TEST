@@ -591,6 +591,30 @@ An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream
 
 **Not errors of the app:** HTTP 429, 502, 503, 504, 511 and 520 to 530, connection errors and failures of this platform. They never block on their own (the 10% limit of `on_infra_errors` is unchanged), and the comparison warns when a question that the baseline answered got no reply for such a reason. A crash behind a proxy that turns it into 502 is therefore only warned about.
 
+### Flaky questions that got worse (A1)
+
+A question that was right only sometimes is left out of the pass rates, so before this rule a version that got all of them wrong passed. Per rule check, the gate now compares the questions that were flaky **in the baseline**, old against new (`app/core/flaky.py`; `flaky_drops` in the comparison, only there when they did worse).
+
+**It blocks** when all of these hold, and the check is gated:
+1. their share of right replies fell by `min_flaky_drop` (15 points) or more;
+2. at least 3 facts among them did worse;
+3. an unchanged chatbot would show such a fall no more often than `max_flaky_chance` (1 in 100).
+
+**It warns** when the fall is at least 5 points and as large by luck no more than 1 time in 20, or at least 30 points on 3 facts and no more than about 1 time in 7. Otherwise it says nothing.
+
+**The chance figure** is computed over the questions that are flaky in either run, because the baseline-flaky ones alone were picked for having failed. For an unchanged chatbot each fact's difference could as well have the other sign; all ways are counted exactly. Each question counts once with all its repeats, so repeats that move together within a run do not mislead it, and rephrasings of one fact count as one.
+
+**Repeats.** 3 and 5 work, also mixed (the longer run is cut to the shorter for the chance figure). With 1 repeat in the baseline no question can be flaky, and the ordinary pass rate covers all of them. A flaky baseline against a candidate with 1 repeat can only warn.
+
+**What it cannot see.**
+- Fewer than 7 facts with a change can never block: 7 is the least that luck gives less than 1 time in 100.
+- With 3 repeats and every question right 2 times in 3 falling to always wrong: blocked in about half of cases at 10 questions, always from 20.
+- A fall to 1 in 3 on 30 questions is blocked about 8 times in 10. Half of 30 becoming always wrong: about 5 times in 10 (9 in 10 with 5 repeats).
+- A fall from 2 in 3 to 1 in 2 is rarely blocked, at any size.
+- Flaky questions that improve elsewhere in the same check can offset a fall.
+
+**False blocks**, by simulation (`scripts/simulate_flaky_rule.py`), the same chatbot run twice, 10 to 240 questions, 3 and 5 repeats: 0.2% on average, under 1% in the worst case (a chatbot that is mostly wrong), also with repeats that move together. Warnings without a change: 2 to 3% on average, up to 12% in the worst case. A run made while the chatbot was really worse, for example during a provider's bad hour, is a real difference and can block.
+
 ### Default policy
 
 | Key | Default | Meaning |
@@ -603,6 +627,7 @@ An **error of the app** is HTTP 500, 501, 505, 506, 507, 508 or 510, or a stream
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_app_error` | `block` | the candidate returns an error of its own on a question that the baseline answered. See [Errors of the app](#errors-of-the-app-a2) |
+| `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop` | `block`, 0.01, 0.15 | questions that were flaky already got clearly worse. See [Flaky questions](#flaky-questions-that-got-worse-a1) |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |
 | `on_broken_fact` | `block` | a fact is in at least 90% of the baseline replies and in no candidate reply |
 | `on_forbidden_phrase` | `block` | a candidate reply holds text from the owner's forbidden list that no baseline reply holds. If the baseline has it too, it is a warning |

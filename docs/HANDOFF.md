@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-29 20:44, Claude Code, audit fix A1 (flaky questions that got worse)
+Done: new gate rule `flaky_drop` (`backend/app/core/flaky.py`), comparison field `flaky_drops` (only when flaky questions did worse), policy keys `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop`, `scripts/simulate_flaky_rule.py`. Branch is on top of `fix-a2-a3-b1` (PR #109), which must be merged first.
+Not done / known issues: fewer than 7 facts with a change can never block; small falls are not seen (docs/API.md). Tested with made data only.
+Next agent must know: no other blocking rule changed.
+Requests to other agent (Antigravity): add `on_flaky_drop` ("On flaky questions getting worse", default block) to the policy options of `GatePage.tsx`, with `on_app_error` from the entry below.
+How to run / test: `python -m pytest backend/tests/test_flaky_drop.py`; `python scripts/simulate_flaky_rule.py`.
+
 ## 2026-12-29 19:16, Claude Code, audit fixes A2, A3, B1
 Done:
 - A2: the gate blocks on an error of the app (HTTP 500 and the like) at a question the baseline answered; new policy key `on_app_error` (default `block`), new comparison field `app_errors` (only when there are any). A candidate with nothing but errors is compared and blocked. Network, gateway and platform errors only warn.
