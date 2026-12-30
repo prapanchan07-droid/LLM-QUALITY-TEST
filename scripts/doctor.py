@@ -75,7 +75,7 @@ def check_database() -> list[Check]:
     try:
         pool = db.open_pool()
         if pool is None:
-            return [("FAIL", "database not checked: DATABASE_URL is empty")]
+            return [("FAIL", "database not checked: DATABASE_URL is empty, or cannot be read (see above)")]
         query(0)
         checks = [("OK", "database answers")]
         with ThreadPoolExecutor(pool.max_size) as threads:

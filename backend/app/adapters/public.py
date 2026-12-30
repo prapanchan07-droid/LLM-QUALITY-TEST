@@ -15,9 +15,11 @@ from urllib.parse import urlsplit
 
 import httpx
 
-# Public by their number, but not places to send to. 168.63.129.16 is Azure's own.
+# Public by their number, but not places to send to. 168.63.129.16 is Azure's own,
+# fec0::/10 the old way to number a private network, 3fff::/20 for documentation.
 ALSO_BLOCKED = tuple(map(ipaddress.ip_network, (
-    "192.0.0.0/24", "192.88.99.0/24", "168.63.129.16/32", "2001::/32", "2002::/16")))
+    "192.0.0.0/24", "192.88.99.0/24", "168.63.129.16/32", "2001::/32", "2002::/16",
+    "fec0::/10", "3fff::/20")))
 REFUSED = "the address must be https and lead to a public server"
 
 
