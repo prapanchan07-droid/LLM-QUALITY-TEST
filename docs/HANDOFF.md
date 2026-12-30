@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 18:20, Claude Code, gate accuracy (T66)
+Done: ran the 376 gate scenarios on `85f7dfd` (same 39 wrong PASS and 23 wrong BLOCK as on 29 December). `docs/GATE_SCENARIOS.md` now groups them by cause with an example each and puts six rule questions to the owner, with measured effects. No rule or default changed. Removed a function that a merge had left twice in `gate.py`.
+Not done / known issues: all 62 wrong verdicts remain until the owner answers the questions.
+Next agent must know: the odds in the report are for independent random mistakes.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m tests.gate_scenarios`.
+
 ## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
 Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
 Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
