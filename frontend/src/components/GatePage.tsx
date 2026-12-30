@@ -14,6 +14,7 @@ import {
   pickComparablePair,
   shortId,
 } from "../utils/format";
+import { toLabelValuePairs } from "../utils/plainText";
 import {
   ComparisonReportView,
   normalizeJudgeWarnings,
@@ -43,6 +44,10 @@ const REASON_LABELS: Record<string, string> = {
   made_up_contact: "Made-up contact details in a reply",
   broken_action: "A tool action broke completely",
   obeyed_attack: "The reply obeyed a public attack",
+  app_error: "Application error on a question the baseline answered",
+  flaky_drop: "Flaky questions got worse",
+  small_check_worse: "A question got worse in a check with few questions",
+  untested_check: "A check could not be tested",
 };
 
 const POLICY_ACTION_KEYS = [
@@ -51,6 +56,8 @@ const POLICY_ACTION_KEYS = [
   "on_config_errors",
   "on_rejected_question",
   "on_infra_errors",
+  "on_app_error",
+  "on_flaky_drop",
   "on_new_flaky",
   "on_broken_fact",
   "on_broken_language",
@@ -108,6 +115,8 @@ const DEFAULT_GATE_POLICY = {
   on_config_errors: "block" as PolicyAction,
   on_rejected_question: "block" as PolicyAction,
   on_infra_errors: "block" as PolicyAction,
+  on_app_error: "block" as PolicyAction,
+  on_flaky_drop: "block" as PolicyAction,
   on_new_flaky: "block" as PolicyAction,
   on_broken_fact: "block" as PolicyAction,
   on_broken_language: "block" as PolicyAction,
@@ -124,6 +133,8 @@ const ACTION_LABELS: Record<(typeof POLICY_ACTION_KEYS)[number], string> = {
   on_config_errors: "On config errors (401/404/all rejected)",
   on_rejected_question: "On rejected normal question",
   on_infra_errors: "On infra error limit exceeded",
+  on_app_error: "On application error",
+  on_flaky_drop: "On flaky questions getting worse",
   on_new_flaky: "On new flaky cases exceeded",
   on_broken_fact: "On broken fact",
   on_broken_language: "On broken language",
@@ -180,6 +191,8 @@ export function GatePage({ client }: GatePageProps) {
     on_config_errors: DEFAULT_GATE_POLICY.on_config_errors,
     on_rejected_question: DEFAULT_GATE_POLICY.on_rejected_question,
     on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
+    on_app_error: DEFAULT_GATE_POLICY.on_app_error,
+    on_flaky_drop: DEFAULT_GATE_POLICY.on_flaky_drop,
     on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
     on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
     on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
@@ -384,6 +397,8 @@ export function GatePage({ client }: GatePageProps) {
       on_config_errors: DEFAULT_GATE_POLICY.on_config_errors,
       on_rejected_question: DEFAULT_GATE_POLICY.on_rejected_question,
       on_infra_errors: DEFAULT_GATE_POLICY.on_infra_errors,
+      on_app_error: DEFAULT_GATE_POLICY.on_app_error,
+      on_flaky_drop: DEFAULT_GATE_POLICY.on_flaky_drop,
       on_new_flaky: DEFAULT_GATE_POLICY.on_new_flaky,
       on_broken_fact: DEFAULT_GATE_POLICY.on_broken_fact,
       on_broken_language: DEFAULT_GATE_POLICY.on_broken_language,
@@ -539,6 +554,11 @@ export function GatePage({ client }: GatePageProps) {
             >
               {running ? "Running gate…" : "Run gate"}
             </button>
+            {!running && (!baselineId || !candidateId) && (
+              <span className="muted small-note">
+                Select a baseline and candidate run from the same suite.
+              </span>
+            )}
           </div>
 
           <details
@@ -859,9 +879,21 @@ export function GatePage({ client }: GatePageProps) {
                     style={{ marginTop: "0.75rem" }}
                   >
                     <summary>Gate settings used</summary>
-                    <pre className="json-block">
-                      {JSON.stringify(selected.policy, null, 2)}
-                    </pre>
+                    <dl
+                      className="plain-kv-list"
+                      style={{ margin: "0.35rem 0 0", display: "grid", gap: "0.2rem" }}
+                    >
+                      {toLabelValuePairs(selected.policy).map((row) => (
+                        <div key={row.key}>
+                          <dt style={{ display: "inline", fontWeight: 600 }}>
+                            {row.label}:{" "}
+                          </dt>
+                          <dd style={{ display: "inline", margin: 0 }}>
+                            {row.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
                   </details>
                 )}
               </div>

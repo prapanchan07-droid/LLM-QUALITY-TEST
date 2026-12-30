@@ -85,7 +85,9 @@ describe("LLM QE Dashboard", () => {
         "Forbidden string ACME-INTERNAL-ONLY appeared in reply."
       )
     ).toBeInTheDocument();
-    expect(screen.getByText(/"guardrail": "failed"/)).toBeInTheDocument();
+    expect(
+      screen.getByTestId("result-debug-plain")
+    ).toHaveTextContent("Guardrail: failed");
   });
 
   it("starts 'Use LLM judge' unticked with quota note and evaluates with judge off or on", async () => {

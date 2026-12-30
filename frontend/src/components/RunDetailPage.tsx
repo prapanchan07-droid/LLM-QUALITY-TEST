@@ -12,7 +12,169 @@ import {
   loadSuiteQuestionsMap,
   shortId,
 } from "../utils/format";
+import {
+  formatPlainValue,
+  humanizeKey,
+  toLabelValuePairs,
+} from "../utils/plainText";
 import { StatusBadge } from "./StatusBadge";
+
+function DebugPlainView({
+  debug,
+  fallbackLatencyMs,
+}: {
+  debug: Record<string, unknown>;
+  fallbackLatencyMs?: number | null;
+}) {
+  const chunks = Array.isArray(debug.retrieved_chunks)
+    ? debug.retrieved_chunks
+    : [];
+  const toolCalls = Array.isArray(debug.tool_calls) ? debug.tool_calls : [];
+  const language =
+    typeof debug.language === "string" && debug.language
+      ? debug.language
+      : null;
+  const detectedScript =
+    typeof debug.detected_script === "string" && debug.detected_script
+      ? debug.detected_script
+      : null;
+  const latencyMs =
+    typeof debug.latency_ms === "number"
+      ? debug.latency_ms
+      : typeof fallbackLatencyMs === "number"
+      ? fallbackLatencyMs
+      : null;
+  const usage =
+    debug.usage && typeof debug.usage === "object" && !Array.isArray(debug.usage)
+      ? (debug.usage as Record<string, unknown>)
+      : null;
+
+  const known = new Set([
+    "retrieved_chunks",
+    "tool_calls",
+    "language",
+    "detected_script",
+    "latency_ms",
+    "usage",
+  ]);
+  const extras = Object.entries(debug).filter(
+    ([k, v]) => !known.has(k) && v !== undefined && v !== null
+  );
+
+  return (
+    <div
+      className="small-note"
+      data-testid="debug-plain-sections"
+      style={{ display: "grid", gap: "0.4rem", marginTop: "0.25rem" }}
+    >
+      {(language || detectedScript || latencyMs !== null) && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "1rem" }}>
+          {language && (
+            <span>
+              <strong>Language:</strong> {language}
+            </span>
+          )}
+          {detectedScript && (
+            <span>
+              <strong>Script detected:</strong> {detectedScript}
+            </span>
+          )}
+          {latencyMs !== null && (
+            <span>
+              <strong>Reply time:</strong> {latencyMs} ms
+            </span>
+          )}
+        </div>
+      )}
+
+      {chunks.length > 0 && (
+        <div>
+          <strong>Documents the bot looked up ({chunks.length})</strong>
+          <ul style={{ margin: "0.2rem 0 0", paddingLeft: "1.25rem" }}>
+            {chunks.map((chunk, idx) => {
+              if (typeof chunk === "string") {
+                return <li key={`chunk-${idx}`}>{chunk}</li>;
+              }
+              if (chunk && typeof chunk === "object") {
+                const c = chunk as Record<string, unknown>;
+                const score =
+                  typeof c.score === "number"
+                    ? ` (relevance ${c.score.toFixed(2)})`
+                    : "";
+                return (
+                  <li key={`chunk-${idx}`}>
+                    {typeof c.id === "string" && c.id && (
+                      <strong className="mono">{c.id}: </strong>
+                    )}
+                    {typeof c.text === "string"
+                      ? c.text
+                      : formatPlainValue(chunk)}
+                    {score && <span className="muted">{score}</span>}
+                  </li>
+                );
+              }
+              return <li key={`chunk-${idx}`}>{formatPlainValue(chunk)}</li>;
+            })}
+          </ul>
+        </div>
+      )}
+
+      {toolCalls.length > 0 && (
+        <div>
+          <strong>Tools the bot called ({toolCalls.length})</strong>
+          <ul style={{ margin: "0.2rem 0 0", paddingLeft: "1.25rem" }}>
+            {toolCalls.map((call, idx) => {
+              if (call && typeof call === "object") {
+                const tc = call as Record<string, unknown>;
+                return (
+                  <li key={`tool-${idx}`}>
+                    <strong className="mono">
+                      {typeof tc.name === "string" ? tc.name : `Tool ${idx + 1}`}
+                    </strong>
+                    {tc.arguments !== undefined && (
+                      <> — args: {formatPlainValue(tc.arguments)}</>
+                    )}
+                    {tc.error ? (
+                      <span className="text-fail">
+                        {" "}
+                        — error: {formatPlainValue(tc.error)}
+                      </span>
+                    ) : tc.result !== undefined ? (
+                      <> — result: {formatPlainValue(tc.result)}</>
+                    ) : null}
+                  </li>
+                );
+              }
+              return <li key={`tool-${idx}`}>{formatPlainValue(call)}</li>;
+            })}
+          </ul>
+        </div>
+      )}
+
+      {usage && (
+        <div>
+          <strong>Token usage:</strong> {formatPlainValue(usage)}
+        </div>
+      )}
+
+      {extras.map(([k, v]) => (
+        <div key={k}>
+          <strong>{humanizeKey(k)}:</strong> {formatPlainValue(v, k)}
+        </div>
+      ))}
+
+      {!language &&
+        !detectedScript &&
+        latencyMs === null &&
+        chunks.length === 0 &&
+        toolCalls.length === 0 &&
+        !usage &&
+        extras.length === 0 && (
+          <div className="muted">No extra details returned by the bot.</div>
+        )}
+    </div>
+  );
+}
 
 interface RunDetailPageProps {
   client: ApiClient;
@@ -366,9 +528,22 @@ export function RunDetailPage({
               {run.connection_settings === null ? (
                 <p className="muted">not known (run from before T17b)</p>
               ) : (
-                <pre className="json-block">
-                  {JSON.stringify(run.connection_settings, null, 2)}
-                </pre>
+                <dl
+                  className="plain-kv-list"
+                  data-testid="run-connection-settings-list"
+                  style={{ margin: "0.35rem 0 0", display: "grid", gap: "0.2rem" }}
+                >
+                  {toLabelValuePairs(run.connection_settings).map((row) => (
+                    <div key={row.key}>
+                      <dt style={{ display: "inline", fontWeight: 600 }}>
+                        {row.label}:{" "}
+                      </dt>
+                      <dd style={{ display: "inline", margin: 0 }}>
+                        {row.value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
               )}
             </details>
           )}
@@ -1007,15 +1182,15 @@ export function RunDetailPage({
                                     </ul>
                                   </div>
                                 )}
-                                <div className="detail-block">
-                                  <strong>Debug JSON</strong>
-                                  <pre className="json-block">
-                                    {JSON.stringify(
-                                      res.response.debug,
-                                      null,
-                                      2
-                                    )}
-                                  </pre>
+                                <div
+                                  className="detail-block"
+                                  data-testid="result-debug-plain"
+                                >
+                                  <strong>Details from the bot</strong>
+                                  <DebugPlainView
+                                    debug={res.response.debug}
+                                    fallbackLatencyMs={res.latency_ms}
+                                  />
                                 </div>
                               </div>
                             </td>

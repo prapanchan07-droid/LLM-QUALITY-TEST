@@ -158,7 +158,7 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
     );
   });
 
-  it("renders Expected in plain words with collapsed must-not-mention and Show raw toggle", async () => {
+  it("renders Expected in plain words with collapsed must-not-mention and no raw JSON toggle", async () => {
     const user = userEvent.setup();
     const base = createMockApiClient();
     vi.spyOn(base, "listSuiteCases").mockResolvedValue({
@@ -197,11 +197,8 @@ describe("Dropdowns, Cases viewer, and 503 errors", () => {
     expect(row).toHaveTextContent("Must not mention (2)");
     expect(row.querySelector("details")).not.toHaveAttribute("open");
     expect(row).not.toHaveTextContent('"must_contain"');
-
-    await user.click(screen.getByRole("button", { name: "Show raw" }));
-    expect(row).toHaveTextContent('"must_contain"');
     expect(
-      screen.getByRole("button", { name: "Hide raw" })
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "Show raw" })
+    ).not.toBeInTheDocument();
   });
 });

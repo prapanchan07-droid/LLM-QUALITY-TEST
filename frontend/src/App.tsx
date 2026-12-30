@@ -67,6 +67,19 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
   const [checkingMe, setCheckingMe] = useState(!usingMock);
   const [refreshTick, setRefreshTick] = useState(0);
   const [view, setView] = useState<View>({ name: "runs" });
+  const [visitedTabs, setVisitedTabs] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (
+      view.name === "profile" ||
+      view.name === "generate" ||
+      view.name === "repo"
+    ) {
+      setVisitedTabs((prev) =>
+        prev.includes(view.name) ? prev : [...prev, view.name]
+      );
+    }
+  }, [view.name]);
 
   // Track Supabase session and keep the access token refreshed (sessionStorage only).
   useEffect(() => {
@@ -179,6 +192,7 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
     setMe(null);
     setAuthReason("You have been signed out.");
     setNeedsPasswordSetup(false);
+    setVisitedTabs([]);
     setView({ name: "runs" });
     setRefreshTick((t) => t + 1);
   }
@@ -358,21 +372,35 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
             {view.name === "gate" && (
               <GatePage key={`gate-${refreshTick}`} client={apiClient} />
             )}
-            {view.name === "profile" && (
-              <ProfilePage
-                key={`profile-${refreshTick}`}
-                client={apiClient}
-                operator={operator}
-                onGoToGenerate={() => setView({ name: "generate" })}
-              />
+            {(view.name === "profile" || visitedTabs.includes("profile")) && (
+              <div
+                hidden={view.name !== "profile"}
+                style={{ display: view.name === "profile" ? undefined : "none" }}
+              >
+                <ProfilePage
+                  key={`profile-${refreshTick}`}
+                  client={apiClient}
+                  operator={operator}
+                  active={view.name === "profile"}
+                  onGoToGenerate={() => setView({ name: "generate" })}
+                />
+              </div>
             )}
-            {view.name === "generate" && (
-              <GenerateSuitePage
-                key={`generate-${refreshTick}`}
-                client={apiClient}
-                mockMode={usingMock}
-                operator={operator}
-              />
+            {(view.name === "generate" || visitedTabs.includes("generate")) && (
+              <div
+                hidden={view.name !== "generate"}
+                style={{
+                  display: view.name === "generate" ? undefined : "none",
+                }}
+              >
+                <GenerateSuitePage
+                  key={`generate-${refreshTick}`}
+                  client={apiClient}
+                  mockMode={usingMock}
+                  operator={operator}
+                  active={view.name === "generate"}
+                />
+              </div>
             )}
             {view.name === "cases" && (
               <CasesPage key={`cases-${refreshTick}`} client={apiClient} />
@@ -384,12 +412,19 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
                 operator={operator}
               />
             )}
-            {view.name === "repo" && operator && (
-              <RepoAnalysisPage
-                key={`repo-${refreshTick}`}
-                client={apiClient}
-              />
-            )}
+            {operator &&
+              (view.name === "repo" || visitedTabs.includes("repo")) && (
+                <div
+                  hidden={view.name !== "repo"}
+                  style={{ display: view.name === "repo" ? undefined : "none" }}
+                >
+                  <RepoAnalysisPage
+                    key={`repo-${refreshTick}`}
+                    client={apiClient}
+                    active={view.name === "repo"}
+                  />
+                </div>
+              )}
           </>
         )}
       </main>

@@ -136,6 +136,33 @@ export function formatApiError(err: unknown, fallback: string): string {
     if (err.status === 503 && lower.includes("database unavailable")) {
       return "The database is temporarily unavailable. Please wait a moment and retry.";
     }
+    if (err.status === 403 && !err.message) {
+      return "You do not have permission to perform this action.";
+    }
+    if (err.status === 404 && !err.message) {
+      return "The requested item was not found.";
+    }
+    if (err.status === 429 && !err.message) {
+      return "Too many requests right now. Please wait a moment and try again.";
+    }
+    if (err.status >= 500 && !err.message) {
+      return "The server hit an unexpected error. Please try again shortly.";
+    }
+    if (
+      err.message &&
+      !/^HTTP \d{3}/.test(err.message)
+    ) {
+      return err.message;
+    }
+    if (err.status === 502 || err.status === 503 || err.status === 504) {
+      return `The server is temporarily unavailable (${err.message}). Please wait a moment and retry.`;
+    }
+    if (err.status === 429) {
+      return `Too many requests right now (${err.message}). Please wait a moment and try again.`;
+    }
+    if (err.status >= 500) {
+      return `The server hit an unexpected error (${err.message}). Please try again shortly.`;
+    }
   }
   if (err instanceof Error) return err.message;
   return fallback;

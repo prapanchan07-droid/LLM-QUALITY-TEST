@@ -339,6 +339,15 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
           >
             {starting ? "Starting…" : "Start run"}
           </button>
+          {!starting && (!selectedVersionId || !selectedSuiteId) && (
+            <span className="muted small-note">
+              {!selectedVersionId && !selectedSuiteId
+                ? "Create a version and make a suite first."
+                : !selectedVersionId
+                ? "Create a version first."
+                : "Make a suite first."}
+            </span>
+          )}
         </div>
       )}
 
@@ -514,12 +523,12 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                           </span>
                         )}
                       </div>
-                      {run.status === "failed" && run.error && (
+                      {run.status === "failed" && (
                         <div
                           className="text-error small-note"
                           data-testid={`run-error-${run.id}`}
                         >
-                          {run.error}
+                          {run.error || "No error message recorded."}
                         </div>
                       )}
                     </td>
