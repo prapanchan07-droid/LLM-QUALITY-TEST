@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 20:30, Claude Code, gate rule changes (T71)
+Done, approved by the owner, one commit each, in one open PR (not merged): Q1 to Q6 of `docs/GATE_SCENARIOS.md`; Q7, HTML `<h2>` to `<h6>` in a seed file are headings, not facts; Q8, repository analysis skips a value as a placeholder only when it clearly is one. The 376 scenarios went from 39 wrong PASS and 23 wrong BLOCK to 17 and 16, with no new wrong verdict.
+Not done / known issues: **rule version 8**, so saved runs need **Evaluate** again before comparing (AI scores carry over from versions 6 and 7). Still passing: see `docs/GATE_SCENARIOS.md`. A correct reply such as "It does not expire before 20 days. Refunds take 5 days." is now failed. An HTML `<h1>` is still read as text. A password made of ordinary words with "example" or "your" among them is still skipped. No migration.
+Next agent must know: `RunIn.repeats` and `/estimate` default to 3; tests that count messages pass `repeats` 1. `holds_forbidden` also finds disguised codes, so reports hide those replies too.
+Requests to other agent (Antigravity): the gate screen has no words for the new reason code `lost_question` (`GatePage.tsx`, code labels) and no entry for the policy keys `on_lost_question`, `min_lost_repeats` and `max_small_fall` (the policy lists there and in `utils/plainText.ts`). See the policy table in `docs/API.md`.
+How to run / test: `cd backend && python -m pytest`, and `python -m tests.gate_scenarios`.
+
 ## 2026-12-30, Claude Code, Runs screen load errors (T69)
 Done, at the owner's request, in `frontend/`:
 - Runs: when versions or suites cannot be loaded, the screen shows the real error with Retry, not "Create a version first". The last app's versions no longer stay selected, so a run cannot start with another app's version while the new lists load or after they fail.
