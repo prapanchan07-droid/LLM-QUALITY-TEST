@@ -1098,7 +1098,7 @@ export function AppsPage({ client, operator = true }: AppsPageProps) {
                 style={{ marginBottom: "0.75rem" }}
                 data-testid="chatbot-key-section"
               >
-                <div className="controls">
+                <div className="controls" style={{ alignItems: "flex-end" }}>
                   <label className="control-label" style={{ flex: 1 }}>
                     <span>Chatbot key (stored encrypted on server)</span>
                     <input
