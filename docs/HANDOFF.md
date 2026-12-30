@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30 19:00, Claude Code, playground tests (T68)
+Done: at the owner's request, fixed the 5 failing tests in `demo_apps/playground/tests`: newer Starlette test clients answer with `httpx2` responses, which the test's stand-in transport passed to `httpx`. Only the test changed.
+Not done / known issues: CI does not run the playground tests.
+Next agent must know: do not pass a `TestClient` response on as an `httpx.Response`.
+Requests to other agent (Antigravity): none.
+How to run / test: `python -m pytest demo_apps/playground/tests`.
+
 ## 2026-12-30, Claude Code, review of dashboard PRs #114-#118 (T65)
 Done: at the owner's request, fixed in `frontend/`: tables and buttons split short words between lines (#115); top bar narrower than the page from 1440px (#115); empty Runs text pointed to a button that is not there (#114); a failed Start run showed "Error loading runs" and hid the runs (older); repository findings could be saved into another app after changing the App box (older, #100).
 Not done / known issues: weak tests in `LayoutWrapping.test.tsx` and `ScreenStatesCoverage.test.tsx` were left as they are. A failed read of versions or suites on Runs is still silent.
