@@ -91,6 +91,36 @@ def test_what_is_not_a_secret(path, line):
     assert report({path: line})["secrets"] == []
 
 
+# Made up, and put together here so that no line of this file looks like a key.
+@pytest.mark.parametrize("value", [
+    "sk-proj-" + "X" * 24, "gsk_" + "x" * 30, "hf_" + "x" * 34, "AKIA" + "X" * 16,
+    "AKIA" + "IOSFODNN7" + "EXAMPLE", "ghp_" + "yourtokenhere" + "0" * 23,
+    "sk-ant-api03-" + "your-key-goes-here-1234567890", "sk-proj-" + "REPLACE_WITH_YOUR_KEY_1234",
+    "your-api-key-12345", "Change_me_2024", "exampletoken123", "<paste-your-key>", "${OPENAI_API_KEY}",
+    "$DB_PASSWORD", "$testKey", "$env:QE_ADMIN_KEY", "{{ api_key }}", "sk-proj-...abcd1234",
+])
+def test_a_clear_placeholder_is_not_a_secret(value):
+    assert report({"a.py": f"API_KEY = \"{value}\""})["secrets"] == []
+
+
+@pytest.mark.parametrize("value", [
+    "sk-proj-" + "Ab3dEfyourG8hJk2LmN4pQr7Stu",
+    "gsk_" + "9fQxxxx2LmPz7Ab3Kd8Wn5Rt1Yc",
+    "ghp_" + "Zq8example4Kd93hfLs02mNbVc7Xa1Ty6Uw",
+    "AKIA" + "QXXXX7B2M9KD4PLW",
+    "Tq7" + "your" + "Lm29Zx",
+    "$Tr0ub4" + "dor9",
+    "k9{" + "Qm2#vT7",
+])
+def test_a_key_that_holds_such_a_word_is_still_a_secret(value):
+    found = report({"a.py": f"API_KEY = \"{value}\""})
+    assert len(found["secrets"]) == 1
+    printed = value in text_of(found)
+    assert not printed
+    hidden = value not in mask(f"see {value} here", {s.value for s in find_secrets({"a.py": f"API_KEY = '{value}'"})})
+    assert hidden
+
+
 def test_a_committed_env_file_is_reported_and_an_example_is_not():
     found = report({".env": "PORT=8000\n", ".env.example": "PORT=8000\n", "config/prod.env": "DEBUG=0\n"})
     assert [(s["kind"], s["file"]) for s in found["secrets"]] == [

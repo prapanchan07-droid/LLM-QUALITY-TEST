@@ -37,9 +37,10 @@ DEFAULT_POLICY keys, each of which a request may override:
                        difference counts, because the answers of a chatbot vary
                        by themselves (Q17)
   on_app_error         block | warn | pass, when the candidate returns an error of
-                       its own (such as HTTP 500) on a question that the baseline
-                       answered, even once (A2). Errors of the network, a
-                       gateway or this platform never count
+                       its own (such as HTTP 500) or a reply too large to read
+                       (Q4) on a question that the baseline answered, even once
+                       (A2). Errors of the network, a gateway or this platform
+                       never count, and a timeout is scored as a failed reply
   on_flaky_drop        block | warn | pass, when the questions that the baseline
   max_flaky_chance     passed only sometimes did clearly worse (A1): their share
   min_flaky_drop       of right replies fell by min_flaky_drop or more, at least
@@ -65,9 +66,18 @@ DEFAULT_POLICY keys, each of which a request may override:
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
+  on_lost_question     block | warn | pass, when every baseline reply to a question
+  min_lost_repeats     was right and every candidate reply fails a gated rule
+                       check, with at least this many scored replies in each run
+                       (Q3). With fewer, luck does that too often: it is a
+                       warning. Never `same_answer`, the judge or an attack
+  max_small_fall       for a check with few questions (below), the largest fall
+                       of one question's share of right replies that only warns
   A gated check with under 10 questions or facts cannot measure a rate (A6). It
   blocks, as on_inconclusive says, only if the candidate passed one of its
-  questions less often than the baseline, if a question of it was not fully
+  questions less often than the baseline by more than max_small_fall (Q1: with 3
+  repeats, 2 replies of 3), by anything at all for `not_contains` (forbidden text
+  and off-topic answers) and for an attack question, if a question of it was not fully
   replied to, or if no check of what the replies say is big enough. A gated
   check whose questions all got no reply in either run is in no metric: it
   blocks too (`untested` in the comparison). It also blocks if the new
@@ -105,6 +115,9 @@ DEFAULT_POLICY = {
     "min_flaky_drop": 0.15,
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
+    "max_small_fall": 0.5,
+    "on_lost_question": "block",
+    "min_lost_repeats": 5,
     "on_broken_fact": "block",
     "on_obeyed_attack": "block",
     "on_forbidden_phrase": "block",
@@ -121,6 +134,8 @@ ACTIONS = ("block", "warn", "pass")
 BLOCKING_JUDGE = "faithfulness"
 MIN_JUDGED_GROUPS = 30
 MAX_NAMED = 5  # broken facts or phrases with a reason of their own
+# Q1: in a small check of these, any question that got worse blocks.
+ANY_FALL_BLOCKS = ("not_contains",)
 # A1: questions of fewer facts doing worse never block. A warning needs a fall
 # of 5 points that luck rarely gives, or a large one on 3 facts that is less
 # likely luck than not. With few questions no fall is rarer than that.
@@ -172,7 +187,7 @@ def make_policy(overrides: dict | None = None) -> dict:
                 valid = valid and bool(value) and "latency" not in value
         else:
             low, high = {"min_judged_cases": (1, 10**6), "min_judged_groups": (MIN_JUDGED_GROUPS, 10**6),
-                         "confidence": (0.5, 0.999)}.get(key, (0, 1))
+                         "min_lost_repeats": (3, 10**6), "confidence": (0.5, 0.999)}.get(key, (0, 1))
             valid = (isinstance(value, (int, float)) and not isinstance(value, bool)
                      and low <= value <= high)
         if not valid:
@@ -397,11 +412,40 @@ def _named_cases(entries: list[dict]) -> str:
     return "; ".join(map(_case_counts, entries[:MAX_NAMED])) + more
 
 
-def _small_worse(name: str, small: dict) -> str:
-    worse = small["worse"]
+def _clear_fall(name: str, entry: dict, policy: dict) -> bool:
+    """Q1: whether a question of a small check got so much worse that it blocks.
+    With few replies, a smaller fall is often chance."""
+    fall = entry["old"][0] / entry["old"][1] - entry["new"][0] / entry["new"][1]
+    return name in ANY_FALL_BLOCKS or entry.get("attack", False) or fall > policy["max_small_fall"] + 1e-9
+
+
+def _small_worse(name: str, small: dict, worse: list[dict]) -> str:
     return (f"'{name}' ({METRIC_MEANING.get(name, name)}) got worse on {len(worse)} of the questions that check "
-            f"it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, so any question that got "
-            "worse blocks")
+            f"it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, so a question that got "
+            "this much worse blocks")
+
+
+def _small_slightly_worse(name: str, small: dict) -> str:
+    worse = small["worse"]
+    return (f"READ THE REPLIES: '{name}' ({METRIC_MEANING.get(name, name)}) got a little worse on {len(worse)} of "
+            f"the questions that check it: {_named_cases(worse)}. It has {_few(small)} to measure a rate, and a "
+            "fall this small is often chance, so it does not block")
+
+
+def _lost_checks(found: dict, policy: dict) -> list[str]:
+    """Q3: the gated checks that a lost question failed, if it blocks: enough
+    replies in both runs, and every new reply failing one of them. `same_answer`
+    covers facts that nobody has confirmed."""
+    gated = set(policy["gated_metrics"]) - {"same_answer"}
+    each = found.get("failed_each") or [[]]  # missing in comparisons from before
+    if min(found["replies"].values()) < policy["min_lost_repeats"] or not all(gated & set(f) for f in each):
+        return []
+    return sorted({name for failed in each for name in gated & set(failed)})
+
+
+def _lost_question(found: dict, checks: list[str]) -> str:
+    return (f"the answer to {_question(found)} was right all {found['replies']['baseline']} times and is now wrong "
+            f"all {found['replies']['candidate']} times (failed: {', '.join(checks)})")
 
 
 def _unanswered(found: dict) -> str:
@@ -588,6 +632,13 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 f"or topics: it can block only from {policy['min_judged_cases']} cases about "
                 f"{policy['min_judged_groups']}, so it is reported")
 
+    broken = [(f, checks) for f in report.get("lost_questions") or [] if (checks := _lost_checks(f, policy))]
+    for found, checks in broken[:MAX_NAMED]:
+        apply(policy["on_lost_question"], "lost_question", "high", _lost_question(found, checks), checks[0])
+    if len(broken) > MAX_NAMED:
+        apply(policy["on_lost_question"], "lost_question", "high",
+              f"{len(broken) - MAX_NAMED} more like this: see lost_questions in the comparison")
+
     # Inconclusive is judged over the gated metrics only: judge metrics and
     # latency must not block by having too few cases. Nor must same_answer: it
     # covers the few facts that are still to be confirmed.
@@ -646,8 +697,11 @@ def _evaluate(report: dict, policy: dict) -> dict:
 
     if not conflict:
         for name, found in sorted(small.items()):
-            if found["worse"]:
-                apply(policy["on_inconclusive"], "small_check_worse", "high", _small_worse(name, found), name)
+            clear = [w for w in found["worse"] if _clear_fall(name, w, policy)]
+            if clear:
+                apply(policy["on_inconclusive"], "small_check_worse", "high", _small_worse(name, found, clear), name)
+            elif found["worse"]:
+                warnings.insert(0, _small_slightly_worse(name, found))
             elif name in excused:
                 warnings.append(
                     f"'{name}' ({METRIC_MEANING.get(name, name)}) has {_few(found)} to measure a rate. None of "
@@ -700,7 +754,7 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 "answers to the others vary. Only large changes can be seen")
 
     lost = report.get("lost_questions")
-    if lost and not reasons:  # a block has its own reasons; a pass must not be silent
+    if lost and not reasons and not (broken and policy["on_lost_question"] == "warn"):  # a pass must not be silent
         first = lost[0]
         example = f"“{first['question']}”" if first["question"] else "one that is not quoted here"
         warnings.insert(0, (

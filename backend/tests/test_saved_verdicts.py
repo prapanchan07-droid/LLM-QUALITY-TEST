@@ -207,6 +207,21 @@ def test_verdicts_of_version_5_are_removed_and_the_loss_is_said(repo, ids, tmp_p
     assert note(repo, run_id).startswith("the judge") == use_judge
 
 
+def test_verdicts_of_versions_6_and_7_are_both_carried_over(repo, ids, tmp_path, no_ai):
+    run_id = judged_run(repo, ids, tmp_path)
+    made_under(repo, run_id, 7)
+    first = saved(repo, run_id)[0][0]
+    for score in repo.list_scores(run_id):
+        if score["result_id"] == first:
+            score["rule_version"] = 6
+    no_ai()
+
+    evaluate_run(repo, run_id)
+
+    assert {row[5] for row in saved(repo, run_id)} == {RULE_VERSION} and len({row[0] for row in saved(repo, run_id)}) == 10
+    assert note(repo, run_id) == "saved AI verdicts of 10 replies were carried over from rule versions 6 and 7"
+
+
 @pytest.mark.parametrize("older", [6, RULE_VERSION])
 def test_a_later_rule_version_carries_nothing_over_by_itself(repo, ids, tmp_path, monkeypatch, older):
     run_id = judged_run(repo, ids, tmp_path)

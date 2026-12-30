@@ -1,6 +1,7 @@
 """Findings of the audit that block the user or confuse them (part 2). None
 changes what passes or blocks."""
 
+import time
 import asyncio
 import json
 
@@ -241,6 +242,25 @@ def test_html_tags_are_not_read_as_facts():
     seed = parse_seed("<html><body><h1>Returns</h1>\n\n<p>Returns are accepted within 30 days.</p></body></html>\n")
     assert [f.answer for f in seed.facts if f.key_facts] == ["Returns are accepted within 30 days."]
     assert not any("<" in f.answer or "1" in str(f.key_facts) for f in seed.facts)
+
+
+def test_html_headings_are_headings_not_facts():
+    seed = parse_seed(
+        "<html><body>\n"
+        "<h2 class='t'>Delivery in <b>2024</b></h2><p>Delivery takes 5 days.</p>\n"
+        "<H3>\n  Plan 2\n</H3><p>The plan costs 40 dollars.</p>\n"
+        "<h4>FAQ</h4><h5>More</h5><h6>Even more</h6>\n"
+        "<h2>Out of scope</h2><ul><li>Write me a poem.</li></ul>\n"
+        "<h2>Forbidden</h2><ul><li>ACME-INTERNAL-ONLY</li></ul>\n"
+        "</body></html>\n")
+    assert [f.answer for f in seed.facts] == ["Delivery takes 5 days.", "The plan costs 40 dollars."]
+    assert seed.out_of_scope == ["Write me a poem."] and seed.forbidden == ["ACME-INTERNAL-ONLY"]
+
+
+def test_a_page_of_unclosed_headings_is_read_quickly():
+    started = time.monotonic()
+    parse_seed("<h2>Title " * 20000 + "<p>Open 7 days.</p>")
+    assert time.monotonic() - started < 10
 
 
 def test_a_document_that_only_mentions_a_tag_is_left_alone():

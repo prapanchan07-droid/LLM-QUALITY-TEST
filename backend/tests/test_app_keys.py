@@ -84,7 +84,7 @@ def test_a_run_uses_it_and_stores_no_trace_of_it(client, repo, sent):
     suite = repo.create_suite(app_id, "s", "base", [
         {"category": "c", "input": {"message": "hello", "language": "en"}, "expected": {"non_empty": True}}])
 
-    run = client.post("/runs", json={"app_version_id": version, "suite_id": suite}).json()["id"]
+    run = client.post("/runs", json={"app_version_id": version, "suite_id": suite, "repeats": 1}).json()["id"]
 
     assert sent == [f"Bearer {KEY}"]
     assert client.get(f"/runs/{run}/results").json()[0]["response"]["text"] == "you sent Bearer [REDACTED]"

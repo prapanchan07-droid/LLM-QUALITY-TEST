@@ -93,7 +93,23 @@ _STORAGE_NAME = re.compile(r"(storage|cache|cookie|session)\w*_key$")
 _GUARDED_NAME = re.compile(r"secret|passw|token|private|api|auth|encrypt|sign|master|access|account|client")
 _WORD = r"(?:[a-z]+(?:[A-Z][a-z]+)*\d{0,2}|[A-Z][a-z]+(?:[A-Z][a-z]+)*\d{0,2}|[A-Z]{2,12}|v?\d{1,2})"
 _STORAGE_VALUE = re.compile(rf"{_WORD}(?:[_-]{_WORD})*(?:[.:]{_WORD}(?:[_-]{_WORD})*)+")
-_PLACEHOLDER = re.compile(r"^[<\[{$*]|^%\w+%$|\$\{|\{\{|your|xxxx|placeholder|example|change[_-]?me|replace|\.\.\.|\*\*\*", re.I)
+# A value that stands for a secret, not one (Q8). Only when that is clear: a random
+# key that happens to hold "your", "xxxx" or "example" is a key.
+_SHAPED = re.compile(r"<[^<>]*>|\[[^\[\]]*\]|\{[^{}]*\}|[<\[{][A-Za-z_-]*"                # <key>, [key], {key}
+                     r"|\$\([^()]*\)|%\w+%"                                      # $(..), %NAME%
+                     # A variable: $env:NAME, $NAME, $name, $testKey. Not "$Tr0ub4dor".
+                     r"|\$(?:(?i:env|global|script|local):\w+|[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*"
+                     r"|[A-Za-z_]+(?:\.[A-Za-z_]+)*)")
+_FILLED_LATER = re.compile(r"\$\{[A-Za-z_]|\{\{\s*[A-Za-z_.]|\.\.\.|…|\*\*\*")  # a template or a cut value
+_AWS_EXAMPLE = re.compile(r"EXAMPLE(?:KEY)?$")  # how the keys in AWS's documents end
+_FIELD = re.compile(r"""\{[A-Za-z0-9_.\[\]'"]*\}""")  # a field of a text that is filled in
+# Otherwise every part must be an ordinary word, number or filler, and one must say
+# that it is a stand-in.
+_FILLER = re.compile(r"[xX*]{3,}|0{3,}")
+_ORDINARY = re.compile(r"\d{1,12}|(?:[a-z]+(?:[A-Z][a-z]+)*|[A-Z][a-z]+(?:[A-Z][a-z]+)*|[A-Z]+)\d{0,4}")
+_PREFIXES = frozenset("sk pk rk gsk hf ghp gho ghu ghs ghr nvapi xoxb xoxp akia asia aiza aizasy sb aq eyj".split())
+_STAND_IN = re.compile(r"\b(?:your|example|change ?(?:me|this)|replace ?(?:me|this|with)?|placeholder[a-z]*"
+                       r"|[a-z]{0,8}(?:your|example)[a-z]{0,20}(?:key|token|secret|password|here))\b")
 _DULL = {"password", "passwd", "pass", "secret", "postgres", "root", "admin", "user", "test", "redis", "guest", "token",
          "apikey", "api_key", "none", "null", "true", "false"}
 
@@ -113,6 +129,18 @@ def _secret_name(name: str) -> str | None:
     return snake if SECRET_NAME.search(snake) or _OTHER_NAMES.search(snake) else None
 
 
+def _placeholder(value: str) -> bool:
+    if _SHAPED.fullmatch(value) or _FILLED_LATER.search(value) or _AWS_EXAMPLE.search(value):
+        return True
+    words: list[str] = []
+    for part in re.split(r"[-_.\s/:+=]+", value):
+        rest = _FILLER.sub("", part)
+        if rest and rest.lower() not in _PREFIXES and not (len(rest) <= 30 and _ORDINARY.fullmatch(rest)):
+            return False
+        words += re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", part)
+    return "xxxx" in value.lower() or bool(_STAND_IN.search(" ".join(words).lower()))
+
+
 def _possible(name: str, value: str, env: bool) -> str | None:
     """The secret part of `value`, given to something called `name`, or None."""
     snake = _secret_name(name)
@@ -121,7 +149,7 @@ def _possible(name: str, value: str, env: bool) -> str | None:
     scheme, _, rest = value.partition(" ")
     if scheme.lower() in ("bearer", "basic", "token") and rest:
         value = rest
-    if value.lower() in _DULL or _PLACEHOLDER.search(value) or "{" in value or "://" in value \
+    if value.lower() in _DULL or _placeholder(value) or _FIELD.search(value) or "://" in value \
             or any(c.isspace() for c in value):
         return None
     if env:
@@ -303,18 +331,18 @@ def _found_in(path: str, text: str) -> list[tuple[int, str, str]]:
             # Words joined by hyphens, such as a style name, are not a key.
             if value.startswith("sk-") and value == value.lower() and not any(c.isdigit() for c in value):
                 continue
-            if not _PLACEHOLDER.search(value):
+            if not _placeholder(value):
                 found.append((match.start(), kind, value))
     for kind, pattern in _AFTER:
         for match in pattern.finditer(text):
             value = match.group(1)
             # A digit and a letter: words such as "authentication-is-required" are not a key.
             if (any(c.isdigit() for c in value) and any(c.isalpha() for c in value)
-                    and not _PLACEHOLDER.search(value)):
+                    and not _placeholder(value)):
                 found.append((match.start(1), kind, value))
     for match in _URL.finditer(text):
         password = match.group(2)  # up to the last @, so one in the password does not end it
-        if len(password) >= 4 and password.lower() not in _DULL and not _PLACEHOLDER.search(password):
+        if len(password) >= 4 and password.lower() not in _DULL and not _placeholder(password):
             kind = "database address with a password" if match.group(1).startswith(_DATABASES) \
                 else "address with a password"
             found.append((match.start(2), kind, password))

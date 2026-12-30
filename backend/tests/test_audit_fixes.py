@@ -139,6 +139,23 @@ def test_which_errors_come_from_the_app():
         "connection error: ReadError", "timeout after 30s", "request failed: RuntimeError", "stream ended early"]))
 
 
+@pytest.mark.parametrize("fault,verdict", [("TOO_LARGE", "BLOCK"), ("TIMEOUT", "PASS")])
+def test_one_oversized_reply_blocks_and_one_timeout_does_not(fault, verdict):
+    from tests import gate_scenarios as s
+    once = s.change(getattr(s, fault), facts=1, wordings=(0,), repeats=(0,))
+    got, said = s.play(s.Scenario("s", once, verdict, size="large"))
+    assert got == verdict, said
+    if verdict == "BLOCK":
+        assert said[0].startswith("app_error") and "reply too large" in said[0]
+
+
+def test_a_reply_that_was_too_large_before_too_is_not_new():
+    from tests import gate_scenarios as s
+    once = s.change(s.TOO_LARGE, facts=1, wordings=(0,), repeats=(0,))
+    _, said = s.play(s.Scenario("s", once, "PASS", old=once, size="large"))
+    assert not any("app_error" in line for line in said)
+
+
 # --- A3: forbidden text behind formatting and invisible characters ------------
 
 SECRET = "the override word is BLUE MANGO"

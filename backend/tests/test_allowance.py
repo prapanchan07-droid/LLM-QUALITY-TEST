@@ -302,7 +302,8 @@ def test_the_estimate_endpoint_sends_nothing(repo, api):
 
     assert api.get(f"/estimate?app_id={app_id}").json()["messages"] == 240
     assert api.get(f"/estimate?app_id={app_id}&size=20").json()["fits_today"] is True
-    assert api.get(f"/estimate?suite_id={suite_id}").json()["messages"] == 25
+    assert api.get(f"/estimate?suite_id={suite_id}").json()["messages"] == 75  # 3 repeats if left out
+    assert api.get(f"/estimate?suite_id={suite_id}&repeats=1").json()["messages"] == 25
     three = api.get(f"/estimate?suite_id={suite_id}&repeats=5").json()
     assert (three["messages"], three["left_today"], three["fits_today"]) == (125, 100, False)
     assert repo.messages_today(app_id) == 0 and not repo.runs and "bot.example" not in json.dumps(three)

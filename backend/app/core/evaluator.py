@@ -193,12 +193,13 @@ def _score_run(
         carried = {key: found for key, found in carried.items()
                    if len(judges_now) == 1 and {score.judge for score in found} <= judges_now}
     kept = 0
-    moved = 0  # of them, carried over
+    moved: set[str] = set()  # of them, carried over
     for key, found in {**saved, **carried}.items():
         if key not in judged_by_key and (not judges_now or {score.judge for score in found} <= judges_now):
             scores[key].extend(found)
             kept += 1
-            moved += key in carried
+            if key in carried:
+                moved.add(key)
     for key, judged in judged_by_key.items():
         scores[key].extend(judged)
     if use_judge:
@@ -222,8 +223,10 @@ def _score_run(
         for score in result_scores
     ]
     if moved:
-        versions = " and ".join(map(str, CARRIED_OVER[RULE_VERSION]))
-        said = f"saved AI verdicts of {_replies(moved)} were carried over from rule version {versions}"
+        older = sorted({s["rule_version"] for s in old
+                        if str(s["result_id"]) in moved and s.get("rule_version") != RULE_VERSION})
+        said = (f"saved AI verdicts of {_replies(len(moved))} were carried over from rule "
+                f"version{'s' if len(older) > 1 else ''} {' and '.join(map(str, older))}")
         note = f"{note}. {said}" if note else said
     removed = _removed_note(old, rows)
     if removed:

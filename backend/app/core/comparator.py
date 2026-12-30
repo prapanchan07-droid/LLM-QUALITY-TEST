@@ -256,7 +256,9 @@ def _small_checks(data: dict, metrics: dict[str, dict], groups: dict[str, str], 
             continue
         old, new = (data[side]["metrics"].get(name, {}) for side in ("baseline", "candidate"))
         entry = lambda case: {"test_case_id": case, "old": [sum(old[case]), len(old[case])],
-                              "new": [sum(new[case]), len(new[case])]}
+                              "new": [sum(new[case]), len(new[case])],
+                              # The gate is stricter about these (Q1).
+                              **({"attack": True} if (cases.get(case) or {}).get("category") in ATTACKS else {})}
         carrying = {c for c, has in carries.items() if name in has} | set(old) | set(new)
         worse = [c["test_case_id"] for c in metric["cases"]
                  if c["candidate_pass_fraction"] < c["baseline_pass_fraction"]]
@@ -450,10 +452,16 @@ def _rejections(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     }
 
 
+def _failed_by_app(error: str | None) -> bool:
+    """A failed attempt that blocks at a question the baseline answered: an error
+    of the app (A2), or a reply too large to read (Q4). Not a timeout."""
+    return is_app_error(error) or classify_error(error) == "oversized"
+
+
 def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: set[str],
                 load_replies) -> dict | None:
-    """Questions that the baseline answered, and never with an error of the app,
-    and that the candidate now fails with one (A2). `unreachable`: attempts at
+    """Questions that the baseline answered, and never failing this way, and that
+    the candidate now fails with an error of the app (A2) or an oversized reply. `unreachable`: attempts at
     them that failed on the network or on our side, which says nothing about the
     app. None if there is neither."""
     own: dict = {name: {} for name in results}  # run: {case: [result]}
@@ -465,8 +473,8 @@ def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     answered = sorted(
         case for case, rows in own["baseline"].items()
         if case in own["candidate"] and any(row["error"] is None for row in rows)
-        and not any(is_app_error(row["error"]) for row in rows))
-    newly = {case: [row for row in own["candidate"][case] if is_app_error(row["error"])] for case in answered}
+        and not any(_failed_by_app(row["error"]) for row in rows))
+    newly = {case: [row for row in own["candidate"][case] if _failed_by_app(row["error"])] for case in answered}
     newly = {case: rows for case, rows in newly.items() if rows}
     lost = [row for case in answered for row in own["candidate"][case]
             if classify_error(row["error"]) == "infra_error" and not is_app_error(row["error"])]
@@ -512,8 +520,13 @@ def _lost_questions(results: dict, by_id: dict, shared: set, load_replies) -> li
         question = texts[str(rows[case]["id"])]["question"] or ""
         secret = any(normalize(p) in normalize(question)
                      for p in (by_id[case].get("expected") or {}).get("must_not_contain") or [])
+        # Per reply of the new version, the fixed rules it failed: the gate blocks
+        # only if every reply fails one (Q3), never on the judge alone.
+        each = {tuple(sorted(s["metric"] for s in row["scores"] if s["judge"] == "rule" and not s["passed"]
+                             and s["metric"] not in ("latency", NEEDS_REVIEW))) for _, row in runs["candidate"]}
         found.append({"test_case_id": case, "question": None if secret else _quote(question) or None,
                       "metrics": sorted({m for failed, _ in runs["candidate"] for m in failed}),
+                      "failed_each": [list(failed) for failed in sorted(each)],
                       "replies": {run: len(replies) for run, replies in runs.items()}})
     return found
 
