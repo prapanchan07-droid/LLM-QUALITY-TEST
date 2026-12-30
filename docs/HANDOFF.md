@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-30, Claude Code, saved judge verdicts (T64)
+Done: an evaluation no longer drops saved AI verdicts when the judge gives no answer (quota, provider down, no key). Every other case that removes them now says so in `evaluation_error` of the summary.
+Not done / known issues: verdicts of an older rule version, or replaced by another judge, are still removed. Waiting for the owner's decision. Stored verdicts do not record the judge's prompt version, so a later prompt change needs a rule-version bump too, or a kept verdict would stand beside new ones.
+Next agent must know: `evaluation_error` can hold two sentences. A note starting with "the judge" means the judge was asked (the comparison reads that).
+Requests to other agent (Antigravity): none. The dashboard already shows the note.
+How to run / test: `python -m pytest backend/tests/test_saved_verdicts.py` (fake judges, no AI).
+
 ## 2026-12-29 23:05, Antigravity, Overnight dashboard polish (PR #108, #114–#118)
 Done:
 - **PR #108 (`chore-plain-text-ui`)**: removed raw JSON across Run detail, Cases, Report, Gate, Comparison, and Apps (preserving nested templates, `null`, and non-text `model`); kept visited `Profile`, `Generate suite`, and `Repo analysis` tabs mounted in memory (no keys/secrets in browser storage) with quiet app-list refresh on return and full stale-state clearing when a selected app disappears; added plain reasons next to disabled buttons, fallback message for failed runs with no error, quick add buttons for `model`/`max_tokens`/`stream` on Simple apps, hidden pager when `total <= 20`, friendlier HTTP error formatting, and plain-English labels for PRs #109–#112 (`app_error`, `flaky_drop`, `small_check_worse`, `untested_check`, `on_app_error`, `on_flaky_drop`, `untested`).

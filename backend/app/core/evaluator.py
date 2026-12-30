@@ -171,27 +171,34 @@ def _score_run(
     pending.sort(key=lambda item: item.key not in flagged)
 
     note = None
+    old = [score for score in repo.list_scores(run_id) if score["judge"] != "rule"]
+    saved = _still_fit(old, {item.key for item in pending})
+    judged_by_key: dict[str, list[Score]] = {}
     if use_judge and pending:
         if client is None:
             client = get_client()
             client.budget.reset_run()  # one evaluation is one budget "run"
         judged_by_key = judge(client, pending, variant, judge_by)
-        for key, judged in judged_by_key.items():
-            scores[key].extend(judged)
+    # D5: a saved verdict stays when nothing takes its place, because the reply
+    # did not change: the judge was not asked, or gave no answer (quota, provider
+    # down, no key). Not beside new verdicts of another judge: a run that holds
+    # two judges cannot be compared on them.
+    judges_now = {score.judge for found in judged_by_key.values() for score in found}
+    kept = 0
+    for key, found in saved.items():
+        if key not in judged_by_key and (not judges_now or {score.judge for score in found} <= judges_now):
+            scores[key].extend(found)
+            kept += 1
+    for key, judged in judged_by_key.items():
+        scores[key].extend(judged)
+    if use_judge:
         missing = len(pending) - len(judged_by_key)
         if missing:  # D4
             which = "every call failed" if missing == len(pending) else f"{missing} of {len(pending)} replies"
             note = (f"the judge gave no verdict ({which}): its quota was used up, the provider failed or its "
                     "answers could not be read. Evaluate again with the judge to try them")
-    elif not use_judge and pending:
-        # Its verdicts are kept (D5): the replies did not change. Not those made
-        # under other rules, which no comparison would accept.
-        eligible = {item.key for item in pending}
-        for old in repo.list_scores(run_id):
-            key = str(old["result_id"])
-            if old["judge"] != "rule" and old.get("rule_version") == RULE_VERSION and key in eligible:
-                scores[key].append(Score(old["metric"], old["passed"], old["rationale"], judge=old["judge"],
-                                         value=old["value"], rule_version=old["rule_version"]))
+            if kept:
+                note += f"; the earlier verdicts of {kept} of these replies are kept"
     if results and all(classify_error(r["error"]) in UNSCORED for r in results):
         # A run that looks done and shows nothing (D6).
         first = results[0]["error"]
@@ -204,8 +211,39 @@ def _score_run(
         for result_id, result_scores in scores.items()
         for score in result_scores
     ]
+    removed = _removed_note(old, rows)
+    if removed:
+        note = f"{note}. {removed}" if note else removed
     repo.replace_scores(run_id, rows)
     return len(rows), note
+
+
+def _still_fit(old: list[dict], eligible: set[str]) -> dict[str, list[Score]]:
+    """The saved verdicts that may stand beside today's rule scores, by result:
+    made under these rules, on a reply that the judge would still be given.
+    Verdicts of other rules are never carried over: no comparison accepts a mix."""
+    found: dict[str, list[Score]] = {}
+    for score in old:
+        key = str(score["result_id"])
+        if score.get("rule_version") == RULE_VERSION and key in eligible:
+            found.setdefault(key, []).append(Score(
+                score["metric"], score["passed"], score["rationale"], judge=score["judge"],
+                value=score["value"], rule_version=score["rule_version"]))
+    return found
+
+
+def _removed_note(old: list[dict], rows: list[dict]) -> str | None:
+    """What the person is told when saved verdicts do not survive an evaluation,
+    so that it never happens unnoticed. It must not start with "the judge": a
+    comparison reads that as "the judge was asked"."""
+    stays = {(row["result_id"], row["metric"], row["judge"]) for row in rows}
+    gone = {str(score["result_id"]) for score in old
+            if (str(score["result_id"]), score["metric"], score["judge"]) not in stays}
+    if not gone:
+        return None
+    replies = "1 reply" if len(gone) == 1 else f"{len(gone)} replies"
+    return (f"saved verdicts of the AI judge on {replies} were removed: they were made under other rules or by "
+            "another judge, or the reply no longer passes the rules. To have them again, evaluate with the judge")
 
 
 def _tally(outcomes: list[bool]) -> dict:
