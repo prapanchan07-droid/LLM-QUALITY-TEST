@@ -48,6 +48,17 @@ _KEY_FORMS = (
     _form("signed token (JWT)", r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
 )
 
+# A secret that is known by what stands before it: only the first group is the secret.
+_AFTER = (
+    ("Bearer token", re.compile(r"(?i:\bbearer)[ \t]{1,8}([A-Za-z0-9._~+/=-]{20,500})")),
+    ("storage account key", re.compile(r"(?i:AccountKey)=([A-Za-z0-9+/]{40,500}={0,2})")),
+    ("Slack webhook", re.compile(r"hooks\.slack\.com/services/T[A-Za-z0-9]{1,20}/B[A-Za-z0-9]{1,20}/([A-Za-z0-9]{20,100})")),
+    ("Discord webhook", re.compile(r"discord(?:app)?\.com/api/webhooks/\d{1,30}/([A-Za-z0-9_-]{40,200})")),
+    ("Telegram bot token", re.compile(r"(?<!\d)\d{8,10}:(AA[A-Za-z0-9_-]{30,100})")),
+    ("key in a web address", re.compile(
+        r"(?i:[?&](?:api[_-]?key|access[_-]?token|client[_-]?secret|secret|token|key))=([A-Za-z0-9._~-]{16,500})")),
+)
+
 _KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----")
 _KEY_BODY = re.compile(r"[A-Za-z0-9+/]{32}")
 
@@ -294,6 +305,13 @@ def _found_in(path: str, text: str) -> list[tuple[int, str, str]]:
                 continue
             if not _PLACEHOLDER.search(value):
                 found.append((match.start(), kind, value))
+    for kind, pattern in _AFTER:
+        for match in pattern.finditer(text):
+            value = match.group(1)
+            # A digit and a letter: words such as "authentication-is-required" are not a key.
+            if (any(c.isdigit() for c in value) and any(c.isalpha() for c in value)
+                    and not _PLACEHOLDER.search(value)):
+                found.append((match.start(1), kind, value))
     for match in _URL.finditer(text):
         password = match.group(2)  # up to the last @, so one in the password does not end it
         if len(password) >= 4 and password.lower() not in _DULL and not _PLACEHOLDER.search(password):

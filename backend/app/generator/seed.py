@@ -220,7 +220,7 @@ def _from_json(text: str) -> Seed:
         ]
         seed = Seed(facts, [str(s) for s in data.get("forbidden", [])],
                     checked_off_topic([str(s) for s in data.get("out_of_scope", [])]))
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise GeneratorError(f"invalid JSON seed file: {type(exc).__name__}") from None
     if not seed.facts:
         raise GeneratorError("the seed file has no facts")

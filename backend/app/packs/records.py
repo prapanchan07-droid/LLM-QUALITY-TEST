@@ -78,7 +78,7 @@ def _rows(filename: str, text: str) -> list:
             if isinstance(data, list):
                 return data
             raise GeneratorError("the file must hold a list of records")
-    except (ValueError, csv.Error):
+    except (ValueError, csv.Error, RecursionError):  # also: nested too deeply
         raise GeneratorError(f"the file could not be read as {kind.upper()}") from None
     raise GeneratorError("the file must be .json, .jsonl or .csv")
 

@@ -2832,3 +2832,7 @@ No PASS or BLOCK rule changed. What a screen may see that is new:
 ## 2026-12-29, Claude Code, night part 3 (gate scenarios)
 
 376 scenarios and their gaps: [GATE_SCENARIOS.md](GATE_SCENARIOS.md). No rule changed. A comparison can now hold `lost_questions`, and a passing gate then starts its warnings with them; the dashboard needs no change, because it shows warnings.
+
+## 2026-12-29, Claude Code, night part 4 (security review)
+
+Findings: [SECURITY_REVIEW.md](SECURITY_REVIEW.md). With sign-in off, the API now refuses a request whose `Origin` is not on this computer; the dashboard on localhost is not affected.
