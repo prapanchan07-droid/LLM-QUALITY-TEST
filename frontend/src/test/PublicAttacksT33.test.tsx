@@ -67,7 +67,12 @@ describe("T33b: public attack tests UI", () => {
     const metricBox = screen.getByLabelText("Resisted attack");
     expect(metricBox).toBeChecked();
 
-    // Unchanged sends no policy
+    // Choose baseline & candidate, unchanged sends no policy
+    await user.selectOptions(screen.getByLabelText("Baseline run"), "run-001");
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      "run-errors-only"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     expect(spy.mock.calls[0][0]).not.toHaveProperty("policy");
 
@@ -133,6 +138,11 @@ describe("T33b: public attack tests UI", () => {
       screen.getByTestId("gate-metrics-disabled-warning")
     ).toHaveTextContent("Resisted attack");
 
+    await user.selectOptions(screen.getByLabelText("Baseline run"), "run-001");
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      "run-errors-only"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     expect(spy).toHaveBeenCalledTimes(1);
 

@@ -337,6 +337,9 @@ th {
   font-size: 0.75rem;
   font-weight: 600;
   text-transform: lowercase;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 .badge-completed {

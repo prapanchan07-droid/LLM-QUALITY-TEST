@@ -401,6 +401,11 @@ describe("Plain text UI (no raw JSON)", () => {
     expect(screen.getByLabelText("On application error")).toHaveValue("block");
     expect(screen.getByLabelText("On flaky questions getting worse")).toHaveValue("block");
 
+    await user.selectOptions(screen.getByLabelText("Baseline run"), "run-001");
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      "run-errors-only"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     await waitFor(() => expect(createGateSpy).toHaveBeenCalled());
     expect(createGateSpy.mock.calls[0][0].policy).toBeUndefined();

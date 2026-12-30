@@ -73,7 +73,12 @@ describe("T25: Dashboard gaps", () => {
     await user.click(screen.getByRole("button", { name: "Gate" }));
     await screen.findByTestId("gate-settings-section");
 
-    // 1. Default / unchanged sends no policy key.
+    // 1. Choose baseline & candidate, then default / unchanged sends no policy key.
+    await user.selectOptions(screen.getByLabelText("Baseline run"), "run-001");
+    await user.selectOptions(
+      screen.getByLabelText("Candidate run"),
+      "run-errors-only"
+    );
     await user.click(screen.getByRole("button", { name: "Run gate" }));
     expect(gateSpy).toHaveBeenCalledTimes(1);
     expect(gateSpy.mock.calls[0][0]).not.toHaveProperty("policy");
