@@ -113,3 +113,4 @@ Status values: todo, in progress, review, done.
 | AUDIT A4, C1-C3, D1-D5, D7-D10 | review | Claude Code | night-2-usability | 2026-12-29 |
 | Gate scenarios (night part 3) | review | Claude Code | night-3-scenarios | 2026-12-29 |
 | Security review (night part 4) | review | Claude Code | night-4-security | 2026-12-29 |
+| Reliability (night part 5) | review | Claude Code | night-5-reliability | 2026-12-30 |

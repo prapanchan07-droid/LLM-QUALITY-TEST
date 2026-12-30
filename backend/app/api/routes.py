@@ -503,8 +503,13 @@ def post_evaluate(
         raise HTTPException(422, CLAUDE_CONSENT)
     if judge and not allow_external_llm:
         raise HTTPException(422, JUDGE_CONSENT)
-    if _require_run(repo, run_id)["status"] not in ("completed", "failed"):
+    run = _require_run(repo, run_id)
+    if run["status"] not in ("completed", "failed"):
         raise HTTPException(409, "run has not finished")
+    # A second press would ask the judge again, on the same quota. A server that
+    # stopped mid-way does not leave this behind (app/core/jobs.py).
+    if run.get("evaluation_status") == "running":
+        raise HTTPException(409, "the run is being evaluated: wait until that is done")
     # Checked first: an evaluation without its judge would still replace the scores.
     if claude and not evaluator.get_client().ready("claude"):
         raise HTTPException(409, CLAUDE_OFF)
