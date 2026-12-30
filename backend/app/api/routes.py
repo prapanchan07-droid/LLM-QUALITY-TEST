@@ -20,7 +20,8 @@ from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import NO_HISTORY, changed, connection, takes_history
 from app.api.auth import Caller, current_caller
 from app.core import evaluator, final_check
-from app.core.allowance import USER_DAILY_LIMIT, counted, estimate, limits
+from app.core.allowance import counted, estimate, limits
+from app.core.user_limits import daily_messages, max_apps, suite_cap
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
     DEFAULT_MIN_EFFECT,
@@ -29,7 +30,7 @@ from app.core.comparator import (
 )
 from app.core.evaluator import evaluate_in_background, summarize
 from app.core.imports import import_records
-from app.core.marks import is_final
+from app.core.marks import NO_NEW_SUITE, is_archived, is_final
 from app.core.report import ReportError, build_report, result_rows
 from app.core.report_export import CONTENT_POLICY, csv_table, html_page
 from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repository, TooManyGenerations, TooManyRuns
@@ -109,8 +110,8 @@ NO_VARIABLES = "only the platform's operator can name a key variable of the serv
 
 def _within(daily_limit: int | None) -> None:
     """422 if a user who is not the operator asks for more than all their apps get."""
-    if daily_limit is not None and daily_limit > USER_DAILY_LIMIT:
-        raise HTTPException(422, f"daily_limit can be at most {USER_DAILY_LIMIT}")
+    if daily_limit is not None and daily_limit > daily_messages():
+        raise HTTPException(422, f"daily_limit can be at most {daily_messages()}")
 
 
 def _public(*urls: object) -> None:
@@ -160,6 +161,7 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     app_id = repo.create_app(
         body.name, str(body.endpoint_url), body.auth_env_var, profile, body.daily_limit,
         owner_id=caller.user_id,
+        **({} if caller.operator else {"max_apps": max_apps()}),
     )
     return {"id": app_id}
 
@@ -207,6 +209,14 @@ def require_app(repo: Repository, app_id: UUID) -> dict:
     app = repo.get_app(str(app_id))
     if app is None:
         raise HTTPException(404, "app not found")
+    return app
+
+
+def require_active_app(repo: Repository, app_id: UUID) -> dict:
+    """For what makes a new test set: an archived app gets none."""
+    app = require_app(repo, app_id)
+    if is_archived(app):
+        raise HTTPException(409, NO_NEW_SUITE)
     return app
 
 
@@ -808,24 +818,25 @@ class GenerateIn(BaseModel):
 @router.post("/apps/{app_id}/agent-suite", status_code=201)
 def agent_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
     """A suite from a pack for a chatbot that acts through tools (app/packs/agent.py)."""
-    require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         name, cases = pack_cases(pack)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
-    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases), "cases": len(cases)}
+    return {"suite_id": repo.create_suite(str(app_id), name, "agent", cases, **suite_cap(app)), "cases": len(cases)}
 
 
 @router.post("/apps/{app_id}/conversation-suite", status_code=201)
 def conversation_suite(app_id: UUID, pack: dict, repo: Repository = Depends(get_repository)) -> dict:
     """A suite of follow-up questions, each after a written conversation
     (app/packs/conversation.py)."""
-    app = require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         name, cases = conversation_cases(pack)
     except GeneratorError as exc:
         raise HTTPException(422, str(exc)) from None
-    made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases), "cases": len(cases)}
+    made = {"suite_id": repo.create_suite(str(app_id), name, CONVERSATION, cases, **suite_cap(app)),
+            "cases": len(cases)}
     if not takes_history(connection(app).body):
         made["warning"] = f"a run will be refused: {NO_HISTORY}"
     return made
@@ -846,7 +857,7 @@ def post_import(app_id: UUID, body: ImportIn, background: BackgroundTasks,
                 repo: Repository = Depends(get_repository)) -> dict:
     """A run from a file of recorded questions and answers, scored by the fixed
     rules. The chatbot is not called (app/core/imports.py)."""
-    app = require_app(repo, app_id)
+    app = require_active_app(repo, app_id)
     try:
         content = base64.b64decode(body.content_base64, validate=True)
         made = import_records(
@@ -873,8 +884,7 @@ def post_generate(
     if not caller.operator:  # templates only: no AI for other users
         fields.update(use_llm=False, allow_external_llm=False)
     options = Options(**fields)
-    if repo.get_app(str(app_id)) is None:
-        raise HTTPException(404, "app not found")
+    require_active_app(repo, app_id)
     try:
         suite_id = create_suite_shell(repo, str(app_id), body.name, options)
     except TooManyGenerations as exc:
