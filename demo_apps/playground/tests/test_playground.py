@@ -73,11 +73,17 @@ def _make_in_process_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
         class _InProcessTransport(httpx.BaseTransport):
             def handle_request(self, request: httpx.Request) -> httpx.Response:
-                return bot_client.request(
+                answered = bot_client.request(
                     request.method,
                     str(request.url.raw_path, "ascii"),
                     headers=dict(request.headers),
                     content=request.read(),
+                )
+                # A new response: newer Starlette test clients answer with httpx2's, which httpx refuses.
+                return httpx.Response(
+                    answered.status_code,
+                    headers={"content-type": answered.headers.get("content-type", "application/json")},
+                    content=answered.content,
                 )
 
         return _InProcessTransport()
