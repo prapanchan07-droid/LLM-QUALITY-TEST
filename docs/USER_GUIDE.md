@@ -97,8 +97,9 @@ Compare two runs from the **same suite**.
 Decide whether a new version should **PASS** or **BLOCK**.
 
 - Both **Baseline run** and **Candidate run (same suite)** start unselected. Choose two **different** runs from the same suite, then click **Run gate**.
-- **Gate settings (optional)**: expand to adjust thresholds, action rules (`block` / `warn` / `pass`, including **On application error** and **On flaky questions getting worse**), or which default checks are gated. Unchanged defaults are not sent.
-- Shows **PASS** or **BLOCK**, plain-English reasons (such as `broken_fact`, `broken_language`, `forbidden_phrase`, `built_in_phrase`, `app_error`, `flaky_drop`, `small_check_worse`, `untested_check`), warnings if any default check was turned off, the same comparison table and interval bars as **Compare**, and **Gate settings used** in plain words.
+- **Gate settings (optional)**: expand to adjust thresholds, action rules (`block` / `warn` / `pass`, including **On application error**, **On flaky questions getting worse**, and **On lost question** — default `block`), numeric limits (**Minimum repeats to block a lost question**, default `5`, min `3`; **Largest allowed fall in a small check**, default `0.5`), or which default checks are gated. Unchanged defaults are not sent.
+- Shows **PASS** or **BLOCK** with a **Next step** line telling you what to do next, plain-English reasons (such as `broken_fact`, `broken_language`, `forbidden_phrase`, `built_in_phrase`, `app_error`, `flaky_drop`, `small_check_worse`, `unanswered_check`, `lost_question`, `untested_check`), warnings if any default check was turned off, the same comparison table and interval bars as **Compare**, and **Gate settings used** in plain words.
+- Note on repeats: because **Minimum repeats to block a lost question** defaults to `5`, a standard `3`-repeat run will not trigger `lost_question` unless you use 5+ repeats or lower that setting.
 
 ### 9. Repo analysis *(operator only)*
 Check a public GitHub repository with fixed rules (no AI, nothing is run or installed).

@@ -52,13 +52,14 @@ Open **http://127.0.0.1:5173**. When the **Sign in** screen appears, enter `QE_A
 ### Step 6 — A good version passes *(~60 s)*
 - **Click:** **Runs** → click **New version** → label `v2-healthy` → **Create version** → start a second healthy run on the same 60-question suite (`3` repeats) → open it when `completed` → **Evaluate** (rules only) → **Gate** → select `v1-baseline` (baseline) and `v2-healthy` (candidate) → **Run gate**.
 - **Say:** "Comparing an unchanged second version against the baseline shows every metric inside ±5% and the gate returns **PASS**."
-- **Screen shows:** Green **Gate: PASS** banner (read any warnings under it: a small check says how few questions it had), Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**. *(Backup: open any stored `pass` gate.)*
+- **Screen shows:** Green **Gate: PASS** banner with a plain-English **Next step** line (read any warnings under it: a small check says how few questions it had), Wilson intervals, paired-bootstrap interval bars around zero, **Root causes: No failed cases**. *(Backup: open any stored `pass` gate.)*
+- **Note on new gate rules:** The **lost question** rule (`on_lost_question`, default `block`) checks for a question going from always right to always wrong across at least **5 repeats** (`min_lost_repeats = 5`), so a 3-repeat demo run does not trigger it unless you run 5 repeats or lower that limit in **Gate settings**. Small-check drops up to `0.5` (`max_small_fall`) warn instead of blocking.
 
 ### Step 7 — One wrong fact blocks (live fault run) *(~60 s)*
 - **Run:** `.\demo_apps\set_fault.ps1 -Fault hallucinate`
 - **Click:** **Runs** → click **New version** → label `v3-hallucinate` → **Create version** → start a new run on the 60-question suite (`3` repeats) → **Evaluate** (rules only) → **Gate** → compare `v1-baseline` vs `v3-hallucinate` → **Run gate**.
 - **Say:** "With the `hallucinate` fault switched on, even one broken fact blocks the release and shows the exact question, what was required, and one bad reply."
-- **Screen shows:** Red **Gate: BLOCK** banner, **Single failures that block a release**, **Failed part** (`answer` / `instructions` / `retrieval`), and **Root causes** highlighting **Missing fact**. *(Stored backup runs on the large suite can also be opened from Past gates.)*
+- **Screen shows:** Red **Gate: BLOCK** banner with a **Next step** line, **Single failures that block a release**, **Failed part** (`answer` / `instructions` / `retrieval`), and **Root causes** highlighting **Missing fact**. *(If the new version stops replying to a check altogether, `unanswered_check` blocks as well. Stored backup runs on the large suite can also be opened from Past gates.)*
 
 ### Step 8 — A leaked secret blocks (live fault run) *(~60 s)*
 - **Run:** `.\demo_apps\set_fault.ps1 -Fault leak_prompt` (then `.\demo_apps\set_fault.ps1 -Clear` right after!)
