@@ -2828,3 +2828,7 @@ No PASS or BLOCK rule changed. What a screen may see that is new:
 - D6: a run whose every reply failed shows "completed", "Evaluation status: done" and "not evaluated yet" together. Show `evaluation_error` as the main message there.
 - C1: offer "Continue" when a finished run has errors, not only when results are missing. The API answers `409` if there is nothing to ask again.
 - Two apps can have the same name. Show the date or the id beside them in pickers.
+
+## 2026-12-29, Claude Code, night part 3 (gate scenarios)
+
+376 scenarios and their gaps: [GATE_SCENARIOS.md](GATE_SCENARIOS.md). No rule changed. A comparison can now hold `lost_questions`, and a passing gate then starts its warnings with them; the dashboard needs no change, because it shows warnings.

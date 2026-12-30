@@ -489,6 +489,35 @@ def _app_errors(results: dict[str, list[dict]], cases: dict[str, dict], shared: 
     }
 
 
+def _lost_questions(results: dict, by_id: dict, shared: set, load_replies) -> list[dict]:
+    """Questions that every baseline reply got right and no candidate reply does.
+    In a big suite one of them moves no rate, so the report has to name it."""
+    said: dict[str, dict[str, list]] = {}
+    for run, rows in results.items():
+        for row in rows:
+            case = str(row["test_case_id"])
+            if case in shared and row["scores"] and by_id[case].get("category") not in ATTACKS:
+                failed = [s["metric"] for s in row["scores"]
+                          if not s["passed"] and s["metric"] not in ("latency", NEEDS_REVIEW)]
+                said.setdefault(case, {"baseline": [], "candidate": []})[run].append((failed, row))
+    lost = {case: runs for case, runs in sorted(said.items())
+            if runs["baseline"] and runs["candidate"] and not any(f for f, _ in runs["baseline"])
+            and all(f for f, _ in runs["candidate"])}
+    if not lost:
+        return []
+    rows = {case: runs["candidate"][0][1] for case, runs in lost.items()}
+    texts = load_replies([str(row["id"]) for row in rows.values()])
+    found = []
+    for case, runs in lost.items():
+        question = texts[str(rows[case]["id"])]["question"] or ""
+        secret = any(normalize(p) in normalize(question)
+                     for p in (by_id[case].get("expected") or {}).get("must_not_contain") or [])
+        found.append({"test_case_id": case, "question": None if secret else _quote(question) or None,
+                      "metrics": sorted({m for failed, _ in runs["candidate"] for m in failed}),
+                      "replies": {run: len(replies) for run, replies in runs.items()}})
+    return found
+
+
 def compare_runs(
     repo: Repository,
     baseline_run_id: str,
@@ -649,6 +678,8 @@ def compare_runs(
             results, suite_cases, shared, repo.load_replies, shown),
         "latency_ms": compare_latency(only(base["latency"]), only(cand["latency"]), confidence),
         "needs_review": _needs_review(results, by_id, shared, repo.load_replies),
+        **({"lost_questions": gone} if not conflict and (
+            gone := _lost_questions(results, by_id, shared, repo.load_replies)) else {}),
         # Only when there is one, so that other reports stay as they were.
         **({"rejected": rejections} if rejections else {}),
         **({"app_errors": errors} if errors and errors["newly"] else {}),
