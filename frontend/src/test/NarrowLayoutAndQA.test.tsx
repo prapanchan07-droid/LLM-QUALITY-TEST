@@ -6,7 +6,7 @@ import { App } from "../App";
 
 describe("Dashboard mock-mode smoke & typing focus checks", () => {
   it("navigates every screen in mock mode and keeps focus while typing", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const client = createMockApiClient();
 
     render(<App client={client} mockMode={true} supabaseClient={null} />);

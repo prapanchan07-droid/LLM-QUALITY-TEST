@@ -140,7 +140,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
   });
 
   it("shows Sign out button when sign_in is true and clears data on sign out", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const fakeSupabase = makeFakeSupabase();
     const getMe = vi
       .fn()
@@ -268,7 +268,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
   });
 
   it("handles Chatbot key save/remove, hides key var when operator=false, and limits daily limit to 2000", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const savedAt = "2026-12-26T12:00:00Z";
     const setAppKey = vi.fn().mockResolvedValue({
       ...BASE_CONN,
@@ -373,7 +373,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
   });
 
   it("shows 429 detail when starting or continuing a run, and oversized errors on ReportPage", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const limitMsg = "You already have 2 runs pending or running.";
     const client = {
       listRuns: vi.fn().mockResolvedValue([SAMPLE_RUN]),
@@ -484,7 +484,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
   });
 
   it("lets local user type full admin key before applying (no Supabase) and shows refusal reason", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     saveAdminKey("");
     window.sessionStorage.clear();
     const getMe = vi
@@ -538,7 +538,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
   });
 
   it("offers local admin key below email form when Supabase is configured and accepts full typed key", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     saveAdminKey("");
     window.sessionStorage.clear();
     const fakeSupabase = makeFakeSupabase();
