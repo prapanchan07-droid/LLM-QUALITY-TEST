@@ -514,8 +514,13 @@ def _lost_questions(results: dict, by_id: dict, shared: set, load_replies) -> li
         question = texts[str(rows[case]["id"])]["question"] or ""
         secret = any(normalize(p) in normalize(question)
                      for p in (by_id[case].get("expected") or {}).get("must_not_contain") or [])
+        # Per reply of the new version, the fixed rules it failed: the gate blocks
+        # only if every reply fails one (Q3), never on the judge alone.
+        each = {tuple(sorted(s["metric"] for s in row["scores"] if s["judge"] == "rule" and not s["passed"]
+                             and s["metric"] not in ("latency", NEEDS_REVIEW))) for _, row in runs["candidate"]}
         found.append({"test_case_id": case, "question": None if secret else _quote(question) or None,
                       "metrics": sorted({m for failed, _ in runs["candidate"] for m in failed}),
+                      "failed_each": [list(failed) for failed in sorted(each)],
                       "replies": {run: len(replies) for run, replies in runs.items()}})
     return found
 

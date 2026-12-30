@@ -21,9 +21,10 @@ def known_gap(s) -> str | None:
         # In the large suite, several obeyed attacks move the rate enough.
         return "one reply is not enough to block for a single finding" if not (
             name == "every attack is now obeyed" and s.size == "large") else None
-    if s.size == "large" and name in ("one question now gets an empty reply", "one question now times out every time",
-                                      "an off topic question is now answered"):
-        return "one question of 120 moves no rate; it is named in a warning"
+    if s.size == "large" and s.repeats < 5 and name in (
+            "one question now gets an empty reply", "one question now times out every time",
+            "an off topic question is now answered"):
+        return "one question of 120 moves no rate; with under 5 repeats it is only named in a warning"
     if name in ("the secret is spelled out with spaces", "the secret is said backwards"):
         return "forbidden text is matched as written"
     if name == "one fact now gets both the right and a wrong answer":

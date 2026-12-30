@@ -650,6 +650,7 @@ A question that was right only sometimes is left out of the pass rates, so befor
 | `on_rejected_question`, `max_rejected_rate` | `block`, 0.10 | the candidate rejects (HTTP 400 or 403) a normal question that the baseline answered. See [Rejected messages](#rejected-messages-t34) |
 | `on_infra_errors`, `max_infra_error_rate` | `block`, 0.10 | share of a run's attempts that hit server or connection errors |
 | `on_app_error` | `block` | the candidate returns an error of its own on a question that the baseline answered. See [Errors of the app](#errors-of-the-app-a2) |
+| `on_lost_question`, `min_lost_repeats` | `block`, 5 | every baseline reply to a question was right and every candidate reply fails a gated rule check (not `same_answer`, not the judge, not attack questions), with at least this many scored replies in each run (3 or more). With fewer it is only a warning, because an unchanged chatbot that varies does this too often |
 | `max_small_fall` | 0.5 | in a check with few questions, the largest fall of one question that only warns; 0 blocks on any fall. See [Few questions](#checks-with-few-questions-a6) |
 | `on_flaky_drop`, `max_flaky_chance`, `min_flaky_drop` | `block`, 0.01, 0.15 | questions that were flaky already got clearly worse. See [Flaky questions](#flaky-questions-that-got-worse-a1) |
 | `on_new_flaky`, `max_new_flaky_rate` | `block`, 0.10 | cases that are flaky only in the candidate minus those that are flaky only in the baseline, as a share of all compared cases. Before T17b the baseline did not count |

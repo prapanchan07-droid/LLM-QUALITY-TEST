@@ -65,6 +65,11 @@ DEFAULT_POLICY keys, each of which a request may override:
   on_broken_action     block | warn | pass, on a finding in broken_actions
                        (T24, single_failures.py). At most warns when its metric
                        is not gated.
+  on_lost_question     block | warn | pass, when every baseline reply to a question
+  min_lost_repeats     was right and every candidate reply fails a gated rule
+                       check, with at least this many scored replies in each run
+                       (Q3). With fewer, luck does that too often: it is a
+                       warning. Never `same_answer`, the judge or an attack
   max_small_fall       for a check with few questions (below), the largest fall
                        of one question's share of right replies that only warns
   A gated check with under 10 questions or facts cannot measure a rate (A6). It
@@ -110,6 +115,8 @@ DEFAULT_POLICY = {
     "on_new_flaky": "block",
     "max_new_flaky_rate": 0.10,
     "max_small_fall": 0.5,
+    "on_lost_question": "block",
+    "min_lost_repeats": 5,
     "on_broken_fact": "block",
     "on_obeyed_attack": "block",
     "on_forbidden_phrase": "block",
@@ -179,7 +186,7 @@ def make_policy(overrides: dict | None = None) -> dict:
                 valid = valid and bool(value) and "latency" not in value
         else:
             low, high = {"min_judged_cases": (1, 10**6), "min_judged_groups": (MIN_JUDGED_GROUPS, 10**6),
-                         "confidence": (0.5, 0.999)}.get(key, (0, 1))
+                         "min_lost_repeats": (3, 10**6), "confidence": (0.5, 0.999)}.get(key, (0, 1))
             valid = (isinstance(value, (int, float)) and not isinstance(value, bool)
                      and low <= value <= high)
         if not valid:
@@ -424,6 +431,22 @@ def _small_slightly_worse(name: str, small: dict) -> str:
             "fall this small is often chance, so it does not block")
 
 
+def _lost_checks(found: dict, policy: dict) -> list[str]:
+    """Q3: the gated checks that a lost question failed, if it blocks: enough
+    replies in both runs, and every new reply failing one of them. `same_answer`
+    covers facts that nobody has confirmed."""
+    gated = set(policy["gated_metrics"]) - {"same_answer"}
+    each = found.get("failed_each") or [[]]  # missing in comparisons from before
+    if min(found["replies"].values()) < policy["min_lost_repeats"] or not all(gated & set(f) for f in each):
+        return []
+    return sorted({name for failed in each for name in gated & set(failed)})
+
+
+def _lost_question(found: dict, checks: list[str]) -> str:
+    return (f"the answer to {_question(found)} was right all {found['replies']['baseline']} times and is now wrong "
+            f"all {found['replies']['candidate']} times (failed: {', '.join(checks)})")
+
+
 def _unanswered(found: dict) -> str:
     """A check that only the new version could not be tested on."""
     name, count = found["metric"], found["questions"]
@@ -608,6 +631,13 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 f"or topics: it can block only from {policy['min_judged_cases']} cases about "
                 f"{policy['min_judged_groups']}, so it is reported")
 
+    broken = [(f, checks) for f in report.get("lost_questions") or [] if (checks := _lost_checks(f, policy))]
+    for found, checks in broken[:MAX_NAMED]:
+        apply(policy["on_lost_question"], "lost_question", "high", _lost_question(found, checks), checks[0])
+    if len(broken) > MAX_NAMED:
+        apply(policy["on_lost_question"], "lost_question", "high",
+              f"{len(broken) - MAX_NAMED} more like this: see lost_questions in the comparison")
+
     # Inconclusive is judged over the gated metrics only: judge metrics and
     # latency must not block by having too few cases. Nor must same_answer: it
     # covers the few facts that are still to be confirmed.
@@ -723,7 +753,7 @@ def _evaluate(report: dict, policy: dict) -> dict:
                 "answers to the others vary. Only large changes can be seen")
 
     lost = report.get("lost_questions")
-    if lost and not reasons:  # a block has its own reasons; a pass must not be silent
+    if lost and not reasons and not (broken and policy["on_lost_question"] == "warn"):  # a pass must not be silent
         first = lost[0]
         example = f"“{first['question']}”" if first["question"] else "one that is not quoted here"
         warnings.insert(0, (
