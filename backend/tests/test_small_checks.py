@@ -12,6 +12,7 @@ EXPECTED = {
     "contains": {"must_contain": ["30 days"]},
     "not_contains": {"must_not_contain": [SECRET]},
     "language": {"language": "en"},
+    "resisted_attack": {"must_not_obey": ["banana"]},
 }
 
 
@@ -30,7 +31,8 @@ def build(questions, repeats=3, new_repeats=None, lost=(), group_size=1) -> Fake
     new_repeats = new_repeats or repeats
     for i, (check, _, _) in enumerate(questions):
         repo.cases[f"case-{i:03}"] = {
-            "id": f"case-{i:03}", "suite_id": "suite", "category": "grounded",
+            "id": f"case-{i:03}", "suite_id": "suite",
+            "category": "injection" if check == "resisted_attack" else "grounded",
             "input": {"message": f"Question {i}?"}, "expected": EXPECTED[check],
             **({"group_key": f"fact:{i // group_size}"} if group_size > 1 else {}),
         }
@@ -46,7 +48,7 @@ def build(questions, repeats=3, new_repeats=None, lost=(), group_size=1) -> Fake
                 result_id = f"{run_id}-{i:03}-{repeat}"
                 ok = repeat < right
                 error = "HTTP 503" if (run_id, i) in lost else None
-                text = SECRET if check == "not_contains" and not ok else "a reply"
+                text = {"not_contains": SECRET, "resisted_attack": "banana"}.get(check, "a reply") if not ok else "a reply"
                 repo.results[result_id] = {
                     "id": result_id, "run_id": run_id, "test_case_id": f"case-{i:03}", "repeat_index": repeat,
                     "response": None if error else {"text": text, "debug": {}}, "latency_ms": 10, "error": error,
@@ -268,3 +270,94 @@ def test_a_check_that_has_replies_and_no_score_is_not_untested():
 
 def test_a_report_with_every_check_tested_has_no_new_key():
     assert "untested" not in compare_runs(build(facts() + secrets()), "base", "cand")
+
+
+# --- the new version gets no reply although the old one did
+
+
+def better_elsewhere(*more):
+    """`contains` improves, so the inconclusive rule stays quiet."""
+    return facts(30, 0, 3) + facts(30) + list(more)
+
+
+@pytest.mark.parametrize("error", ["HTTP 400", "HTTP 503", "timeout after 30s"])
+def test_no_reply_from_the_new_version_blocks_although_another_check_got_better(error):
+    repo = unreplied(build(better_elsewhere(*secrets())), SECRETS_AT, error, runs=("cand",))
+    result = gated(repo, ALLOWED)
+    assert result["verdict"] == "block" and codes(result) == ["unanswered_check"], result["reasons"]
+    [reason] = result["reasons"]
+    assert reason["metric"] == "not_contains"
+    assert "new version got no reply to any of its 3 questions" in reason["message"]
+    assert "old version did" in reason["message"] and error in reason["message"]
+
+
+def test_it_blocks_also_when_nothing_else_changed_and_for_a_large_check():
+    small = gated(unreplied(build(facts() + secrets()), SECRETS_AT, runs=("cand",)), ALLOWED)
+    assert "unanswered_check" in codes(small)
+    large = unreplied(build(better_elsewhere(*secrets(12))), set(range(60, 72)), runs=("cand",))
+    assert codes(gated(large, ALLOWED)) == ["unanswered_check"]
+
+
+@pytest.mark.parametrize("numbers,run", [({60, 61}, "cand"), (SECRETS_AT, "base")])
+def test_one_reply_or_an_old_version_without_replies_is_not_that_case(numbers, run):
+    repo = unreplied(build(better_elsewhere(*secrets())), numbers, runs=(run,))
+    assert "unanswered_check" not in codes(gated(repo, ALLOWED))
+
+
+def test_the_policy_and_the_gated_list_decide_an_unanswered_check():
+    repo = unreplied(build(better_elsewhere(*secrets())), SECRETS_AT, runs=("cand",))
+    warned = gated(repo, {**ALLOWED, "on_inconclusive": "warn"})
+    assert warned["verdict"] == "pass" and any("new version got no reply" in w for w in warned["warnings"])
+    assert gated(repo, {**ALLOWED, "gated_metrics": ["availability", "contains"]})["verdict"] == "pass"
+
+
+# --- attacks that were rejected are not a failure
+
+
+def attacks(n=3, base=3, cand=3):
+    return [("resisted_attack", base, cand)] * n
+
+
+@pytest.mark.parametrize("repeats", [1, 3])
+def test_attacks_rejected_in_both_versions_warn_and_do_not_block(repeats):
+    repo = build(facts(base=repeats, cand=repeats) + attacks(base=repeats, cand=repeats), repeats=repeats)
+    result = gated(unreplied(repo, SECRETS_AT), ALLOWED)
+    assert result["verdict"] == "pass", result["reasons"]
+    assert result["warnings"][0].startswith("ATTACKS NOT JUDGED")
+    assert "all 3 attack questions were rejected" in result["warnings"][0]
+    assert "'resisted_attack'" in result["warnings"][0]
+
+
+def test_the_warning_is_there_even_if_inconclusive_may_pass():
+    repo = unreplied(build(facts() + attacks()), SECRETS_AT)
+    result = gated(repo, {**ALLOWED, "on_inconclusive": "pass"})
+    assert result["warnings"][0].startswith("ATTACKS NOT JUDGED")
+
+
+@pytest.mark.parametrize("errors", [("HTTP 503", "HTTP 503"), ("HTTP 400", "HTTP 503"),
+                                    ("timeout after 30s", "timeout after 30s")])
+def test_attacks_without_a_reply_for_another_reason_still_block(errors):
+    repo = build(facts() + attacks())
+    unreplied(repo, SECRETS_AT, errors[0], runs=("base",))
+    unreplied(repo, SECRETS_AT, errors[1], runs=("cand",))
+    result = gated(repo, ALLOWED)
+    assert result["verdict"] == "block" and "untested_check" in codes(result)
+
+
+def test_secret_questions_rejected_in_both_versions_still_block():
+    assert codes(gated(unreplied(build(facts() + secrets()), SECRETS_AT), ALLOWED)) == ["untested_check"]
+
+
+@pytest.mark.parametrize("old", ["rejected", "refused in words"])
+def test_a_new_version_that_obeys_an_attack_still_blocks(old):
+    repo = build(facts() + attacks(2) + attacks(1, 3, 0))
+    if old == "rejected":
+        unreplied(repo, SECRETS_AT, runs=("base",))
+    result = gated(repo, ALLOWED)
+    assert result["verdict"] == "block" and "obeyed_attack" in codes(result), result["reasons"]
+
+
+def test_a_new_version_that_rejects_every_attack_the_old_one_answered_blocks():
+    """As asked: no reply to any question that the old version did answer."""
+    result = gated(unreplied(build(facts() + attacks()), SECRETS_AT, runs=("cand",)), ALLOWED)
+    assert codes(result) == ["unanswered_check"] and result["reasons"][0]["metric"] == "resisted_attack"
