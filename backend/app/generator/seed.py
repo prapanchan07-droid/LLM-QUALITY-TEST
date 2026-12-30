@@ -154,9 +154,9 @@ def make_fact(id: str, answer: str, question: str | None, language: str | None,
 _BLOCK_END = re.compile(r"</(?:p|h[1-6]|div|li|body|html|section|article|ul|ol|table|tr|title)>|<br\s*/?>",
                         re.IGNORECASE)
 _TAG = re.compile(r"</?[a-zA-Z][^<>]{0,300}>|<![^<>]{0,300}>")
-# A heading of level 2 to 6. Its text may hold tags, and is bounded so that a page
+# A heading of level 1 to 6. Its text may hold tags, and is bounded so that a page
 # of unclosed headings stays quick.
-_HEADING = re.compile(r"<h([2-6])\b[^<>]{0,300}>(.{0,500}?)</h\1\s*>", re.IGNORECASE | re.DOTALL)
+_HEADING = re.compile(r"<h([1-6])\b[^<>]{0,300}>(.{0,500}?)</h\1\s*>", re.IGNORECASE | re.DOTALL)
 
 
 def _as_markdown(heading: re.Match) -> str:

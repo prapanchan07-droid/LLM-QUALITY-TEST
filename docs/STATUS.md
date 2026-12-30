@@ -120,4 +120,7 @@ Status values: todo, in progress, review, done.
 | Playground tests (T68) | done | Claude Code | t68-playground-tests (merged, PR #135) | 2026-12-30 |
 | Runs screen load errors (T69) | done | Claude Code | t69-runs-screen (merged, PR #136) | 2026-12-30 |
 | Gate rule changes (T71) | done | Claude Code | t71-gate-rules (merged, PR #137) | 2026-12-30 |
+| Denials and `<h1>` (T72) | review | Claude Code | t72-denial-and-h1 | 2026-12-30 |
+| Stop a dead run (T73) | review | Claude Code | t73-stop-dead-run | 2026-12-30 |
+| Archived apps refuse work (T74) | review | Claude Code | t74-archived-apps | 2026-12-30 |
 | API and SRS docs (T78) | review | Claude Code | t78-docs-current | 2026-12-30 |
