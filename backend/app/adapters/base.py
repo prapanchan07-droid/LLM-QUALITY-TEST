@@ -24,6 +24,10 @@ class NotSent(Exception):
 
 
 class Adapter(ABC):
+    async def ask_ahead(self, case_input: dict):
+        """`send` for one question that does not wait behind the others."""
+        return await self.send(case_input)
+
     async def before_request(self) -> None:
         """Awaited before every request to the app. The job that uses the adapter
         replaces it to count and space them (app/core/allowance.py)."""
