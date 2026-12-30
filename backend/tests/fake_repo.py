@@ -252,6 +252,8 @@ class FakeRepository:
         key = {k: fields[k] for k in ("run_id", "test_case_id", "repeat_index")}
         existing = self._find(self.results, **key)
         if existing:
+            if existing["error"]:  # asked again by a continued run
+                existing.update({**fields, "created_at": self._clock()})
             return existing["id"]
         return self._add(self.results, {**fields, "created_at": self._clock()})
 

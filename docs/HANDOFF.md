@@ -2812,3 +2812,19 @@ suggestions: {
 - Errors: show `detail`. With `409`, run the analysis again, because what is saved has changed. `429` can have `retry_at`.
 - A take reads the repository again, so it counts as one of the 10 analyses and can take as long.
 - Facts, file names and tool names come from a repository: show them as text, never as HTML.
+
+## 2026-12-29, Claude Code, audit fixes A4, C1 to C3, D1 to D5, D7 to D10 (night part 2)
+
+No PASS or BLOCK rule changed. What a screen may see that is new:
+
+- `evaluation_status: "done"` can now come with a text in `evaluation_error`: the judge gave no verdict, or no reply could be scored.
+- `POST /runs/{id}/continue` also works when questions failed with 429, 502 to 504, a network error or a wrong key.
+- Comparing a run with itself adds a warning. A run whose attempts all failed gives `422` with the reason.
+- Starting a run of an empty suite gives `422`. An app name of only spaces gives `422`.
+
+### For Antigravity
+
+- C2: the field "Key variable name (optional)" is only optional when the server can store keys (`GET` of the app's key state says so) and the user is the operator. Otherwise do not call it optional.
+- D6: a run whose every reply failed shows "completed", "Evaluation status: done" and "not evaluated yet" together. Show `evaluation_error` as the main message there.
+- C1: offer "Continue" when a finished run has errors, not only when results are missing. The API answers `409` if there is nothing to ask again.
+- Two apps can have the same name. Show the date or the id beside them in pickers.

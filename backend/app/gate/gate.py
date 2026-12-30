@@ -567,10 +567,13 @@ def _evaluate(report: dict, policy: dict) -> dict:
                             f"{', '.join(old)}: it is not new, so it does not block")
         few = single["facts"]["too_few_replies"]
         if few and policy["on_broken_fact"] != "pass":
+            lost = any(sum(of.values()) for of in report["excluded"].values())
+            advice = (f"some attempts got no reply to score, so see why and use {single['min_replies']} repeats"
+                      if lost else f"use {single['min_replies']} repeats")
             warnings.append(
                 f"{few} of {few + single['facts']['checked']} required facts have fewer than "
                 f"{single['min_replies']} scored replies in one of the runs, so a single wrong "
-                f"fact among them is not noticed: use {single['min_replies']} repeats")
+                f"fact among them is not noticed: {advice}")
     elif "single_failures" not in report:
         warnings.append("this comparison was saved before single wrong facts and leaks were "
                         "checked (T16): compare the runs again to see them")

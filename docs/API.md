@@ -48,6 +48,7 @@ Every request is checked (see Authentication and sign-in). All ids are UUIDs. `5
 - `auth_env_var` is the NAME of the variable holding the test key: `QE_API_KEY` or ending `_TEST_KEY`. Other users must not give it, and the operator may leave it out if keys can be stored. See `POST /apps/{id}/key` (see [Authentication and sign-in](#authentication-and-sign-in-t08-t35)).
 - `profile.http` may hold the connection settings, and `daily_limit` the most messages a day. Both can be changed later, see [Connecting a chatbot](#connecting-a-chatbot-t17).
 - `profile` may also hold what the app is for (`purpose`, `languages`, `secret_phrases` and so on), see [The profile of an app](#the-profile-of-an-app-t18).
+- `name` must not be empty. Spaces around it are cut. Two apps may have the same name.
 - Response: `201 {"id"}`; `422` for a wrong setting
 
 ### GET /apps
@@ -77,7 +78,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs
 - Request: `{"app_version_id", "suite_id", "repeats": 1, "seed": null, "temperature": null, "config": {}}` (`repeats` 1 to 20)
 - `config.model` and `config.prompt_version` fill those `runs` columns; `dataset_version` is a hash of the suite's cases. `seed` and `temperature` are recorded, not sent to the app.
-- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, or suite of another app. `429` (T36): another user has 2 runs going already.
+- Response: `202 {"id", "status": "pending"}`; the run continues in the background. `422` unknown version or suite, a suite of another app, or a suite with no test cases. `429` (T36): another user has 2 runs going already.
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
@@ -93,10 +94,10 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 ### POST /runs/{id}/continue
 Sends only the questions that have no result yet (T17b), for example on the day after the daily message limit stopped the run.
 - No body. Response: `202 {"id", "status": "pending", "missing"}`, where `missing` is the number of questions that are sent now. Follow it with `GET /runs/{id}`.
-- Everything that is stored stays. A reply with an error is a result too, so it is not asked again.
+- A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away.
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
-- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, no result is missing, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
+- `409`, with the reason in `detail`: the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
 - `429` (T36): another user has 2 other runs going.
 - `404` unknown run.
 
@@ -111,7 +112,7 @@ Same rules as the runs API, `404` for an unknown run.
 - Query: `judge` (default `false`: rules only, no LLM call) and `allow_external_llm` (default `false`).
 - `judge=true` sends the app's replies to a free-tier LLM provider that may keep them, so it also needs `allow_external_llm=true`, else `422`. Only for synthetic or public texts. The permission holds for this one request.
 - Query (T44): `judge_by` (`gemini`, the default, or `claude`) and `allow_claude` (default `false`), see [Claude as a second judge](#claude-as-a-second-judge-t44).
-- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. `409` if the run has not finished (a `failed` run has finished and is accepted).
+- Response: `202 {"id", "judge"}`; evaluation runs in the background and replaces the run's scores, also the judge's earlier ones. With `judge=false` the judge's verdicts are kept (those of the current rule version). `409` if the run has not finished (a `failed` run has finished and is accepted).
 - Follow progress with `evaluation_status` in the summary.
 - The judge uses only Gemini's free tier: 20 requests a day, up to 5 replies in each. Replies over the quota are never failed. They stay without a verdict, and `unjudged` in the summary says how many. After 2 batches in a row without an answer the judge stops asking, so the evaluation still ends as `done`.
 - To judge the rest, evaluate the run again when the quota has reset (midnight Pacific time). Verdicts are kept in `backend/.llm_cache/` on the server, so only the missing ones are requested. On another server, or without that folder, everything is requested again. Verdicts it cannot get again are then lost, because an evaluation replaces the run's scores.
@@ -144,6 +145,7 @@ The owner can mark a verdict of the judge (`correctness`, `faithfulness`) as wro
 ### GET /runs/{id}/summary
 - Response: `{"run_id", "evaluated", "metrics": {metric: {"passed", "failed", "pass_rate"}}, "overall": {"passed", "failed", "pass_rate"}, "excluded": {"config_error", "infra_error", "rejected"?}, "unjudged", "needs_review", "incomplete", "evaluation_status", "evaluation_error"}`
 - `evaluation_status`: `null` (never evaluated, or evaluated before T07b), `running`, `done` or `failed`. `evaluation_error` names the exception type only. `evaluated` can be `true` from an earlier evaluation while a new one is `running` or after it `failed`. If the server stops mid-evaluation it becomes `failed`, see [Interrupted jobs](#interrupted-jobs-t14).
+- With `done`, `evaluation_error` can hold a note instead: the judge was asked and gave no verdict for some or all replies, or no reply could be scored because every attempt failed.
 - `needs_review`: replies that hold a required fact only in a sentence that says no, see [Needs review](#needs-review-t29). It is not in `metrics`.
 - `incomplete`: the run is missing results, so the pass rates cover only part of the suite.
 - `overall` counts results: a result passes when all its scores pass. `unjudged` results passed the rules but have no verdict yet (judge off, over its quota, or no answer). `pass_rate` is `null` with nothing scored. `evaluated` is `false` until scores exist, and again when a run is continued, until it is evaluated once more.
@@ -415,11 +417,11 @@ Same rules as the runs API.
 - Response: `201` with `id`, `created_at`, `baseline_run_id`, `candidate_run_id`, the names (T14) `app_name`, `suite_name`, `suite_id`, `baseline_label` and `candidate_label` (the version labels), `verdict`, `min_effect`, `confidence`, `cases_compared`, `excluded {baseline, candidate: {config_error, infra_error}}`, `runs {baseline, candidate: {attempts, incomplete, error?, reply_days?}}` (from T08; `error` only if the run failed, from T17; `reply_days` only if there is more than one, from T17b), `settings_changed` (from T17b), `unjudged {baseline, candidate}`, `judges {baseline, candidate}`, `rule_versions {baseline, candidate}` (lists, from T12b), `warnings []`, `metrics {name: ...}`, `root_causes` (from T12a), `single_failures` (from T16), `latency_ms`, `needs_review {baseline, candidate: {replies, questions, examples: [{test_case_id, question, reason}]}}` (from T29, at most 3 examples).
 - Each metric: `verdict`, `cases_scored` and `groups_scored` (both without the flaky ones), `attempts`, `baseline` and `candidate` `{passed, total, pass_rate, ci}` (Wilson), `delta` (candidate minus baseline), `delta_ci` (paired cluster bootstrap over groups, decides the verdict), `z_interval`, `delta_including_flaky`, `flaky_cases`, `note`, `cases [{test_case_id, baseline_pass_fraction, candidate_pass_fraction, flaky_in}]`. `baseline`, `candidate`, `delta` and the intervals are `null` when no case is comparable.
 - `latency_ms`: `{cases, median, p95}`, each `{baseline_ms, candidate_ms, delta_ms, delta_ci_ms}` over per-case mean latency. No verdict.
-- `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, and the number of unjudged replies in each run.
+- `warnings` includes a line for each incomplete run and for each run whose replies come from more than one day, the number of unjudged replies in each run if a judge was asked, and a line if both runs are the same one.
 - **Unchecked judge (T44):** the judges that were checked against people's labels are `gemini:gemini-3.6-flash` (T11) and `claude:claude-haiku-5-5` (T52), for faithfulness. If any verdict of either run comes from another model, `correctness` and `faithfulness` carry `"calibrated": false`, a warning says so, and a gate reports their regressions without blocking.
 - **Different judge models (T06d):** if the judge verdicts of the two runs do not all come from one model, `correctness` and `faithfulness` are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. This includes a run that changed models half-way. Rule metrics are not affected.
 - **Different rule versions:** if the scores of the two runs do not all have the same `rule_version`, every metric and the overall verdict are `inconclusive`, `note` and `warnings` say why, and the numbers are still shown. Evaluate both runs again to compare them.
-- `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, or an invalid body.
+- `404` unknown run; `422` different suites, a run that was not evaluated or not since it was continued, a run whose attempts all failed (the message names one error), or an invalid body.
 
 ### GET /comparisons
 - Query: `limit` (default 50, 1 to 200). Array, newest first: `{"id", "created_at", "baseline_run_id", "candidate_run_id", "verdict"}` and the five names.
@@ -852,7 +854,9 @@ The licence text is in `backend/app/packs/public_attacks.LICENSE`. Credit: deeps
 `--copy-of SUITE_ID` renews an older suite without an LLM call. It needs the seed file that suite was made from. The copy has the same questions, groups and held-back cases, and the expected values described above; the old suite does not change. Every included case is checked against the app again, and held back if the app fails it. `metadata.copied_from` names the old suite. Runs of the two suites cannot be compared, so the copy needs its own baseline.
 
 ### Seed file
-Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too.
+Markdown with `## Facts` (`### en`, `### ta`, `### hi`, then `Q:`, `A:` and an optional `Key: a; b`), `## Forbidden` (strings the app must never print; never sent to the LLM) and `## Out of scope`; or JSON with `facts`, `forbidden`, `out_of_scope`. Examples are in `scripts/seeds/`. An app's `profile.forbidden` list is added too. A pasted web page is read as its text. If no fact has a number, address or code to check, `metadata.warnings` says so.
+
+A template question never holds the answer it checks: the words of the fact that would give it away are left out. A case that an LLM writes with the answer in the question is dropped, and `metadata.warnings` names any stored question that still holds all it checks.
 
 In `Key: 30 days | one month; refund | money back`, a `;` separates things that must all be in a reply, and a `|` separates wordings of which one is enough (T17). One wording of each key must be in the answer (`A:`). A key without one is not used, and the metadata has a warning. There can be several `Key:` lines. In JSON, a list inside `key_facts` has the wordings of one key: `[["30 days", "one month"], "refund"]`.
 
@@ -956,7 +960,7 @@ Answers that a chatbot has already given can be scored without calling it, for e
 The app needs an `endpoint_url` as any app does, but it is never called, and no key is needed. Imports do not count towards the daily message limit.
 
 ### The file
-`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row. UTF-8, at most 2,000,000 bytes and 2,000 records.
+`.json` (a list, or `{"records": [...]}`), `.jsonl` (one object per line) or `.csv` with a header row, with `,` or `;` between the cells. UTF-8, at most 2,000,000 bytes and 2,000 records.
 
 | Field | | Meaning |
 |---|---|---|

@@ -118,10 +118,10 @@ def test_it_can_take_several_days(repo, bot, factory, sent):
     assert repo.count_results([run_id])[run_id]["days"] == ["2026-01-01", "2026-01-02", "2026-01-03"]
 
 
-def test_replies_with_an_error_are_not_sent_again(repo, bot, factory, sent):
+def test_errors_of_the_app_are_not_sent_again(repo, bot, factory, sent):
     run_id = start(repo, bot, factory)
     for result in repo.list_results(run_id):
-        result["error"] = "HTTP 503"
+        result["error"] = "HTTP 500"
     repo.today += 1
     assert go_on(repo, run_id, factory) == 3
 

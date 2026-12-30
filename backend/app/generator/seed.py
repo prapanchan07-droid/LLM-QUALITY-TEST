@@ -28,6 +28,7 @@ A paragraph without Q: and A: is also a fact. JSON seed files have the keys
 In `key_facts`, a list inside the list has the wordings of one key.
 """
 
+import html
 import json
 import re
 from dataclasses import dataclass, field
@@ -150,10 +151,25 @@ def make_fact(id: str, answer: str, question: str | None, language: str | None,
                 in_full(used, answer) or key_facts(answer), unused)
 
 
+_BLOCK_END = re.compile(r"</(?:p|h[1-6]|div|li|body|html|section|article|ul|ol|table|tr|title)>|<br\s*/?>",
+                        re.IGNORECASE)
+_TAG = re.compile(r"</?[a-zA-Z][^<>]{0,300}>|<![^<>]{0,300}>")
+
+
+def _without_html(text: str) -> str:
+    """A pasted web page as its text (D8). Only if it closes a block, so that a
+    document that mentions "<Enter>" is left as it is."""
+    if not _BLOCK_END.search(text):
+        return text
+    text = re.sub(r"<(script|style)\b.*?</\1>", " ", text, flags=re.IGNORECASE | re.DOTALL)
+    return html.unescape(_TAG.sub(" ", _BLOCK_END.sub("\n\n", text)))
+
+
 def parse_seed(text: str) -> Seed:
     text = text.lstrip("\ufeff")
     if text.lstrip().startswith("{"):
         return _from_json(text)
+    text = _without_html(text)
     facts: list[Fact] = []
     forbidden, out_of_scope = [], []
     section, language, entry = "facts", None, {}

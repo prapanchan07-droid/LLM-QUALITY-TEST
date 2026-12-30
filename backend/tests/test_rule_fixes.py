@@ -108,7 +108,7 @@ def test_a_wrong_key_that_gives_403_is_still_a_setup_error():
                 result.update(error=NO_403, response=None)
         repo.replace_scores(run, [])
 
-    with pytest.raises(ComparisonError, match="has not been evaluated"):
+    with pytest.raises(ComparisonError, match="has no reply to score.*HTTP 403"):
         compare_again(everything, all_rejected)
 
 

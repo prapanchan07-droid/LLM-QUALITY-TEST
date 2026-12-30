@@ -81,6 +81,13 @@ class AppIn(BaseModel):
     def _allowed(cls, value: str | None) -> str | None:
         return value if value is None else check_auth_env_var(value)
 
+    @field_validator("name")
+    @classmethod
+    def _named(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("it is empty")
+        return value.strip()
+
 
 class VersionIn(BaseModel):
     label: str = Field(min_length=1)
@@ -136,7 +143,9 @@ def post_app(body: AppIn, repo: Repository = Depends(get_repository),
     if not caller.operator and body.auth_env_var:
         raise HTTPException(403, NO_VARIABLES)
     if caller.operator and not body.auth_env_var and not master_key():
-        raise HTTPException(422, "auth_env_var is required: " + NO_MASTER_KEY)
+        raise HTTPException(422, "give a 'Key variable name' (auth_env_var): the name of the server's variable "
+                                 "that holds the app's key. It can be left out only when QE_MASTER_KEY is set on "
+                                 "the server, so that a key can be stored from here")
     try:
         profile = new_profile(body.profile)
     except GeneratorError as exc:

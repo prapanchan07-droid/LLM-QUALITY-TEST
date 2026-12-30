@@ -110,3 +110,4 @@ Status values: todo, in progress, review, done.
 | AUDIT A6 | review | Claude Code | a6-small-checks | 2026-12-29 |
 | Untested check blocks | review | Claude Code | a6b-untested-check | 2026-12-29 |
 | Unanswered check blocks | review | Claude Code | a6c-unanswered-check | 2026-12-29 |
+| AUDIT A4, C1-C3, D1-D5, D7-D10 | review | Claude Code | night-2-usability | 2026-12-29 |

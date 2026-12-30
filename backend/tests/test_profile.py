@@ -414,7 +414,8 @@ def test_a_facts_file_needs_no_llm():
 def test_a_json_facts_file_and_a_broken_one():
     text = json.dumps({"facts": [{"answer": "The main gate closes at 10 PM."}]})
     draft = from_material(prepare([(read("f.json", text.encode()), text)]), [], [], None)
-    assert draft.facts[0]["question"] == "Tell me about this: The main gate closes at 10 PM."
+    # Without the time, which is what the reply has to state (A4).
+    assert draft.facts[0]["question"] == "Tell me about this: The main gate closes at"
     for name, broken in (("f.json", '{"facts": 7}'), ("f.md", "Q: a?\nA: b\n## Out of scope\n- | x")):
         with pytest.raises(GeneratorError, match=f"{name}: "):
             prepare([(read(name, broken.encode()), broken)])
