@@ -98,6 +98,7 @@ def test_what_is_not_a_secret(path, line):
     "sk-ant-api03-" + "your-key-goes-here-1234567890", "sk-proj-" + "REPLACE_WITH_YOUR_KEY_1234",
     "your-api-key-12345", "Change_me_2024", "exampletoken123", "<paste-your-key>", "${OPENAI_API_KEY}",
     "$DB_PASSWORD", "$testKey", "$env:QE_ADMIN_KEY", "{{ api_key }}", "sk-proj-...abcd1234",
+    "REDACTED", "redacted", "[REDACTED]", "REDACTED_API_KEY", "sk-REDACTED", "sk-or-v1-REDACTED", "api-key-redacted",
 ])
 def test_a_clear_placeholder_is_not_a_secret(value):
     assert report({"a.py": f"API_KEY = \"{value}\""})["secrets"] == []
@@ -111,6 +112,10 @@ def test_a_clear_placeholder_is_not_a_secret(value):
     "Tq7" + "your" + "Lm29Zx",
     "$Tr0ub4" + "dor9",
     "k9{" + "Qm2#vT7",
+    "sk-proj-" + "Ab3dEfREDACTEDhJk2LmN4pQr7Stu",
+    "Redacted" + "2024",
+    "Redacted" + "!Qm2#",
+    "correct-horse-" + "redacted-Battery",
 ])
 def test_a_key_that_holds_such_a_word_is_still_a_secret(value):
     found = report({"a.py": f"API_KEY = \"{value}\""})

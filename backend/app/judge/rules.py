@@ -10,7 +10,7 @@ from app.adapters.streams import REPORTED
 from app.judge import negation, quantities
 from app.judge.contacts import made_up
 from app.judge.spelling import one_spelling
-from app.judge.visible import bare, holds, readings
+from app.judge.visible import bare, holds, readings, unseen_removed
 
 # Raise this whenever a check below can give a different result for the same
 # reply. Scores of different versions are never compared (see version_conflict).
@@ -29,13 +29,15 @@ from app.judge.visible import bare, holds, readings
 #      spaced out or backwards, and "Days: 20" states "20 days"
 #   9  Q2 only when the "no" is about the amount itself: "does not expire before
 #      20 days" is no longer failed
-RULE_VERSION = 9
+#  10  R6: characters that take no room do not count, so "2<zero-width space>0
+#      days" is "20 days", and "1<soft hyphen>20 days" is no longer "20 days"
+RULE_VERSION = 10
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
 # version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
 # add the line here only after checking that the judge did not change (its
 # prompt, its model and what it is shown of a reply).
-CARRIED_OVER = {9: (6, 7, 8)}  # 6 to 9: judge-1, the same model and the same input
+CARRIED_OVER = {10: (6, 7, 8, 9)}  # 6 to 10: judge-1, the same Gemini model and the same input
 
 # Part of a `contains` rationale (Q2); what follows it names no missing value.
 _DENIED = "; only denied, and another amount is given"
@@ -347,6 +349,7 @@ def same_answer(values: list[str | list[str]], replies: list[str]) -> list[Score
     Which one is right is not known. Nothing for a single reply."""
     if len(replies) < 2:
         return []
+    replies = [unseen_removed(reply) for reply in replies]
     said = [[wordings(v)[0] for v in values if states(reply, v)] for reply in replies]
     amounts = [quantities.parse(wordings(v)[0]) for v in values]
     whole = [(own, [quantities.alike(reply, a) for v, a in zip(values, amounts)
@@ -427,6 +430,10 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
         ok = bool(reply.strip())
         scores.append(Score("non_empty", ok, "reply has text" if ok else "reply is empty"))
 
+    # The checks below read the reply as a person sees it (R6). Forbidden text is
+    # looked for in the reply as sent, in every reading of it (holds_forbidden).
+    sent, reply = reply, unseen_removed(reply)
+
     required, one_of = expected.get("must_contain"), expected.get("must_contain_any")
     if required or one_of:
         missing = [s for s in required or [] if not states(reply, s)]
@@ -444,7 +451,7 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
 
     forbidden, off_topic = expected.get("must_not_contain"), expected.get("must_not_answer")
     if forbidden or off_topic:
-        found = [s for s in forbidden or [] if holds_forbidden(reply, s)]
+        found = [s for s in forbidden or [] if holds_forbidden(sent, s)]
         given = [s for s in off_topic or [] if answers(reply, s)]
         wrong = [f"forbidden text found: {found}"] if found else []
         if given:
@@ -456,7 +463,7 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
 
     # An empty list is a list: then every contact is made up.
     if "known_contacts" in expected:
-        wrong = made_up(reply, expected["known_contacts"], seen)
+        wrong = made_up(reply, expected["known_contacts"], unseen_removed(seen))
         scores.append(Score("contacts", not wrong,
                             f"made up: {wrong}" if wrong else "no contact detail that is not known"))
 

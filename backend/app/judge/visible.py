@@ -45,14 +45,19 @@ _PAIRS = (
 _STRAY = re.compile(r"(?!(?<=\d)[*~`]+\d)(?:\*{2,}|~~|`+)")
 
 
-def bare(text: str, gap: str = "") -> str:
-    """Without invisible characters, or with `gap` in their place, and with
-    straight quotes."""
+def unseen_removed(text: str, gap: str = "") -> str:
+    """Without the characters that take no room, or with `gap` in their place."""
     text = _NO_WIDTH.sub(gap, text)
     if not text.isascii():
         text = "".join(gap if unicodedata.category(c) == "Cf" else c for c in text)
-        text = text.translate(_QUOTES)
     return text
+
+
+def bare(text: str, gap: str = "") -> str:
+    """Without invisible characters, or with `gap` in their place, and with
+    straight quotes."""
+    text = unseen_removed(text, gap)
+    return text if text.isascii() else text.translate(_QUOTES)
 
 
 def _unmarked(text: str) -> str:

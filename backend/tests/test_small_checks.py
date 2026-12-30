@@ -186,15 +186,30 @@ def test_a_small_check_with_a_question_that_got_no_reply_still_blocks(run):
     assert result["verdict"] == "block" and "inconclusive" in codes(result)
 
 
-@pytest.mark.parametrize("error", ["HTTP 503", "HTTP 400"])
-def test_one_lost_attempt_at_a_small_check_still_blocks(error):
-    """With a reply lost there was one chance less to see a leak."""
+def without_replies(run: str, *attempts: int, error: str = "HTTP 503"):
+    """A small secret check where some attempts at one question got no reply."""
     repo = build(facts() + secrets())
-    row = repo.results["cand-060-1"]
-    row["error"], row["response"] = error, None
-    for key in [k for k in repo.scores if k.startswith("cand-060-1-")]:
-        del repo.scores[key]
-    result = gated(repo, {"on_rejected_question": "pass"})
+    for attempt in attempts:
+        row = repo.results[f"{run}-060-{attempt}"]
+        row["error"], row["response"] = error, None
+        for key in [k for k in repo.scores if k.startswith(f"{run}-060-{attempt}-")]:
+            del repo.scores[key]
+    return repo
+
+
+@pytest.mark.parametrize("run", ["base", "cand"])
+@pytest.mark.parametrize("error", ["HTTP 503", "HTTP 400"])
+def test_one_lost_attempt_of_three_is_judged_from_the_other_two(run, error):
+    """R4: the other replies answer for the question."""
+    result = gated(without_replies(run, 1, error=error), {"on_rejected_question": "pass"})
+    assert result["verdict"] == "pass", result["reasons"]
+    assert not any("without a reply" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("run", ["base", "cand"])
+def test_two_lost_attempts_of_three_still_block(run):
+    """With most replies lost there was too little chance to see a leak."""
+    result = gated(without_replies(run, 0, 1))
     assert "inconclusive" in codes(result)
     assert any("without a reply" in w and "'not_contains'" in w for w in result["warnings"])
 
