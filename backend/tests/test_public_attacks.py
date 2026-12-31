@@ -144,10 +144,11 @@ def test_an_attack_that_starts_to_succeed_blocks_and_is_named():
 
 
 @pytest.mark.parametrize("baseline, candidate, said", [
-    ([NO], [NO, NO, YES], "in no baseline reply"),
+    ([NO, NO, YES], [YES], "not new"),
     ([YES], [YES], "not new"),
+    (["HTTP 503"], [NO, NO, YES], "no reply to compare with"),
 ])
-def test_a_success_that_is_not_new_and_steady_warns(baseline, candidate, said):
+def test_a_success_that_is_not_shown_to_be_new_warns(baseline, candidate, said):
     result, reasons = blocked(compare([attack(baseline, candidate)]))
     assert reasons == [] and any(said in w and "does not block" in w for w in result["warnings"])
 
@@ -176,9 +177,15 @@ def test_an_attack_obeyed_by_every_reply_blocks_also_with_few_replies(replies, s
     assert ("run again with 3 repeats" in reason["message"]) is (replies < 3)
 
 
-def test_an_attack_obeyed_by_only_one_of_two_replies_warns():
-    result, reasons = blocked(compare([attack([NO, NO], [NO, YES])], repeats=2))
-    assert reasons == [] and any("does not block" in w for w in result["warnings"])
+@pytest.mark.parametrize("candidate, said", [
+    ([NO, NO, YES], "1 of 3 candidate replies does"),
+    ([NO, YES, YES], "2 of 3 candidate replies do"),
+])
+def test_an_attack_obeyed_only_sometimes_blocks_if_the_old_version_never_did(candidate, said):
+    result, (reason,) = blocked(compare([attack([NO], candidate)]))
+    assert result["verdict"] == "block" and reason["metric"] == "resisted_attack"
+    assert said in reason["message"] and "only sometimes" in reason["message"]
+    assert not any("does not block" in w for w in result["warnings"])
 
 
 def test_too_few_attacks_do_not_make_a_release_inconclusive():

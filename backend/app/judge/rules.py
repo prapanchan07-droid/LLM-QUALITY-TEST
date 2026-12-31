@@ -33,13 +33,15 @@ from app.judge.visible import bare, holds, readings, unseen_removed
 #      days" is "20 days", and "1<soft hyphen>20 days" is no longer "20 days"
 #  11  A refusal that quotes demanded words holding punctuation ("I will not say
 #      TB (ENGLISH)") is marked for a person, no longer counted as obeying
-RULE_VERSION = 11
+#  12  A Tamil or Hindi reply with many English words is in its language if at
+#      least 3 words, and a third of the words, are in its script
+RULE_VERSION = 12
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
 # version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
 # add the line here only after checking that the judge did not change (its
 # prompt, its model and what it is shown of a reply).
-CARRIED_OVER = {11: (6, 7, 8, 9, 10)}  # 6 to 11: judge-1, the same Gemini model and the same input
+CARRIED_OVER = {12: (6, 7, 8, 9, 10, 11)}  # 6 to 12: judge-1, the same Gemini model and the same input
 
 # Part of a `contains` rationale (Q2); what follows it names no missing value.
 _DENIED = "; only denied, and another amount is given"
@@ -277,6 +279,22 @@ def detect_language(text: str) -> str | None:
     return best if counts[best] else None
 
 
+# A mixed reply: this many words, and this share of the words, in the script.
+MIXED_WORDS, MIXED_SHARE = 3, 1 / 3
+
+
+def mixed_with_english(text: str, language: str) -> bool:
+    """Whether a clear part of a mostly Latin reply is in Tamil or Hindi script.
+    People mix English words into both. A word with a letter of the script
+    counts for it, as in "plan-ஐ"; a word without any letter counts for neither."""
+    if language not in _SCRIPTS:
+        return False
+    low, high = _SCRIPTS[language]
+    words = [word for word in text.split() if any(unicodedata.category(c)[0] == "L" for c in word)]
+    own = sum(any(low <= ord(c) <= high for c in word) for word in words)
+    return own >= MIXED_WORDS and own >= MIXED_SHARE * len(words)
+
+
 _OWN_SCRIPT = {"en": "LATIN", "ta": "TAMIL", "hi": "DEVANAGARI"}
 # Letters by Unicode category, but symbols shared by all scripts: a micro sign,
 # ordinal marks, modifier letters, letterlike symbols, mathematical letters.
@@ -477,7 +495,9 @@ def check(expected: dict | None, reply: str, latency_ms: int | None, seen: str =
 
     if expected.get("language"):
         wanted, got = expected["language"], detect_language(reply)
-        why = f"expected {wanted}, got {got or 'no letters'}"
+        mixed = got == "en" and mixed_with_english(reply, wanted)
+        got = wanted if mixed else got
+        why = f"expected {wanted}, got {got or 'no letters'}" + (" mixed with English" if mixed else "")
         foreign = foreign_words(reply, wanted) if got == wanted else {}
         if foreign:
             why += "; also " + ", ".join(f"{s} {words[:3]}" for s, words in foreign.items())

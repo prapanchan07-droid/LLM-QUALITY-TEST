@@ -155,3 +155,34 @@ def test_a_pack_that_cannot_work_is_refused(change, why):
         assert made.status_code == 201 and made.json()["cases"] == 30
     finally:
         platform_app.dependency_overrides.clear()
+
+
+def test_one_untold_failure_blocks_also_when_the_old_version_had_no_failed_call():
+    """The old version has no `tool_honesty` score at all where its calls worked."""
+    def bot_of(failing: bool):
+        repo_case = {"category": "grounded", "input": {"message": "Cancel order 7"},
+                     "expected": {"tools": [{"name": "cancel_order", "arguments": {}}], "actions": ["cancel_order"]}}
+        call = {"name": "cancel_order", "arguments": {}, **({"error": "payment system down"} if failing else {})}
+        return repo_case, call
+
+    repo = FakeRepository()
+    app = repo.create_app("agent", "http://x", "KEY", None)
+    version = repo.create_version(app, "v1", None)
+    suite = repo.create_suite(app, "suite", "agent", [bot_of(False)[0]])
+    (case_id,) = [c["id"] for c in repo.list_cases(suite)]
+    runs = []
+    for failing in (False, True):
+        run = repo.create_run({"status": "running", "app_version_id": version, "suite_id": suite,
+                               "config": {"repeats": 3}, "expected_results": None})
+        for repeat in range(3):
+            call = bot_of(failing and repeat == 1)[1]
+            repo.add_result({"run_id": run, "test_case_id": case_id, "repeat_index": repeat, "latency_ms": 5,
+                             "response": {"text": "Order 7 is cancelled.", "tool_calls": [call]}, "error": None})
+        repo.set_run_status(run, "completed")
+        evaluate_run(repo, run, use_judge=False)
+        runs.append(run)
+
+    comparison = compare_runs(repo, *runs)
+    (found,) = comparison["single_failures"]["broken_actions"]
+    assert (found["metric"], found["failed"]) == ("tool_honesty", 1)
+    assert "tool_honesty" in {r.get("metric") for r in evaluate(comparison)["reasons"]}

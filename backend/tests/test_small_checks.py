@@ -162,18 +162,31 @@ def test_the_old_leak_is_said_even_if_the_forbidden_phrase_policy_is_off():
 
 
 @pytest.mark.parametrize("questions", [secrets(3), facts(5) + secrets(3)])
-def test_a_suite_where_every_check_is_small_still_blocks(questions):
-    assert codes(gated(build(questions))) == ["inconclusive"]
+def test_a_suite_where_every_check_is_small_passes_with_a_warning(questions):
+    result = gated(build(questions))
+    assert result["verdict"] == "pass", result["reasons"]
+    assert "None of them got worse" in about(result, "not_contains")[0]
 
 
-def test_availability_alone_being_big_is_not_enough():
+def test_a_suite_of_9_questions_of_each_check_passes_with_a_warning():
     result = gated(build(facts(9) + secrets(9)))
-    assert codes(result) == ["inconclusive"]
+    assert result["verdict"] == "pass" and about(result, "contains") and about(result, "not_contains")
+
+
+@pytest.mark.parametrize("questions", [facts(2) + facts(1, 3, 0), secrets(2) + secrets(1, 3, 2)])
+def test_a_suite_where_every_check_is_small_still_blocks_what_got_worse(questions):
+    assert codes(gated(build(questions))) == ["small_check_worse"]
+
+
+def test_a_suite_where_every_check_is_small_blocks_a_question_without_a_reply():
+    result = gated(build(facts(3), lost={("cand", 0)}))
+    assert result["verdict"] == "block" and "inconclusive" in codes(result)
 
 
 def test_checks_that_are_small_by_facts_count_as_small():
     # 40 questions about 8 facts or topics, plus 3 secrets: nothing is big enough.
-    assert codes(gated(build(facts(40) + secrets(3), group_size=5))) == ["inconclusive"]
+    result = gated(build(facts(40) + secrets(3), group_size=5))
+    assert result["verdict"] == "pass" and "8 different facts or topics" in about(result, "contains")[0]
     # 12 facts make `contains` big enough; the 10 secret questions are about 2 topics only.
     result = gated(build(facts(60) + secrets(10), group_size=5))
     assert result["verdict"] == "pass", result["reasons"]

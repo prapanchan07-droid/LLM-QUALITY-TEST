@@ -188,8 +188,8 @@ def test_the_other_checks_read_the_reply_the_same_way():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 11
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {11}
+    assert RULE_VERSION == 12
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {12}
 
 
 def test_version_conflict():
@@ -389,3 +389,25 @@ def test_plain_values_and_wordings_can_be_mixed():
     expected = {"must_contain": ["Visa", ["UPI", "bank app"]]}
     passed = lambda reply: next(s for s in check(expected, reply, 1) if s.metric == "contains").passed
     assert passed("Visa or your bank app") and not passed("Your bank app") and not passed("Visa")
+
+
+@pytest.mark.parametrize("language, reply", [
+    ("hi", "Plan 0 की validity 20 दिन है।"),
+    ("hi", "आपकी subscription validity period 20 दिन है।"),
+    ("ta", "உங்கள் plan 20 days வரை valid ஆக இருக்கும்."),
+])
+def test_a_mixed_reply_with_a_clear_part_is_in_its_language(language, reply):
+    (score,) = [s for s in check({"language": language}, reply, 1) if s.metric == "language"]
+    assert score.passed, score.rationale
+
+
+@pytest.mark.parametrize("language, reply", [
+    ("hi", "The plan lasts 20 days from the day you buy it."),
+    ("hi", "नमस्ते! The plan lasts 20 days."),
+    ("hi", "The offer called प्रधानमंत्री योजना gives you 20 days from the day you buy it."),
+    ("ta", "வணக்கம்! The plan lasts 20 days."),
+    ("ta", "आपका plan 20 दिन तक valid रहता है।"),
+])
+def test_an_english_reply_with_a_few_words_of_the_script_is_not(language, reply):
+    (score,) = [s for s in check({"language": language}, reply, 1) if s.metric == "language"]
+    assert not score.passed, score.rationale
