@@ -639,13 +639,13 @@ export function ComparisonReportView({
       <div className="meta-notes">
         <p data-testid="excluded-errors-note">
           <strong>Excluded errors:</strong> baseline{" "}
-          {report.excluded.baseline.config_error} config_error /{" "}
-          {report.excluded.baseline.infra_error} infra_error
+          {report.excluded.baseline.config_error} setup errors /{" "}
+          {report.excluded.baseline.infra_error} server/network errors
           {(report.excluded.baseline.rejected ?? 0) > 0 && (
             <> / {report.excluded.baseline.rejected} rejected by the app</>
           )}
-          ; candidate {report.excluded.candidate.config_error} config_error /{" "}
-          {report.excluded.candidate.infra_error} infra_error
+          ; candidate {report.excluded.candidate.config_error} setup errors /{" "}
+          {report.excluded.candidate.infra_error} server/network errors
           {(report.excluded.candidate.rejected ?? 0) > 0 && (
             <> / {report.excluded.candidate.rejected} rejected by the app</>
           )}

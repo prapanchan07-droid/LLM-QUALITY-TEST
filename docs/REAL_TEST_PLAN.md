@@ -2,7 +2,7 @@
 
 For the project owner. You test the whole path by hand with two real chatbots: add it, make a suite, run it, run it again, break it on purpose, and see the gate block it.
 
-**What was checked and what was not.** The expected verdicts below come from an offline rehearsal with fake chatbots and the same seed texts: an unchanged second run passed and the planned change was blocked, for both bots. No real chatbot or AI was called. The AURA start commands were read from its code and README, not run. A real chatbot words things differently each time, so small differences are possible.
+**What was checked and what was not.** Every step was rehearsed on screen (T81) with a temporary database, the real college bot and AURA code, and a fake AI behind both: the buttons, the messages and the verdicts below are what appeared. No real AI was asked, so a real chatbot words things differently, and small differences are possible.
 
 **Not covered here:** the AI judge (keep **Use LLM judge** unticked), public attack tests, conversation and agent suites, imported recordings, sign-in.
 
@@ -30,37 +30,39 @@ The two bots can be done on the same days. Only if AURA also uses your Groq key 
 
    **Expected:** `OK:` lines for mock_app, API server, Dashboard, college_bot, and `OK: Database connection works.`
    If college_bot is skipped, `COLLEGE_APP_TEST_KEY` or `GROQ_API_KEY` is empty in `.env`.
-3. Open http://127.0.0.1:5173 and type your admin key in the top bar.
+3. Open http://127.0.0.1:5173. On the **Sign in** page, type your admin key under **Admin key (local setup)** and click **Apply key**.
 
 Restart this way after every merge: a running server keeps the old rules.
+
+The platform counts a day's messages from 05:30 India time (00:00 UTC). If pull request #151 is merged, **Use LLM judge** reads **Use AI judge**, and **No LLM (templates only)** reads **No AI (built-in templates only)**.
 
 ## Part A: college bot
 
 ### Day 1
 
-**A1. The app (1 message).** On **Apps**, open `college_bot` if it is still there. If not, add it: name `college_bot`, web address `http://127.0.0.1:8005/chat`, key variable name `COLLEGE_APP_TEST_KEY`, preset **Simple (demo apps)**, sources field path `debug.retrieved_chunks`.
-Set **Requests per minute** to `5` and **Daily message limit** to `95`. Click **Save and test**.
-**Expected:** `Connection OK` and the bot's reply.
+**A1. The app (1 message).** On **Apps**, open **Connection settings** of `college_bot` if it is still there. If not, add it: name `college_bot`, web address `http://127.0.0.1:8005/chat`, key variable name `COLLEGE_APP_TEST_KEY`, then **Add app**. Its connection settings open below.
+Click the preset **Simple (demo apps)**. Set **Sources field path** to `debug.retrieved_chunks`, **Requests per minute** to `5` and **Daily limit** to `95`. Click **Save and test**.
+**Expected:** `Connection OK` and the bot's reply, and above it `Sent today: 1 / 95`. A note that there is no text at `debug.retrieved_chunks` is normal for this test message.
 
-**A2. The suite (20 messages, about 4 minutes).** On **Generate suite**: app `college_bot`, suite name `plan-college`. Paste the whole of `demo_apps\college_bot\facts.md` into the seed text. **Most questions sent**: `20`. Leave the random seed at `7`, keep **No LLM (templates only)** ticked and the other boxes unticked. Click **Generate suite**.
-**Expected:** about 20 cases. A few may be held back if the bot already answers them wrongly. Warnings that there are too few cases for small changes to show are normal.
+**A2. The suite (20 messages, about 4 minutes).** On **Generate suite**: app `college_bot`, suite name `plan-college`. Paste the whole of `demo_apps\college_bot\facts.md` into the seed text. **Most questions sent**: `20`. Leave the random seed at `7`, keep the six categories and **No LLM (templates only)** ticked and the other boxes unticked. Click the **Generate suite** button under the boxes (the menu tab has the same name).
+**Expected:** before you click, `20 for the suite + 60 for a run with 3 repeats = 80 of 94 left today`. After about 4 minutes the suite is `done`, with `Cases: 20 included / 20 generated`. A few may be `excluded as suspect` if the bot already answers them wrongly. Warnings that there are too few cases are normal.
 
-**A3. First run (60 messages, about 12 minutes).** On **Runs**: app `college_bot`, **New version** labelled `v1-baseline`, suite `plan-college`, repeats `3`.
-**Expected:** `Will send up to 60 message(s)` with enough left today. Click **Start run** and wait until it says completed.
-Open the run, leave **Use LLM judge** unticked, click **Evaluate**.
-**Expected:** scores for every case. Open **Quality report** and check that it opens. Read two or three failed replies, if any: was the bot really wrong?
+**A3. First run (60 messages, about 12 minutes).** On **Runs**: app `college_bot`. Click **New version**, type the label `v1-baseline`, click **Create version**. Suite `plan-college`, repeats `3`.
+**Expected:** `Will send up to 60 message(s) • 74 left today (limit 95) • at least 12.2 min`. Click **Start run** and wait until the status says completed.
+Click the run's id, leave **Use LLM judge** unticked, click **Evaluate**.
+**Expected:** `Evaluation status: done` with a pass rate for every check, and a **Quality report** button. Open it. Read two or three failed replies, if any: was the bot really wrong?
 
 ### Day 2: nothing changed
 
 **A4. Second run (60 messages).** Same as A3 with the version label `v2-unchanged` and the **same suite**. Evaluate it.
 
 **A5. Gate (no messages).** On **Gate**: baseline run `v1-baseline`, candidate run `v2-unchanged`, keep the default settings, click **Run gate**.
-**Expected:** `Gate: PASS`, with warnings about the small suite.
+**Expected:** `Gate: PASS`, with no reasons. A real chatbot may add warnings.
 If it says `BLOCK`, read the reasons and open the named question in the run. If the reply really was wrong, the platform is right.
 
 ### Day 3: one wrong fact on purpose
 
-**A6. Break one fact.** On **Cases**, check that `plan-college` has the question about the **semester examination fee**. In `demo_apps\college_bot\facts.md`, line 27, change `Rs 2,000` to `Rs 3,000` and save. Then restart:
+**A6. Break one fact.** On **Cases**, choose app `college_bot` and suite `plan-college`, and check that it has the question about the **semester examination fee** (rehearsed as `Before I decide: What is the semester examination fee?`). In `demo_apps\college_bot\facts.md`, line 27, change `Rs 2,000` to `Rs 3,000` and save. Then restart:
 
 ```powershell
 demo_apps\stop_demo.ps1
@@ -70,7 +72,7 @@ demo_apps\start_demo.ps1
 If the suite does not have that question, take another question in it whose answer has a number, and change that number in its English `A:` line.
 
 **A7. Third run (60 messages).** Version label `v3-changed`, same suite, 3 repeats. Evaluate it. Run the gate with baseline `v1-baseline` and candidate `v3-changed`.
-**Expected:** `Gate: BLOCK`. A reason names the semester examination fee question: all baseline replies had the fact and no new reply does. A second reason saying the runs cannot show that quality held is normal for a suite this small.
+**Expected:** `Gate: BLOCK`. The first reason, `A required fact broke completely (contains)`, names the semester examination fee question: all 3 baseline replies had the fact and none of the 3 new ones does. A second reason, `Not enough evidence to decide`, is normal for a suite this small.
 
 **A8. Put the fact back.**
 
@@ -95,18 +97,22 @@ $env:SUPABASE_URL=" "; $env:SUPABASE_JWT_SECRET=" "; $env:SUPABASE_ANON_KEY=" ";
 **Expected:** it starts on port 8000 and the log says `Authentication is off`. http://127.0.0.1:8000/api/v1/health answers.
 Do not start AURA's web app: it uses the dashboard's port. Test messages are saved in AURA's database as new conversations.
 
-**B2. The app (1 message).** On **Apps**, add: name `AURA`, web address `http://127.0.0.1:8000/api/v1/chat/messages`, no key variable name.
+**B2. The app (1 message).** The platform needs a key for every app, although AURA ignores it here. Add this line to the platform's `.env` (in `LLM quality test`), with any made-up word of 8 or more letters; no restart is needed:
+
+```text
+AURA_TEST_KEY=
+```
+
+Then on **Apps**, add: name `AURA`, web address `http://127.0.0.1:8000/api/v1/chat/messages`, key variable name `AURA_TEST_KEY`, and **Add app**.
 
 - **Question field name:** `message`
 - **Language field name:** leave empty (AURA refuses fields it does not know)
 - **Reply field path:** `content`
-- **Timeout:** `60`, **Requests per minute:** `10`, **Daily message limit:** `200`
-- **Chatbot key:** type any made-up word of 8 or more letters and click **Save key**. AURA ignores it; the platform only asks for one.
+- **Timeout (seconds):** `60`, **Requests per minute:** `10`, **Daily limit:** `200`
 
 Click **Save and test**. **Expected:** `Connection OK` and a reply from AURA.
-If **Save key** answers 409, add `AURA_TEST_KEY=` with a made-up word to the platform's `.env`, put `AURA_TEST_KEY` as the key variable name, and restart the platform.
 
-**B3. The suite (20 messages).** As A2 with app `AURA`, suite name `plan-aura`, and the seed text below, pasted whole.
+**B3. The suite (20 messages, about 2 minutes).** As A2 with app `AURA`, suite name `plan-aura`, and the seed text below, pasted whole.
 
 **B4. First run (60 messages).** As A3 with app `AURA`, version `v1-baseline`, suite `plan-aura`.
 **Expected:** AURA may get some wrong. That is a finding about AURA, not about the platform.
@@ -227,10 +233,10 @@ Key: 126
 
 | Screen | Do | Expected |
 |---|---|---|
-| **Compare** | Choose the two college runs of days 1 and 3 | It lists what got worse, with the semester fee question |
-| **Cases** | Open `plan-college` | The questions, with the facts each reply must say |
-| **Profile** | Open `college_bot` | The page opens with no error |
-| **Repo analysis** | Analyse `https://github.com/prapanchan07-droid/AURA-AI`, without the AI step | Files read and findings, with no secret shown in full |
+| **Compare** | Choose the college runs `v1-baseline` and `v3-changed`, click **Compare** | `Verdict: inconclusive` (too few cases to measure a rate), and under **Broken facts** the semester fee question |
+| **Cases** | Choose `college_bot`, then `plan-college` | The questions, with the facts each reply must say |
+| **Profile** | Choose `college_bot` | The page opens with no error |
+| **Repo analysis** | Choose an app, paste `https://github.com/prapanchan07-droid/AURA-AI`, click **Analyze repository**. Do not press **Preview AI step** | Files read and findings; possible secrets are listed by file and line, `value never shown` |
 | **Gate** | Reload the page | Your earlier gate results are still listed |
 
 ## If something differs
@@ -251,4 +257,5 @@ Never send keys, `.env` or a database address.
 demo_apps\stop_demo.ps1
 ```
 
-Run `git status` in both folders: no file you changed for the test should be listed.
+Run `git status` in both folders: no file you changed for the test should be listed. `.env` is
+never listed there, so delete the `AURA_TEST_KEY` line you added to it yourself.

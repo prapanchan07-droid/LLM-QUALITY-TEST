@@ -99,7 +99,7 @@ describe("T44–T49 dashboard features", () => {
       expect(screen.getByText("Evaluate")).toBeInTheDocument();
     });
 
-    await user.click(screen.getByLabelText("Use LLM judge"));
+    await user.click(screen.getByLabelText("Use AI judge"));
     const providerSelect = screen.getByLabelText("Judge provider");
     expect(providerSelect).toHaveValue("gemini");
 

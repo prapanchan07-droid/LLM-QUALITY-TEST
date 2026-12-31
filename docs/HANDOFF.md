@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, rehearsal of the real test plan (T81)
+Done: every step of `docs/REAL_TEST_PLAN.md` rehearsed on screen with fake chatbots, a fake model for AURA's code and a temporary database. The plan's wording now matches the screens; B2 no longer needs `QE_MASTER_KEY`. Fixed one bug: with `start_demo.ps1 -UiPort` other than 5173 the dashboard could not reach the API (`QE_UI_PORT`).
+Not done / known issues: no real chatbot or AI was used, so the numbers from real replies may differ. PRs #149 to #152 (#151 renames two options) are not in `main`; the plan says so.
+Next agent must know: a change to a button name or message on screen needs the same change in the plan.
+Requests to other agent (Antigravity): none.
+How to run / test: follow the plan; `pytest tests/test_cors.py`.
+
+## 2026-12-31, Claude Code, gate accuracy round 2 (T83)
+Done: 234 harder scenarios (`tests/gate_scenarios_hard.py`); one bug fixed, rule version 11 (a refusal quoting demanded words with punctuation was counted as obeying). Results and open questions in `docs/GATE_SCENARIOS.md`.
+Not done / known issues: 4 wrong PASS and 18 wrong BLOCK remain; Q1 to Q4 there wait for the owner. After merging, saved runs need **Evaluate** again, or a comparison says the rule versions differ.
+Next agent must know: a scenario listed as a known gap fails its test when the gap closes.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m tests.gate_scenarios_hard`.
+
 ## 2026-12-31, Claude Code, test question quality (T84)
 Done: suites made from English, Tamil and Hindi seed texts with a bot that answers every fact exactly. Fixed: times, dates and phone numbers were checked in parts (a right reply failed); a table was one fact; points of a list were one fact; a page title was a fact; Tamil and Hindi facts without a question were asked with an English sentence; repeated and contradicting facts; `Rs.` ended a sentence.
 Not done / known issues: a fact with no number, address or code is hardly tested (a warning now says how many). A reply that says the opposite of a yes/no fact passes the rules. LLM-written questions were not tried (no AI calls). Stored suites do not change: make them again.

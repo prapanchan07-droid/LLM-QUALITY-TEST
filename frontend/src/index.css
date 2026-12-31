@@ -412,7 +412,7 @@ th {
 }
 
 .muted {
-  color: #6b7280;
+  color: #4b5563;
 }
 
 .small-note {
@@ -458,7 +458,7 @@ th {
 
 .judge-quota-note {
   font-size: 0.78rem;
-  color: #6b7280;
+  color: #4b5563;
 }
 
 .compare-report {
@@ -896,6 +896,7 @@ a:focus-visible {
 }
 
 @media (min-width: 1440px) {
+
   .topbar-inner,
   .main {
     max-width: 1280px;
@@ -917,4 +918,67 @@ a:focus-visible {
 
 .skip-link:focus {
   left: 0;
+}
+
+.table-wrap tbody tr:hover {
+  background: #f9fafb;
+}
+
+.state-box[role="status"] {
+  border-color: #dbeafe;
+  background: #f8fafc;
+}
+
+.next-step-note {
+  margin: 0 0 1rem;
+  padding: 0.6rem 0.85rem;
+  border-left: 3px solid #2563eb;
+  background: #f8fafc;
+  color: #1f2937;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  border-radius: 0 6px 6px 0;
+}
+
+.report-guide {
+  margin-bottom: 1rem;
+  padding: 0.75rem 0.95rem;
+  border: 1px solid #dbeafe;
+  background: #eff6ff;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  color: #1e3a8a;
+}
+
+.report-guide ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.2rem;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+
+  .panel-header,
+  .header-actions,
+  .controls,
+  .summary-strip,
+  .verdict-banner-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .header-actions button,
+  .controls button,
+  .compare-btn {
+    width: 100%;
+  }
 }
