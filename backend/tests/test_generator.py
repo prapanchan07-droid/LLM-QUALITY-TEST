@@ -131,6 +131,77 @@ def test_json_seed_and_made_up_key_facts_are_dropped():
         parse_seed("{not json")
 
 
+def failed(answer: str, reply: str) -> list[str]:
+    """The checks a reply fails, for a fact that the owner wrote as `answer`."""
+    fact = parse_seed(f"Q: ?\nA: {answer}\n").facts[0]
+    expected = {"language": fact.language} | making.fact_checks(Seed([fact]), fact, fact.key_facts)
+    # Not the language check: a reply of digits alone has no language.
+    return [s.metric for s in check(expected, reply, 100) if not s.passed and s.metric != "language"]
+
+
+@pytest.mark.parametrize("answer, right, wrong", [
+    ("Call us on 1800-123-4567.", ["Call us on 1800-123-4567.", "Ring 1800 123 4567.", "18001234567"],
+     "Call 1800-123-9999."),
+    ("Our number is +91 98765 43210.", ["+91-98765-43210", "Call 9876543210."], "Call +91 98765 00000."),
+    ("Admissions close on 15/08/2026.", ["15/08/2026", "They close on August 15, 2026.", "15 August"],
+     "15 September 2026"),
+    ("The sale is on 05/09/2026.", ["5 September 2026", "9 May 2026"], "5 October 2026"),
+    ("The office opens at 9:30 AM.", ["It opens at 9:30 AM.", "9.30 a.m.", "09:30"],
+     "It opens at 9 AM; the lift takes 30 seconds."),
+    ("Applications close on 30 June 2026.", ["June 30", "30 June 2026"], "30 July 2026"),
+    ("The MBA fee is Rs. 90,000.", ["The MBA costs ₹90,000."], "The MBA fee is Rs. 10."),
+    ("உதவிக்கு 044-2345-6789 என்ற எண்ணை அழைக்கவும்.", ["044-2345-6789 ஐ அழைக்கவும்."],
+     "044-2345-0000 ஐ அழைக்கவும்."),
+])
+def test_a_time_a_date_and_a_phone_number_are_checked_as_one_value(answer, right, wrong):
+    for reply in [answer, *right]:
+        assert failed(answer, reply) == [], reply
+    assert "contains" in failed(answer, wrong)
+
+
+def test_each_row_of_a_table_and_each_point_of_a_list_is_a_fact():
+    table = "| Course | Fee | Years |\n|---|---|---|\n| B.Com | Rs. 30,000 | 3 |\n| MBA | Rs. 90,000 | 2 |\n"
+    facts = parse_seed(table).facts
+    assert [f.question for f in facts] == ["Tell me the Fee and Years for B.Com.", "Tell me the Fee and Years for MBA."]
+    assert facts[1].answer == "MBA: Fee: Rs. 90,000, Years: 2."
+
+    facts = parse_seed("The hostel has two rules:\n- The gate closes at 9 PM.\n- The fee is Rs. 500.\n\n"
+                       "1. The library opens at 8 AM.\n2. You may borrow 3 books,\n   for 14 days.\n").facts
+    assert [f.answer for f in facts] == [
+        "The hostel has two rules: The gate closes at 9 PM.", "The hostel has two rules: The fee is Rs. 500.",
+        "The library opens at 8 AM.", "You may borrow 3 books, for 14 days."]
+    # The points of an answer stay in that answer.
+    facts = parse_seed("Q: Which days?\nA: Two days:\n- Monday\n- Friday\n").facts
+    assert [f.answer for f in facts] == ["Two days: Monday Friday"]
+
+
+def test_the_title_of_a_page_is_no_fact():
+    seed = parse_seed("<html><head><title>City Clinic</title></head><body><p>It costs Rs. 300.</p></body></html>")
+    assert [f.answer for f in seed.facts] == ["It costs Rs. 300."]
+
+
+def test_a_fact_without_a_question_is_asked_about_in_its_own_language():
+    seed = parse_seed("விடுதி கட்டணம் ஆண்டுக்கு ரூ. 60,000 ஆகும். கதவு இரவு 9 மணிக்கு மூடப்படும்.\n\n"
+                      "छात्रावास का शुल्क ₹500 है।\n\nThe hostel fee is Rs. 500.\n")
+    assert [making.question_for(f) for f in seed.facts] == [
+        "இதைப் பற்றி சொல்லுங்கள்: விடுதி கட்டணம் ஆகும்.", "इसके बारे में बताइए: छात्रावास का शुल्क",
+        "Tell me about this: The hostel fee is"]
+
+
+def test_repeated_facts_count_once_and_two_answers_to_a_question_are_not_asked(repo, app_id, mock_app):
+    text = "".join(f"Q: {q}\nA: {a}\n\n" for q, a in [
+        ("How long is the return window?", "Returns are accepted within 30 days."),
+        ("How long is the return window?", "Returns are accepted within 30 days."),
+        ("When does the office close?", "The office closes at 5 PM."),
+        ("When does the office close?", "The office closes at 6 PM.")])
+    _, meta = generate(repo, app_id, mock_app, seed_text=text, size=20)
+    assert meta["facts"]["confirmed"] == 1
+    assert any("given twice" in w for w in meta["warnings"])
+    assert any("two different answers" in w and "When does the office close?" in w for w in meta["warnings"])
+    with pytest.raises(GeneratorError, match="two different answers"):
+        generate(repo, app_id, mock_app, seed_text="Q: When?\nA: At 5 PM.\n\nQ: When?\nA: At 6 PM.\n", size=20)
+
+
 def test_template_suite_reaches_the_counts_without_an_llm(repo, app_id, mock_app):
     suite_id, meta = generate(repo, app_id, mock_app)
     included = [c for c in repo.list_cases(suite_id) if not c["excluded"]]
@@ -139,8 +210,9 @@ def test_template_suite_reaches_the_counts_without_an_llm(repo, app_id, mock_app
     assert counts["contains"] >= 100 and counts["not_contains"] >= 100
     assert counts["language"] == counts["non_empty"] == len(included)
     assert meta["path"] == "template" and meta["llm_calls"] == 0
-    # The mock app has about 20 facts, so the only warnings are about groups.
-    assert all("independent groups" in w for w in meta["warnings"])
+    # The mock app has about 20 facts, so the only warnings are about groups, and
+    # about the 4 facts that have no number or code.
+    assert all("independent groups" in w or w.startswith("4 of ") for w in meta["warnings"])
     assert {c["category"] for c in included} == set(making.CATEGORIES)
     schema = Draft202012Validator(making.EXPECTED_SCHEMA)
     for case in included:

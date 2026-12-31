@@ -131,3 +131,4 @@ Status values: todo, in progress, review, done.
 | Real test plan for the owner (T80) | done | Claude Code | t80-real-test-plan (merged, PR #154) | 2026-12-30 |
 | Rehearsal of the real test plan (T81) | review | Claude Code | t82-rehearse-plan | 2026-12-31 |
 | Gate accuracy, round 2: harder scenarios (T83) | review | Claude Code | t83-gate-round-2 | 2026-12-31 |
+| Test question quality (T84) | review | Claude Code | t84-question-quality | 2026-12-31 |

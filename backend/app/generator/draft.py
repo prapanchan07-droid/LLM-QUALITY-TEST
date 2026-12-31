@@ -26,7 +26,7 @@ from app.core.llm_client import LLMClient, LLMError
 from app.generator.cases import question_for, topic_words_of
 from app.generator.documents import Document, Piece, from_text, pieces, sentences
 from app.generator.profile import MAX_ENTRIES, About, Tool, clean, fact_fields, same_question
-from app.generator.seed import LANGUAGES, GeneratorError, Required, Seed, parse_seed
+from app.generator.seed import LANGUAGES, GeneratorError, Required, Seed, other_ways, parse_seed
 from app.judge.quantities import parse, read, unstated
 from app.judge.rules import contains, detect_language, normalize, states, wordings
 
@@ -165,6 +165,9 @@ def _values(given, question: str, answer: str) -> list[Required]:
             continue  # it only says more of the same
         values = [v for v in values if not contains(wordings(v)[0], own)]
         others = [w for w in ways if not contains(w, own) and not unstated(w, own) and not unstated(own, w)]
+        # A phone number or a date in digits is also right written another way.
+        common = other_ways(own)
+        others += [w for w in wordings(common)[1:] if w not in others]
         values.append([own, *others] if others else own)
     return values[:MAX_VALUES]
 
