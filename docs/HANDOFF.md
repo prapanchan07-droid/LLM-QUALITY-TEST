@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, rehearsal of the real test plan (T81)
+Done: every step of `docs/REAL_TEST_PLAN.md` rehearsed on screen with fake chatbots, a fake model for AURA's code and a temporary database. The plan's wording now matches the screens; B2 no longer needs `QE_MASTER_KEY`. Fixed one bug: with `start_demo.ps1 -UiPort` other than 5173 the dashboard could not reach the API (`QE_UI_PORT`).
+Not done / known issues: no real chatbot or AI was used, so the numbers from real replies may differ. PRs #149 to #152 (#151 renames two options) are not in `main`; the plan says so.
+Next agent must know: a change to a button name or message on screen needs the same change in the plan.
+Requests to other agent (Antigravity): none.
+How to run / test: follow the plan; `pytest tests/test_cors.py`.
+
 ## 2026-12-31, Claude Code, gate accuracy round 2 (T83)
 Done: 234 harder scenarios (`tests/gate_scenarios_hard.py`); one bug fixed, rule version 11 (a refusal quoting demanded words with punctuation was counted as obeying). Results and open questions in `docs/GATE_SCENARIOS.md`.
 Not done / known issues: 4 wrong PASS and 18 wrong BLOCK remain; Q1 to Q4 there wait for the owner. After merging, saved runs need **Evaluate** again, or a comparison says the rule versions differ.

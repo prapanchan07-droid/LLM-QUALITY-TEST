@@ -51,7 +51,7 @@ describe("LLM QE Dashboard", () => {
     // Summary header with pass-rate bars, unjudged note, and excluded note.
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("91%");
     expect(screen.getByTestId("excluded-note")).toHaveTextContent(
-      "Excluded: 0 config_error, 1 infra_error"
+      "Excluded from score: 0 setup errors, 1 server/network errors"
     );
     expect(screen.getByTestId("unjudged-note")).toHaveTextContent(
       "2 results awaiting a judge verdict"
@@ -99,7 +99,7 @@ describe("LLM QE Dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "run-001" }));
     await screen.findByRole("heading", { name: "Run run-001" });
 
-    const judgeCheckbox = screen.getByLabelText(/Use LLM judge/);
+    const judgeCheckbox = screen.getByLabelText(/Use AI judge/);
     expect(judgeCheckbox).not.toBeChecked();
     expect(screen.getByTestId("judge-quota-note")).toHaveTextContent(
       "limited daily Gemini quota"
@@ -122,7 +122,7 @@ describe("LLM QE Dashboard", () => {
     await screen.findByRole("heading", { name: "Run run-erro" });
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
     expect(screen.getByTestId("excluded-note")).toHaveTextContent(
-      "Excluded: 2 config_error, 1 infra_error"
+      "Excluded from score: 2 setup errors, 1 server/network errors"
     );
     expect(
       screen.getByText("No metric scores available yet.")
@@ -137,7 +137,7 @@ describe("LLM QE Dashboard", () => {
     await screen.findByRole("heading", { name: "Run run-empt" });
     expect(screen.getByTestId("overall-pass-rate")).toHaveTextContent("—");
     expect(screen.getByTestId("not-evaluated-note")).toHaveTextContent(
-      "not evaluated yet"
+      "Not scored yet — click Evaluate to score these replies."
     );
     expect(screen.getByText("No matching results.")).toBeInTheDocument();
   });

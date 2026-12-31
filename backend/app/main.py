@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -35,6 +36,16 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     close_pool()
 
 
+def dashboard_origins() -> list[str]:
+    """The dashboard's dev server on this machine: port 5173, and the port it was
+    started on when that is another one (QE_UI_PORT, set by demo_apps/start_demo.ps1)."""
+    ports = ["5173"]
+    other = os.environ.get("QE_UI_PORT", "").strip()
+    if other.isdigit() and other not in ports:
+        ports.append(other)
+    return [f"http://{host}:{port}" for port in ports for host in ("localhost", "127.0.0.1")]
+
+
 app = FastAPI(title="LLM Quality Engineering Platform", lifespan=lifespan)
 # Added first so that CORS wraps it: a 401 still carries the CORS headers, and
 # preflight requests (which have no key) are answered by CORS.
@@ -42,7 +53,7 @@ app.add_middleware(AuthMiddleware)
 # The dashboard's dev server only.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=dashboard_origins(),
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
     allow_credentials=False,

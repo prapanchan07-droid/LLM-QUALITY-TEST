@@ -11,7 +11,7 @@ describe("T25: Dashboard gaps", () => {
   });
 
   it("adds a fact by hand on ProfilePage and shows 422 errors verbatim", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     const addSpy = vi
       .spyOn(base, "addAppFact")
@@ -65,7 +65,7 @@ describe("T25: Dashboard gaps", () => {
   });
 
   it("validates Gate settings, omits policy when unchanged, sends only changed keys, and shows policy used", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     const gateSpy = vi.spyOn(base, "createGate");
 
@@ -117,7 +117,7 @@ describe("T25: Dashboard gaps", () => {
   });
 
   it("sends optional model and prompt_version on RunsPage and offers 3 (default) and 5 repeats", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     const runSpy = vi.spyOn(base, "createRun");
 

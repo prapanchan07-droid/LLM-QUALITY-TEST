@@ -692,6 +692,11 @@ export function ProfilePage({
       <div className="panel-header">
         <div>
           <h2 id="profile-heading">App Profile</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Upload a policy document or draft facts,
+            fix any problems shown first, confirm the facts, then go to{" "}
+            <strong>Generate suite</strong>.
+          </p>
           <p className="legend-note" data-testid="confirm-explanation">
             Only confirmed facts can make a reply wrong. For the others, the
             test only checks that the chatbot gives the same answer each time.
@@ -846,7 +851,7 @@ export function ProfilePage({
                     onChange={(e) => setAllowExternalLlm(e.target.checked)}
                   />
                   <span>
-                    Allow external LLM (not needed when uploading a facts/seed
+                    Allow external AI provider (not needed when uploading a facts/seed
                     file)
                   </span>
                 </label>
