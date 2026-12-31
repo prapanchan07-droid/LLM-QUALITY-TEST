@@ -2989,3 +2989,7 @@ For Antigravity: 5 of the 9 tests in `demo_apps/playground/tests` fail (the offl
 ## 2026-12-31, Claude Code, security round 2 (T86)
 
 See [SECURITY_REVIEW.md](SECURITY_REVIEW.md). No API change for the dashboard, except that a `503` for a missing database now says "DATABASE_URL is not set, or cannot be read: see the server log".
+
+## 2026-12-31, Claude Code, reliability round 2 (T85)
+
+See [RELIABILITY.md](RELIABILITY.md), round 2. No API change for the dashboard: `409` from `POST /runs/{id}/evaluate` now also covers two clicks at the same moment.

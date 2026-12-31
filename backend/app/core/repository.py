@@ -133,6 +133,7 @@ class Repository(Protocol):
                     max_active: int | None = None) -> bool: ...
     def get_run(self, run_id: str) -> dict | None: ...
     def set_evaluation(self, run_id: str, status: str, error: str | None = None) -> None: ...
+    def start_evaluation(self, run_id: str) -> bool: ...
     def add_result(self, fields: dict) -> str: ...
     def import_run(self, fields: dict, results: list[dict]) -> str: ...
     def stored_attempts(self, run_id: str) -> set[tuple[str, int]]: ...
@@ -722,6 +723,18 @@ class PostgresRepository:
                 "where id = %s",
                 ("evaluation", run_id, status, error, run_id),
             )
+
+    def start_evaluation(self, run_id):
+        """Mark a finished run as being evaluated. False if it is being evaluated
+        or is running again. Not repeated when the connection drops, as with
+        restart_run."""
+        with connection() as conn:
+            return conn.execute(
+                "with started as (update runs set evaluation_status = 'running', evaluation_error = null "
+                "where id = %s and status in ('completed', 'failed') "
+                "and evaluation_status is distinct from 'running' returning id) "
+                "insert into jobs (kind, target_id) select 'evaluation', id from started "
+                "on conflict (kind, target_id) do update set beat_at = now()", (run_id,)).rowcount == 1
 
     def import_run(self, fields, results):
         """A finished run and its results, in one transaction (app/core/imports.py).

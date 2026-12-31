@@ -555,7 +555,9 @@ def post_evaluate(
     if claude and not evaluator.get_client().ready("claude"):
         raise HTTPException(409, CLAUDE_OFF)
     # Stored before replying, so the next summary does not show the last outcome.
-    repo.set_evaluation(str(run_id), "running")
+    # In one step with the check above: of two presses at once, one starts.
+    if not repo.start_evaluation(str(run_id)):
+        raise HTTPException(409, "the run is being evaluated or was just continued: wait until that is done")
     background.add_task(evaluate_in_background, repo, str(run_id), use_judge=judge,
                         **({"judge_by": "claude"} if claude else {}))
     return {"id": str(run_id), "judge": judge, **({"judge_by": "claude"} if claude else {})}

@@ -12,13 +12,14 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 
 from app import db
 from app.adapters.http_chat import HttpChatAdapter
 from app.api.routes import get_repository
 from app.config import get_settings
-from app.core import repository
+from app.core import evaluator, repository, runner
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_in_background, evaluate_run, summarize
 from app.core.runner import run_suite
@@ -81,6 +82,57 @@ def client(repo):
 def clear_overrides():
     yield
     platform_app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    """The waits for a database that is away, without the waiting."""
+    monkeypatch.setattr(runner, "STORE_WAITS_S", (0, 0, 0))
+    monkeypatch.setattr(evaluator, "STORE_WAITS_S", (0, 0, 0))
+
+
+def test_a_reply_is_stored_when_the_database_is_back():
+    repo = FlakyWrites(failing={3, 4})  # a write, and the next one
+    run_id = run(repo)
+
+    assert repo.get_run(run_id)["status"] == "completed"
+    assert len(repo.stored_attempts(run_id)) == len(repo.list_results(run_id)) == 10
+
+
+@pytest.mark.parametrize("fails, status", [(2, "done"), (3, "failed")])
+def test_scores_are_stored_when_the_database_is_back(fails, status):
+    class Away(FakeRepository):
+        left = fails
+
+        def replace_scores(self, run_id, rows):
+            if self.left:
+                self.left -= 1
+                raise OperationalError(SECRET)
+            super().replace_scores(run_id, rows)
+
+    repo = Away()
+    run_id = run(repo)
+    evaluate_in_background(repo, run_id, use_judge=False)
+
+    assert repo.get_run(run_id)["evaluation_status"] == status
+    assert bool(repo.list_scores(run_id)) == (status == "done")
+
+
+def test_of_two_evaluations_at_once_only_one_starts():
+    class Seen(FakeRepository):
+        """Both requests have read the run before either has marked it."""
+
+        def get_run(self, run_id):
+            run = super().get_run(run_id)
+            return run and {**run, "evaluation_status": None}
+
+    repo = Seen()
+    run_id = run(repo)
+    assert repo.start_evaluation(run_id)
+
+    refused = client(repo).post(f"/runs/{run_id}/evaluate?judge=false")
+
+    assert refused.status_code == 409 and "being evaluated" in refused.json()["detail"]
 
 
 def test_a_result_write_is_retried_once_after_a_pool_timeout():
@@ -208,10 +260,6 @@ def test_doctor_mock_check():
 
 def test_a_lost_database_leaves_a_failed_partial_run_that_can_be_evaluated(monkeypatch):
     """A connection dies and the retry dies too: what was stored is kept."""
-    from psycopg import OperationalError
-
-    from app.core import runner
-
     monkeypatch.setattr(runner, "STATUS_WAITS_S", (0, 0, 0))
 
     class Dropped(FakeRepository):

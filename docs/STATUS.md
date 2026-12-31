@@ -133,3 +133,4 @@ Status values: todo, in progress, review, done.
 | Gate accuracy, round 2: harder scenarios (T83) | review | Claude Code | t83-gate-round-2 | 2026-12-31 |
 | Test question quality (T84) | review | Claude Code | t84-question-quality | 2026-12-31 |
 | Security round 2 (T86) | review | Claude Code | t86-security-round-2 | 2026-12-31 |
+| Reliability, round 2 (T85) | review | Claude Code | t85-reliability | 2026-12-31 |

@@ -104,7 +104,7 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 
 ### GET /runs/{id}
 - Response: the `runs` row plus `app_name`, `version_label`, `suite_name` and `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
-- `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result; what was stored is kept, and can be evaluated and compared.
+- `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result (it waits about a minute for a database that is away, and so does the storing of scores and of a generated suite); what was stored is kept, and can be evaluated and compared.
 - `error` (T14): why a run `failed`, otherwise `null`. The exception type (`ConnectionError during the run`), `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14), or `daily message limit reached: ...`, see [Daily message limit](#daily-message-limit).
 - `reply_days` (T17b): the UTC days on which the replies came, for example `["2026-12-24", "2026-12-25"]`. More than one usually means that the run was continued.
 - `connection_settings` (T17b): how the questions were sent. These are the app's [connection settings](#connecting-a-chatbot-t17) when the run started, defaults included. The address, `health_url`, the key and the name of its variable are never in it. `null` for a run from before T17b.

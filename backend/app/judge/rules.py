@@ -121,10 +121,9 @@ def nothing_answered(errors: list[str | None]) -> bool:
 
 def normalize(text: str) -> str:
     """Case, width, digit script, thousands separators, dashes and spacing."""
-    text = unicodedata.normalize("NFKC", text)
-    text = "".join(
-        str(unicodedata.digit(c)) if unicodedata.category(c) == "Nd" else c for c in text
-    )
+    if not text.isascii():  # plain text is left as it is by both steps: much faster
+        text = unicodedata.normalize("NFKC", text)
+        text = re.sub(r"\d", lambda digit: str(unicodedata.digit(digit[0])), text)
     text = re.sub(quantities.GROUPED, lambda number: number[0].replace(",", ""), text)
     text = re.sub(r"[\u2010-\u2015\u2212]", "-", text)
     return " ".join(text.casefold().split())

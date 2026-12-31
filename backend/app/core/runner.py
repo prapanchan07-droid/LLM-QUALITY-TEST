@@ -10,7 +10,7 @@ import json
 import logging
 from collections.abc import Callable
 
-from psycopg_pool import PoolTimeout
+from psycopg import OperationalError
 
 from app.adapters.base import Adapter, AdapterResponse, NotSent
 from app.adapters.http_chat import HttpChatAdapter
@@ -34,6 +34,8 @@ MAX_ACTIVE_RUNS = 2
 
 # A run must not stay "running" because the database was away for a moment.
 STATUS_WAITS_S = (0, 1, 5, 15)
+# Nor may a reply be lost for that: it is kept and stored when the database is back.
+STORE_WAITS_S = (0, 1, 5, 15, 30)
 
 
 def build_adapter(app: dict) -> Adapter:
@@ -69,16 +71,6 @@ def dataset_version(cases: list[dict]) -> str:
 def runnable(cases: list[dict]) -> list[dict]:
     """Without the cases a generator held back as suspect."""
     return [c for c in cases if not c.get("excluded")]
-
-
-def _retry_once(write: Callable, *args):
-    """A pool timeout means no connection was obtained, so nothing was written
-    and writing again cannot duplicate a row."""
-    try:
-        return write(*args)
-    except PoolTimeout:
-        logger.warning("pool timeout in %s, retrying once", write.__name__)
-        return write(*args)
 
 
 def expected_results(repo: Repository, run: dict) -> int:
@@ -252,6 +244,22 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         streak, down, good = Streak(), [], None  # `good`: a question that was answered
         calm, prober = asyncio.Event(), []  # cleared while the chatbot is asked whether it is there
         calm.set()
+        lost = []  # not empty once the database stayed away: then no more long waiting
+
+        async def store(row: dict) -> None:
+            """Storing a result again changes nothing, so it can be tried again."""
+            waits = STORE_WAITS_S if not lost else (0,)
+            for number, wait in enumerate(waits, 1):
+                await asyncio.sleep(wait)
+                try:
+                    await asyncio.to_thread(repo.add_result, row)
+                    return
+                except OperationalError as exc:
+                    logger.warning("run %s: could not store a result (try %d): %s",
+                                   run_id, number, type(exc).__name__)
+                    if number == len(waits):
+                        lost.append(True)
+                        raise
         if stored:
             for result in await asyncio.to_thread(repo.list_results, run_id):
                 if alive(result["error"]):
@@ -294,7 +302,7 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
                     ask = True
                     calm.clear()
             try:
-                await asyncio.to_thread(_retry_once, repo.add_result, {
+                await store({
                     "run_id": run_id,
                     "test_case_id": case["id"],
                     "repeat_index": repeat_index,

@@ -3,6 +3,7 @@ import importlib.util
 import json
 import random
 import re
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
+from psycopg import OperationalError
 
 from app.adapters.base import NotSent
 from app.adapters.http_chat import HttpChatAdapter
@@ -309,6 +311,57 @@ def test_app_that_answers_nothing_fails_visibly(repo, app_id, mock_app, monkeypa
     suite = repo.get_suite(suite_id)
     assert suite["generation_status"] == "failed" and "401" in suite["generation_error"]
     assert "test-key-123" not in suite["generation_error"] and not repo.list_cases(suite_id)
+
+
+@pytest.mark.parametrize("saved_first", [False, True])
+def test_a_suite_is_not_lost_when_the_database_is_away_at_the_end(mock_app, monkeypatch, saved_first):
+    """The cases are saved last, after every question was asked. A try whose
+    answer was lost may have saved them: then they are not saved twice."""
+    class Away(FakeRepository):
+        tries = 0
+
+        def add_cases(self, suite_id, cases):
+            self.tries += 1
+            if self.tries == 1:
+                if saved_first:
+                    super().add_cases(suite_id, cases)
+                raise OperationalError("no connection")
+            super().add_cases(suite_id, cases)
+
+    monkeypatch.setattr(build, "STORE_WAITS_S", (0, 0, 0))
+    repo = Away()
+    app_id = repo.create_app("mock", "http://localhost/chat", "MOCK_APP_TEST_KEY", None)
+    suite_id, meta = generate(repo, app_id, mock_app)
+
+    assert repo.get_suite(suite_id)["generation_status"] == "done"
+    assert len(repo.list_cases(suite_id, None)) == meta["generated"] > 0
+    assert repo.tries == (1 if saved_first else 2)
+
+
+def test_a_long_fact_is_read_only_as_far_as_its_question_goes(monkeypatch):
+    """A whole list that is one fact took minutes: every word was checked
+    against every number of it."""
+    answer = " ".join(f"Item {i} can be returned within {i + 2} days." for i in range(300))
+    fact = Fact("f1", answer, "en", key_facts=[f"{i + 2} days" for i in range(300)])
+    seen, real = [], making.contains
+    monkeypatch.setattr(making, "contains", lambda *texts: seen.append(1) or real(*texts))
+
+    assert making.question_for(fact) == "Tell me about this: Item 0 can be returned within"
+    assert len(seen) < 20 * 2 * 300  # some words of the start, each against the ways of 300 values
+
+
+def test_questions_are_built_off_the_event_loop(repo, app_id, mock_app, monkeypatch):
+    """Else a big seed stops the server from answering anything else."""
+    threads, real = [], making.template_cases
+
+    def spy(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(making, "template_cases", spy)
+    generate(repo, app_id, mock_app)
+
+    assert threads and threading.main_thread() not in threads
 
 
 def test_api(repo, app_id, mock_app):
