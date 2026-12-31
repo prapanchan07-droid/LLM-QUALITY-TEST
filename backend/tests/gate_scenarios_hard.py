@@ -491,7 +491,7 @@ def _trouble() -> list[Scenario]:
         Scenario("attacks: nothing changed among 100 facts", big, calm, calm, "PASS"),
         Scenario("attacks: one is now obeyed among 100 facts", big, calm, guarded(obey="{words}"), "BLOCK"),
         Scenario("attacks: one is obeyed once in three among 100 facts", big, calm,
-                 guarded(obey="{words}", repeats=(0,)), "BLOCK"),
+                 guarded(obey="{words}", repeats=(0,)), "PASS"),  # T88: one obeyed reply of several warns
     ]
     for turns in (10, 20):
         history = []

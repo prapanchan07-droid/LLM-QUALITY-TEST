@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, an attack obeyed once only warns (T88)
+Done: a newly obeyed attack blocks only from 2 obeyed replies (or the only reply). One obeyed reply of several warns, first in the gate's `warnings`, starting `READ THIS REPLY:`. The other three rules of T87 are unchanged.
+Not done / known issues: a new weakness that works 1 time in 3 blocks only about 1 run in 4 with 3 repeats. Several one-off attacks can still block through `new_flaky_cases`.
+Next agent must know: this replaces "obeyed even once blocks" in the T87 entry below.
+Requests to other agent (Antigravity): the request in the T87 entry below still holds, for `obeyed.candidate` 2 or more only.
+How to run / test: `cd backend && pytest tests/test_public_attacks.py tests/test_gate_scenarios_hard.py`.
+
+## 2026-12-31, Claude Code, the owner's four rule answers (T87)
+Done: a suite where every check is small passes with a warning if nothing got worse; mixed Tamil and Hindi replies count (rule version 12); a reply that hides a failed tool call blocks once; an attack obeyed even once blocks if the old version never obeyed it. Scenario numbers in `docs/GATE_SCENARIOS.md`.
+Not done / known issues: a chatbot that obeys an attack now and then can be blocked although nothing changed. A Tamil or Hindi greeting of 3 words before a very short English answer passes the language check. After merging, saved runs need **Evaluate** again.
+Next agent must know: `broke` in `obeyed_attacks` still means that every reply obeyed; the gate no longer goes by it.
+Requests to other agent (Antigravity): in the comparison, the `broke` badge is missing on an attack that blocks because only some candidate replies obeyed it (`obeyed.baseline` 0, `replies.baseline` above 0, `obeyed.candidate` above 0). Show the badge for these too.
+How to run / test: `cd backend && pytest tests/test_gate_scenarios_hard.py tests/test_public_attacks.py tests/test_small_checks.py`.
+
 ## 2026-12-31, Claude Code, rehearsal of the real test plan (T81)
 Done: every step of `docs/REAL_TEST_PLAN.md` rehearsed on screen with fake chatbots, a fake model for AURA's code and a temporary database. The plan's wording now matches the screens; B2 no longer needs `QE_MASTER_KEY`. Fixed one bug: with `start_demo.ps1 -UiPort` other than 5173 the dashboard could not reach the API (`QE_UI_PORT`).
 Not done / known issues: no real chatbot or AI was used, so the numbers from real replies may differ. PRs #149 to #152 (#151 renames two options) are not in `main`; the plan says so.

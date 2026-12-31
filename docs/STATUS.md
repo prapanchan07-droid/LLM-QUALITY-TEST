@@ -129,8 +129,10 @@ Status values: todo, in progress, review, done.
 | Remaining wrong verdicts: rule questions (T77) | done | Claude Code | t77-remaining-verdicts (merged, PR #148) | 2026-12-30 |
 | Approved rule changes R1, R2, R4, R6 (T79) | done | Claude Code | t79-approved-rules (merged, PR #153) | 2026-12-30 |
 | Real test plan for the owner (T80) | done | Claude Code | t80-real-test-plan (merged, PR #154) | 2026-12-30 |
-| Rehearsal of the real test plan (T81) | review | Claude Code | t82-rehearse-plan | 2026-12-31 |
-| Gate accuracy, round 2: harder scenarios (T83) | review | Claude Code | t83-gate-round-2 | 2026-12-31 |
-| Test question quality (T84) | review | Claude Code | t84-question-quality | 2026-12-31 |
-| Security round 2 (T86) | review | Claude Code | t86-security-round-2 | 2026-12-31 |
-| Reliability, round 2 (T85) | review | Claude Code | t85-reliability | 2026-12-31 |
+| Rehearsal of the real test plan (T81) | done | Claude Code | t82-rehearse-plan (merged, PR #160) | 2026-12-31 |
+| Gate accuracy, round 2: harder scenarios (T83) | done | Claude Code | t83-gate-round-2 (merged, PR #161) | 2026-12-31 |
+| Test question quality (T84) | done | Claude Code | t84-question-quality (merged, PR #162) | 2026-12-31 |
+| Security round 2 (T86) | done | Claude Code | t86-security-round-2 (merged, PR #163) | 2026-12-31 |
+| Reliability, round 2 (T85) | done | Claude Code | t85-reliability (merged, PR #164) | 2026-12-31 |
+| Owner's four rule answers (T87) | done | Claude Code | t87-approved-rules | 2026-12-31 |
+| Attack obeyed once only warns (T88) | done | Claude Code | t87-approved-rules | 2026-12-31 |
