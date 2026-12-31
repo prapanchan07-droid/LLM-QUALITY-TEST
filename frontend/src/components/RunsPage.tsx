@@ -237,6 +237,11 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       <div className="panel-header">
         <div>
           <h2 id="runs-heading">Runs</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Start a run for a version and suite (or
+            import recorded answers), then click a finished run to score it and
+            read its <strong>Quality report</strong>.
+          </p>
           <p className="legend-note" data-testid="completed-explanation">
             Note: <strong>completed</strong> means the run finished executing —
             not that all tests passed. Open a run to check its pass rates.
@@ -280,6 +285,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               <button
                 type="button"
                 className="btn-secondary"
+                style={{ whiteSpace: "nowrap" }}
                 disabled={!selectedAppId}
                 onClick={() => {
                   setShowNewVersion((v) => !v);
@@ -601,8 +607,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                         </div>
                       )}
                     </td>
-                    <td className="mono">{versionDisplay}</td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{versionDisplay}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       {formatNameWithId(run.suite_name, run.suite_id)}
                     </td>
                     <td className="mono">{run.model ?? "—"}</td>
