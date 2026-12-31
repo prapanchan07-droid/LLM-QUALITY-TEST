@@ -54,6 +54,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+  const [runSearch, setRunSearch] = useState("");
+  const [visibleRuns, setVisibleRuns] = useState(10);
 
   const loadRunsAndApps = useCallback(async () => {
     setLoading(true);
@@ -237,6 +239,11 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       <div className="panel-header">
         <div>
           <h2 id="runs-heading">Runs</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Start a run for a version and suite (or
+            import recorded answers), then click a finished run to score it and
+            read its <strong>Quality report</strong>.
+          </p>
           <p className="legend-note" data-testid="completed-explanation">
             Note: <strong>completed</strong> means the run finished executing —
             not that all tests passed. Open a run to check its pass rates.
@@ -280,6 +287,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               <button
                 type="button"
                 className="btn-secondary"
+                style={{ whiteSpace: "nowrap" }}
                 disabled={!selectedAppId}
                 onClick={() => {
                   setShowNewVersion((v) => !v);
@@ -476,15 +484,25 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
       )}
 
       {!loading && selectedAppId && (
-        <ImportRecordingPanel
-          client={client}
-          appId={selectedAppId}
-          suites={suites}
-          onImported={async () => {
-            const refreshed = await client.listRuns();
-            setRuns(refreshed);
-          }}
-        />
+        apps.find((a) => a.id === selectedAppId)?.archived_at ? (
+          <div
+            className="state-box state-info small-note"
+            role="status"
+            data-testid="archived-import-hidden"
+          >
+            This app is archived. Restore it on the Apps page before importing recorded answers.
+          </div>
+        ) : (
+          <ImportRecordingPanel
+            client={client}
+            appId={selectedAppId}
+            suites={suites}
+            onImported={async () => {
+              const refreshed = await client.listRuns();
+              setRuns(refreshed);
+            }}
+          />
+        )
       )}
 
       {startMessage && (
@@ -501,7 +519,11 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         </div>
       )}
 
-      {loading && <div className="state-box">Loading runs…</div>}
+      {loading && (
+        <div className="state-box" role="status">
+          Loading runs…
+        </div>
+      )}
 
       {!loading && error && (
         <div className="state-box state-error" role="alert">
@@ -529,7 +551,44 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
         </div>
       )}
 
-      {!loading && !error && runs.length > 0 && (
+      {!loading && !error && runs.length > 0 && (() => {
+        const q = runSearch.trim().toLowerCase();
+        const filteredRuns = q
+          ? runs.filter((r) =>
+              [
+                r.id,
+                r.app_name,
+                r.version_label,
+                r.suite_name,
+                r.model,
+                r.status,
+              ]
+                .filter(Boolean)
+                .join(" ")
+                .toLowerCase()
+                .includes(q)
+            )
+          : runs;
+        const shownRuns = filteredRuns.slice(0, visibleRuns);
+        return (
+        <>
+        {runs.length > 5 && (
+          <div className="controls" style={{ marginBottom: "0.75rem" }}>
+            <label className="control-label" style={{ minWidth: "240px" }}>
+              <span>Search runs</span>
+              <input
+                type="search"
+                aria-label="Search runs"
+                placeholder="ID, app, version, suite, or model…"
+                value={runSearch}
+                onChange={(e) => {
+                  setRunSearch(e.target.value);
+                  setVisibleRuns(10);
+                }}
+              />
+            </label>
+          </div>
+        )}
         <div className="table-wrap">
           <table>
             <thead>
@@ -545,7 +604,7 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
               </tr>
             </thead>
             <tbody>
-              {runs.map((run) => {
+              {shownRuns.map((run) => {
                 const versionDisplay = run.version_label
                   ? `${run.app_name ? `${run.app_name} • ` : ""}${
                       run.version_label
@@ -591,8 +650,8 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
                         </div>
                       )}
                     </td>
-                    <td className="mono">{versionDisplay}</td>
-                    <td className="mono">
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{versionDisplay}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>
                       {formatNameWithId(run.suite_name, run.suite_id)}
                     </td>
                     <td className="mono">{run.model ?? "—"}</td>
@@ -616,7 +675,25 @@ export function RunsPage({ client, onSelectRun }: RunsPageProps) {
             </tbody>
           </table>
         </div>
-      )}
+        {filteredRuns.length > visibleRuns && (
+          <div className="show-more-wrap">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setVisibleRuns((n) => n + 10)}
+            >
+              Show more ({filteredRuns.length - visibleRuns} more)
+            </button>
+          </div>
+        )}
+        {q && filteredRuns.length === 0 && (
+          <div className="state-box" role="status">
+            No runs match &ldquo;{runSearch}&rdquo;.
+          </div>
+        )}
+        </>
+        );
+      })()}
     </section>
   );
 }

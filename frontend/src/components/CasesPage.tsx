@@ -269,7 +269,14 @@ export function CasesPage({ client }: CasesPageProps) {
   return (
     <section className="panel" aria-labelledby="cases-heading">
       <div className="panel-header">
-        <h2 id="cases-heading">Suite Cases</h2>
+        <div>
+          <h2 id="cases-heading">Suite Cases</h2>
+          <p className="next-step-note" data-testid="screen-next-step">
+            <strong>Next step:</strong> Review the included and held-back
+            questions here. When they look right, go to <strong>Runs</strong> to
+            run them against a version.
+          </p>
+        </div>
       </div>
 
       {error && (

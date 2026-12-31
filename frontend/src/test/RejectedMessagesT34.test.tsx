@@ -293,7 +293,7 @@ describe("T34: rejected by the app and rule version wording", () => {
 
     await user.click(screen.getByText(/Gate settings/i));
     expect(
-      screen.getByLabelText("On config errors (401/404/all rejected)")
+      screen.getByLabelText("On setup errors (401/404/all rejected)")
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/401\/403\/404/)

@@ -226,6 +226,24 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
 
       {!loading && report && (
         <>
+          <div className="report-guide" data-testid="report-reading-guide">
+            <strong>How to read this report (in plain words)</strong>
+            <ul>
+              <li>
+                <strong>Right replies / Share:</strong> how often the chatbot gave
+                a passing reply, with a 95% likely range.
+              </li>
+              <li>
+                <strong>Always / Sometimes / Never:</strong> whether a question
+                passed every repeat, gave mixed answers, or failed every time.
+              </li>
+              <li>
+                <strong>Next step:</strong> fix the weakest facts or failed parts
+                listed below, run a new version, and check it on{" "}
+                <strong>Gate</strong>.
+              </li>
+            </ul>
+          </div>
           <div className="summary-card" data-testid="report-headline">
             <div data-testid="report-sentences">
               {report.sentences.map((s, i) => (
@@ -487,8 +505,8 @@ export function ReportPage({ client, runId, onBack }: ReportPageProps) {
                   </>
                 )}
                 {report.errors.timeouts} timeouts,{" "}
-                {report.errors.config_errors} config,{" "}
-                {report.errors.infra_errors} infra,{" "}
+                {report.errors.config_errors} setup,{" "}
+                {report.errors.infra_errors} server/network,{" "}
                 {report.errors.without_result} without result.
               </p>
               {report.response_times && (

@@ -136,6 +136,28 @@ export function formatApiError(err: unknown, fallback: string): string {
     if (err.status === 503 && lower.includes("database unavailable")) {
       return "The database is temporarily unavailable. Please wait a moment and retry.";
     }
+    if (lower.includes("qe_operator_id") || lower.includes("admin key has no account")) {
+      return "The admin key is not linked to an account yet. Ask the server owner to set QE_OPERATOR_ID.";
+    }
+    if (lower.includes("this app is archived")) {
+      return "This app is archived. Restore it on the Apps page before starting new runs or making changes.";
+    }
+    const dailyLimitMatch = err.message.match(/daily_limit can be at most\s+(\d+)/i);
+    if (dailyLimitMatch) {
+      return `Daily message limit cannot be higher than ${dailyLimitMatch[1]}.`;
+    }
+    const tooManyRunsMatch = err.message.match(
+      /you have (\d+) runs going, and at most (\d+) may go at once/i
+    );
+    if (tooManyRunsMatch) {
+      return `You already have ${tooManyRunsMatch[1]} active runs (limit: ${tooManyRunsMatch[2]} at once). Wait for one to finish and try again.`;
+    }
+    const tooManyGenMatch = err.message.match(
+      /you have (\d+) test suites? being made, and at most (\d+) may be made at once/i
+    );
+    if (tooManyGenMatch) {
+      return `You already have ${tooManyGenMatch[1]} test suite(s) being generated (limit: ${tooManyGenMatch[2]} at once). Wait for it to finish and try again.`;
+    }
     if (err.status === 403 && !err.message) {
       return "You do not have permission to perform this action.";
     }

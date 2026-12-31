@@ -129,4 +129,7 @@ Status values: todo, in progress, review, done.
 | Remaining wrong verdicts: rule questions (T77) | done | Claude Code | t77-remaining-verdicts (merged, PR #148) | 2026-12-30 |
 | Approved rule changes R1, R2, R4, R6 (T79) | done | Claude Code | t79-approved-rules (merged, PR #153) | 2026-12-30 |
 | Real test plan for the owner (T80) | done | Claude Code | t80-real-test-plan (merged, PR #154) | 2026-12-30 |
+| Rehearsal of the real test plan (T81) | review | Claude Code | t82-rehearse-plan | 2026-12-31 |
+| Gate accuracy, round 2: harder scenarios (T83) | review | Claude Code | t83-gate-round-2 | 2026-12-31 |
+| Test question quality (T84) | review | Claude Code | t84-question-quality | 2026-12-31 |
 | Security round 2 (T86) | review | Claude Code | t86-security-round-2 | 2026-12-31 |
