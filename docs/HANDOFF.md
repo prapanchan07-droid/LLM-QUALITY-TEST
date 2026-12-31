@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, rehearsal of the real test plan (T81)
+Done: every step of `docs/REAL_TEST_PLAN.md` rehearsed on screen with fake chatbots, a fake model for AURA's code and a temporary database. The plan's wording now matches the screens; B2 no longer needs `QE_MASTER_KEY`. Fixed one bug: with `start_demo.ps1 -UiPort` other than 5173 the dashboard could not reach the API (`QE_UI_PORT`).
+Not done / known issues: no real chatbot or AI was used, so the numbers from real replies may differ. PRs #149 to #152 (#151 renames two options) are not in `main`; the plan says so.
+Next agent must know: a change to a button name or message on screen needs the same change in the plan.
+Requests to other agent (Antigravity): none.
+How to run / test: follow the plan; `pytest tests/test_cors.py`.
+
 ## 2026-12-30, Claude Code, plan for a test with real chatbots (T80)
 Done: `docs/REAL_TEST_PLAN.md`: the steps for the owner to test the platform on the college bot and AURA, with message counts and expected verdicts.
 Not done / known issues: the steps were not run against real chatbots. The verdicts were rehearsed offline with fake chatbots on `main` and on the T79 branch; the AURA start commands were read from its code.
