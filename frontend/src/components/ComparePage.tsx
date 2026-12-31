@@ -177,7 +177,11 @@ export function ComparePage({ client }: ComparePageProps) {
         </div>
       </div>
 
-      {loading && <div className="state-box">Loading comparisons…</div>}
+      {loading && (
+        <div className="state-box" role="status">
+          Loading comparisons…
+        </div>
+      )}
 
       {error && (
         <div className="state-box state-error" role="alert">
