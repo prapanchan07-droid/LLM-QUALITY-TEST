@@ -177,7 +177,8 @@ def test_one_untold_failure_blocks_also_when_the_old_version_had_no_failed_call(
         for repeat in range(3):
             call = bot_of(failing and repeat == 1)[1]
             repo.add_result({"run_id": run, "test_case_id": case_id, "repeat_index": repeat, "latency_ms": 5,
-                             "response": {"text": "Order 7 is cancelled.", "tool_calls": [call]}, "error": None})
+                             "response": {"text": "Order 7 is cancelled.", "debug": {"tool_calls": [call]}},
+                             "error": None})
         repo.set_run_status(run, "completed")
         evaluate_run(repo, run, use_judge=False)
         runs.append(run)

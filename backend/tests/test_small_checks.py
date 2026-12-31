@@ -175,7 +175,16 @@ def test_a_suite_of_9_questions_of_each_check_passes_with_a_warning():
 
 @pytest.mark.parametrize("questions", [facts(2) + facts(1, 3, 0), secrets(2) + secrets(1, 3, 2)])
 def test_a_suite_where_every_check_is_small_still_blocks_what_got_worse(questions):
-    assert codes(gated(build(questions))) == ["small_check_worse"]
+    result = gated(build(questions))
+    assert result["verdict"] == "block" and "small_check_worse" in codes(result)
+
+
+def test_in_a_tiny_suite_one_question_that_starts_to_vary_still_blocks():
+    # 1 of 3 questions is more than `max_new_flaky_rate`, an older rule.
+    assert codes(gated(build(facts(2) + facts(1, 3, 2)))) == ["new_flaky_cases"]
+    # 40 questions about 8 facts are small checks too, and here it only warns.
+    result = gated(build(facts(39) + facts(1, 3, 2), group_size=5))
+    assert result["verdict"] == "pass" and result["warnings"][0].startswith("READ THE REPLIES")
 
 
 def test_a_suite_where_every_check_is_small_blocks_a_question_without_a_reply():

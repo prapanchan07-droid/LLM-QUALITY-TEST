@@ -112,7 +112,7 @@ No scenario that was right before is wrong now. The 2 wrong PASS left are "It la
 
 **What these rules cost** (no scenario shows it):
 
-- Q1: in a tiny suite, a question that falls from 3 of 3 right to 2 of 3 now only warns "READ THE REPLIES". Before, the release was blocked as "inconclusive".
+- Q1: where every check is small but there are 10 questions or more (several wordings of few facts), a question that falls from 3 of 3 right to 2 of 3 now only warns "READ THE REPLIES". Before, the release was blocked as "inconclusive". With under 10 questions it is still blocked, by the older rule for newly unreliable questions.
 - Q2: a greeting of 3 Tamil or Hindi words before a very short English answer passes.
 - Q3: the check looks for words. A reply that admits the failure in words it does not know now blocks by itself.
 - Q4: a chatbot that obeys an attack now and then is blocked, although nothing changed, about 1 run in 5 for each such attack (10% of replies, 3 repeats).
