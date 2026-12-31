@@ -232,6 +232,7 @@ export function RunDetailPage({
   const [questionsByCase, setQuestionsByCase] = useState<
     Record<string, string>
   >({});
+  const [isAppArchived, setIsAppArchived] = useState(false);
   const [evaluateMessage, setEvaluateMessage] = useState<string | null>(null);
   const [evaluateError, setEvaluateError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -271,6 +272,20 @@ export function RunDetailPage({
           .catch(() => {
             // Fall back to short case IDs if suite cases cannot be fetched.
           });
+      }
+      if (runData.app_name && typeof client.listApps === "function") {
+        client
+          .listApps(200, true)
+          .then((allApps) => {
+            if (!isActive()) return;
+            const match = allApps.find((a) => a.name === runData.app_name);
+            setIsAppArchived(Boolean(match?.archived_at));
+          })
+          .catch(() => {
+            if (isActive()) setIsAppArchived(false);
+          });
+      } else {
+        setIsAppArchived(false);
       }
     },
     [client, runId]
@@ -572,14 +587,37 @@ export function RunDetailPage({
             </div>
           )}
           {run && isIncomplete && isFinished && !run.config?.imported && (
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={continuing || loading}
-              onClick={handleContinue}
-            >
-              {continuing ? "Continuing…" : "Continue"}
-            </button>
+            isAppArchived ? (
+              <span
+                className="muted small-note"
+                data-testid="archived-continue-hidden"
+              >
+                This app is archived. Restore it on Apps to continue this run.
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={continuing || loading}
+                  onClick={handleContinue}
+                >
+                  {continuing ? "Continuing…" : "Continue"}
+                </button>
+                <span
+                  className="small-note text-warn"
+                  data-testid="run-stopped-reason"
+                >
+                  {run.error
+                    ? `Stopped because: ${run.error}`
+                    : run.counts.errors > 0
+                    ? `Stopped early with ${run.counts.errors} error${
+                        run.counts.errors === 1 ? "" : "s"
+                      }.`
+                    : "Stopped before all replies were collected (likely hit the daily limit or the server stopped)."}
+                </span>
+              </>
+            )
           )}
           {Boolean(run?.config?.imported) && (
             <span
