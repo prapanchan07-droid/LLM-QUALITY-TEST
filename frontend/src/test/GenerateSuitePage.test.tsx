@@ -25,7 +25,7 @@ describe("GenerateSuitePage", () => {
     );
 
     await user.click(
-      screen.getByLabelText("Allow external LLM (discovery mode)")
+      screen.getByLabelText(/Allow external AI provider/)
     );
     expect(screen.getByTestId("external-llm-warning")).toHaveTextContent(
       "free-tier LLM provider"

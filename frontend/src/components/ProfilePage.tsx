@@ -851,7 +851,7 @@ export function ProfilePage({
                     onChange={(e) => setAllowExternalLlm(e.target.checked)}
                   />
                   <span>
-                    Allow external LLM (not needed when uploading a facts/seed
+                    Allow external AI provider (not needed when uploading a facts/seed
                     file)
                   </span>
                 </label>

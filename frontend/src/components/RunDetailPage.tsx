@@ -650,7 +650,7 @@ export function RunDetailPage({
                   checked={useJudge}
                   onChange={(e) => setUseJudge(e.target.checked)}
                 />
-                <span>Use LLM judge</span>
+                <span>Use AI judge</span>
               </label>
               {useJudge && (
                 <label className="control-label" style={{ minWidth: "170px" }}>
@@ -814,8 +814,8 @@ export function RunDetailPage({
                   )}
                 </div>
                 <p className="excluded-note" data-testid="excluded-note">
-                  Excluded: {summary.excluded.config_error} config_error,{" "}
-                  {summary.excluded.infra_error} infra_error
+                  Excluded from score: {summary.excluded.config_error} setup errors,{" "}
+                  {summary.excluded.infra_error} server/network errors
                 </p>
               </div>
 
@@ -853,7 +853,7 @@ export function RunDetailPage({
 
               {!summary.evaluated && (
                 <p className="muted" data-testid="not-evaluated-note">
-                  not evaluated yet
+                  Not scored yet — click Evaluate to score these replies.
                 </p>
               )}
 

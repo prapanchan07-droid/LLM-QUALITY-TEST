@@ -504,7 +504,7 @@ export function GenerateSuitePage({
                   checked={useTemplatesOnly}
                   onChange={(e) => setUseTemplatesOnly(e.target.checked)}
                 />
-                <span>No LLM (templates only)</span>
+                <span>No AI (built-in templates only)</span>
               </label>
 
               <label className="checkbox-label">
@@ -513,7 +513,7 @@ export function GenerateSuitePage({
                   checked={allowExternalLlm}
                   onChange={(e) => setAllowExternalLlm(e.target.checked)}
                 />
-                <span>Allow external LLM (discovery mode)</span>
+                <span>Allow external AI provider (ask the chatbot to discover questions)</span>
               </label>
             </>
           )}
@@ -564,7 +564,7 @@ export function GenerateSuitePage({
             data-testid="no-external-llm-note"
             style={{ marginTop: "-0.35rem" }}
           >
-            Without &quot;Allow external LLM&quot;, nothing is sent to an AI
+            Without &quot;Allow external AI provider&quot;, nothing is sent to an AI
             provider: the questions come from templates only, also when &quot;No
             LLM&quot; is unticked.
           </p>

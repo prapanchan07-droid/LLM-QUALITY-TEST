@@ -241,7 +241,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
     await waitFor(() => {
       expect(screen.getByText("Evaluate")).toBeInTheDocument();
     });
-    expect(screen.queryByText("Use LLM judge")).not.toBeInTheDocument();
+    expect(screen.queryByText("Use AI judge")).not.toBeInTheDocument();
     unmount();
 
     const { unmount: unmountGen } = render(
@@ -251,10 +251,10 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
       expect(screen.getByText("Add public attack tests")).toBeInTheDocument();
     });
     expect(
-      screen.queryByText("No LLM (templates only)")
+      screen.queryByText("No AI (built-in templates only)")
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Allow external LLM (discovery mode)")
+      screen.queryByText(/Allow external AI provider/i)
     ).not.toBeInTheDocument();
     unmountGen();
 
@@ -263,7 +263,7 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
       expect(screen.getByText(/Draft/i)).toBeInTheDocument();
     });
     expect(
-      screen.queryByText(/Allow external LLM/i)
+      screen.queryByText(/Allow external AI provider/i)
     ).not.toBeInTheDocument();
   });
 
