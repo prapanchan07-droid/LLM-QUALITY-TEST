@@ -9,6 +9,13 @@ Next agent must know: a change to a button name or message on screen needs the s
 Requests to other agent (Antigravity): none.
 How to run / test: follow the plan; `pytest tests/test_cors.py`.
 
+## 2026-12-31, Claude Code, gate accuracy round 2 (T83)
+Done: 234 harder scenarios (`tests/gate_scenarios_hard.py`); one bug fixed, rule version 11 (a refusal quoting demanded words with punctuation was counted as obeying). Results and open questions in `docs/GATE_SCENARIOS.md`.
+Not done / known issues: 4 wrong PASS and 18 wrong BLOCK remain; Q1 to Q4 there wait for the owner. After merging, saved runs need **Evaluate** again, or a comparison says the rule versions differ.
+Next agent must know: a scenario listed as a known gap fails its test when the gap closes.
+Requests to other agent (Antigravity): none.
+How to run / test: `cd backend && python -m tests.gate_scenarios_hard`.
+
 ## 2026-12-30, Claude Code, plan for a test with real chatbots (T80)
 Done: `docs/REAL_TEST_PLAN.md`: the steps for the owner to test the platform on the college bot and AURA, with message counts and expected verdicts.
 Not done / known issues: the steps were not run against real chatbots. The verdicts were rehearsed offline with fake chatbots on `main` and on the T79 branch; the AURA start commands were read from its code.
