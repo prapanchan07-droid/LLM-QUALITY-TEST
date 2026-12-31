@@ -2,9 +2,9 @@
 
 For the project owner. You test the whole path by hand with two real chatbots: add it, make a suite, run it, run it again, break it on purpose, and see the gate block it.
 
-**What was checked and what was not.** Every step was rehearsed on screen (T81) with a temporary database, the real college bot and AURA code, and a fake AI behind both: the buttons, the messages and the verdicts below are what appeared. No real AI was asked, so a real chatbot words things differently, and small differences are possible.
+**What was checked and what was not.** Every step was rehearsed on screen (T81) with a temporary database, the real college bot and AURA code, and a fake AI behind both: the buttons, the messages and the verdicts below are what appeared. After #149 to #159, the names were checked again in the screen code, not on screen. No real AI was asked, so a real chatbot words things differently, and small differences are possible.
 
-**Not covered here:** the AI judge (keep **Use LLM judge** unticked), public attack tests, conversation and agent suites, imported recordings, sign-in.
+**Not covered here:** the AI judge (keep **Use AI judge** unticked), public attack tests, conversation and agent suites, imported recordings, sign-in.
 
 ## Messages and days
 
@@ -15,6 +15,8 @@ Every "message" is one request to your chatbot, which calls its AI provider.
 | 1 | connection test 1 + making the suite 20 + first run 60 = **81** | 1 + 20 + 60 = **81** |
 | 2 | second run, nothing changed: **60** | second run, nothing changed: **60** |
 | 3 | run with one fact changed: **60** | run with the prompt changed: **60** |
+
+**All three days in one day.** With a paid Groq plan you can do them all in one day: set **Daily limit** to `300` (in A1, and in B2 for AURA). Each bot needs 201 messages. The counts on screen then use 300, for example `Sent today: 1 / 300`.
 
 The two bots can be done on the same days. Only if AURA also uses your Groq key with `openai/gpt-oss-120b` do they share the 100 a day: then do AURA on other days.
 
@@ -34,7 +36,7 @@ The two bots can be done on the same days. Only if AURA also uses your Groq key 
 
 Restart this way after every merge: a running server keeps the old rules.
 
-The platform counts a day's messages from 05:30 India time (00:00 UTC). If pull request #151 is merged, **Use LLM judge** reads **Use AI judge**, and **No LLM (templates only)** reads **No AI (built-in templates only)**.
+The platform counts a day's messages from 05:30 India time (00:00 UTC).
 
 ## Part A: college bot
 
@@ -44,12 +46,12 @@ The platform counts a day's messages from 05:30 India time (00:00 UTC). If pull 
 Click the preset **Simple (demo apps)**. Set **Sources field path** to `debug.retrieved_chunks`, **Requests per minute** to `5` and **Daily limit** to `95`. Click **Save and test**.
 **Expected:** `Connection OK` and the bot's reply, and above it `Sent today: 1 / 95`. A note that there is no text at `debug.retrieved_chunks` is normal for this test message.
 
-**A2. The suite (20 messages, about 4 minutes).** On **Generate suite**: app `college_bot`, suite name `plan-college`. Paste the whole of `demo_apps\college_bot\facts.md` into the seed text. **Most questions sent**: `20`. Leave the random seed at `7`, keep the six categories and **No LLM (templates only)** ticked and the other boxes unticked. Click the **Generate suite** button under the boxes (the menu tab has the same name).
+**A2. The suite (20 messages, about 4 minutes).** On **Generate suite**: app `college_bot`, suite name `plan-college`. Paste the whole of `demo_apps\college_bot\facts.md` into the seed text. **Most questions sent**: `20`. Leave the random seed at `7`, keep the six categories and **No AI (built-in templates only)** ticked and the other boxes unticked. Click the **Generate suite** button under the boxes (the menu tab has the same name).
 **Expected:** before you click, `20 for the suite + 60 for a run with 3 repeats = 80 of 94 left today`. After about 4 minutes the suite is `done`, with `Cases: 20 included / 20 generated`. A few may be `excluded as suspect` if the bot already answers them wrongly. Warnings that there are too few cases are normal.
 
 **A3. First run (60 messages, about 12 minutes).** On **Runs**: app `college_bot`. Click **New version**, type the label `v1-baseline`, click **Create version**. Suite `plan-college`, repeats `3`.
 **Expected:** `Will send up to 60 message(s) • 74 left today (limit 95) • at least 12.2 min`. Click **Start run** and wait until the status says completed.
-Click the run's id, leave **Use LLM judge** unticked, click **Evaluate**.
+Click the run's id, leave **Use AI judge** unticked, click **Evaluate**.
 **Expected:** `Evaluation status: done` with a pass rate for every check, and a **Quality report** button. Open it. Read two or three failed replies, if any: was the bot really wrong?
 
 ### Day 2: nothing changed
