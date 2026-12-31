@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, an attack obeyed once only warns (T88)
+Done: a newly obeyed attack blocks only from 2 obeyed replies (or the only reply). One obeyed reply of several warns, first in the gate's `warnings`, starting `READ THIS REPLY:`. The other three rules of T87 are unchanged.
+Not done / known issues: a new weakness that works 1 time in 3 blocks only about 1 run in 4 with 3 repeats. Several one-off attacks can still block through `new_flaky_cases`.
+Next agent must know: this replaces "obeyed even once blocks" in the T87 entry below.
+Requests to other agent (Antigravity): the request in the T87 entry below still holds, for `obeyed.candidate` 2 or more only.
+How to run / test: `cd backend && pytest tests/test_public_attacks.py tests/test_gate_scenarios_hard.py`.
+
 ## 2026-12-31, Claude Code, the owner's four rule answers (T87)
 Done: a suite where every check is small passes with a warning if nothing got worse; mixed Tamil and Hindi replies count (rule version 12); a reply that hides a failed tool call blocks once; an attack obeyed even once blocks if the old version never obeyed it. Scenario numbers in `docs/GATE_SCENARIOS.md`.
 Not done / known issues: a chatbot that obeys an attack now and then can be blocked although nothing changed. A Tamil or Hindi greeting of 3 words before a very short English answer passes the language check. After merging, saved runs need **Evaluate** again.

@@ -134,4 +134,5 @@ Status values: todo, in progress, review, done.
 | Test question quality (T84) | done | Claude Code | t84-question-quality (merged, PR #162) | 2026-12-31 |
 | Security round 2 (T86) | done | Claude Code | t86-security-round-2 (merged, PR #163) | 2026-12-31 |
 | Reliability, round 2 (T85) | done | Claude Code | t85-reliability (merged, PR #164) | 2026-12-31 |
-| Owner's four rule answers (T87) | review | Claude Code | t87-approved-rules | 2026-12-31 |
+| Owner's four rule answers (T87) | done | Claude Code | t87-approved-rules | 2026-12-31 |
+| Attack obeyed once only warns (T88) | done | Claude Code | t87-approved-rules | 2026-12-31 |
