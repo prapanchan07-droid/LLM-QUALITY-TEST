@@ -14,7 +14,7 @@ import { MOCK_COMPARISONS_BY_ID, MOCK_GATES_BY_ID } from "../mocks/data";
 
 describe("T20: Apps page, estimates, single failures, wording, and T17b", () => {
   it("validates _TEST_KEY, blocks MODEL placeholder, sends only changed fields, shows answer, and refreshes sent_today", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     const createAppSpy = vi.spyOn(base, "createApp");
     const updateSpy = vi.spyOn(base, "updateAppConnection");
@@ -170,7 +170,7 @@ describe("T20: Apps page, estimates, single failures, wording, and T17b", () => 
   });
 
   it("suggests a quarter of remaining messages on GenerateSuitePage with breakdown", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     const client: ApiClient = {
       ...base,
@@ -217,7 +217,7 @@ describe("T20: Apps page, estimates, single failures, wording, and T17b", () => 
   });
 
   it("renders single_failures (right_in_baseline wording, no double ellipsis, singular/plural) and settings_changed", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const cmp: ComparisonReport = {
       ...MOCK_COMPARISONS_BY_ID["cmp-no-change"],
       id: "cmp-single",
@@ -310,7 +310,7 @@ describe("T20: Apps page, estimates, single failures, wording, and T17b", () => 
   });
 
   it("supports Continue button, reply_days, and connection_settings on RunDetailPage (T17b)", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const incompleteRun: Run = {
       id: "run-part-1234",
       status: "failed",
@@ -380,7 +380,7 @@ describe("T20: Apps page, estimates, single failures, wording, and T17b", () => 
   });
 
   it("formats nested must_contain entries as '30 days or one month' on Cases page", async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const base = createMockApiClient();
     vi.spyOn(base, "listSuiteCases").mockResolvedValue({
       total: 1,
