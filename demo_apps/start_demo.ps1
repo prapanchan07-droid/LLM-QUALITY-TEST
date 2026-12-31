@@ -59,6 +59,7 @@ Write-Host "Starting mock_app on http://127.0.0.1:$MockPort ..."
 $mockProc = Start-Process -FilePath $PythonExe -ArgumentList "-m","uvicorn","demo_apps.mock_app.main:app","--host","127.0.0.1","--port","$MockPort" -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden
 
 Write-Host "Starting API server on http://127.0.0.1:$ApiPort ..."
+$env:QE_UI_PORT = "$UiPort"  # the API lets the browser in from this port
 $apiProc = Start-Process -FilePath $PythonExe -ArgumentList "-m","uvicorn","app.main:app","--host","127.0.0.1","--port","$ApiPort" -WorkingDirectory (Join-Path $RepoRoot "backend") -PassThru -WindowStyle Hidden
 
 Write-Host "Starting dashboard on http://127.0.0.1:$UiPort ..."
@@ -77,7 +78,7 @@ if ($loadedKeys["COLLEGE_APP_TEST_KEY"] -and $loadedKeys["GROQ_API_KEY"]) {
         $collegePid = $collegeProc.Id
     }
 } else {
-    Write-Host "NOTE: COLLEGE_APP_TEST_KEY or GROQ_API_KEY is empty in .env; skipping college_bot (8005)." -ForegroundColor Yellow
+    Write-Host "NOTE: COLLEGE_APP_TEST_KEY or GROQ_API_KEY is empty in .env; skipping college_bot ($CollegePort)." -ForegroundColor Yellow
 }
 
 @{

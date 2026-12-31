@@ -23,7 +23,7 @@ describe("T27: LLM judge consent checkbox", () => {
     await user.click(await screen.findByRole("button", { name: "run-001" }));
     await screen.findByRole("heading", { name: "Run run-001" });
 
-    const judgeBox = screen.getByLabelText(/Use LLM judge/);
+    const judgeBox = screen.getByLabelText(/Use AI judge/);
     const consentBox = screen.getByLabelText(CONSENT_LABEL);
     const evalBtn = screen.getByRole("button", { name: "Evaluate" });
 
@@ -67,7 +67,7 @@ describe("T27: LLM judge consent checkbox", () => {
     );
     await screen.findByRole("heading", { name: "Run run-001" });
 
-    const judgeBox = screen.getByLabelText(/Use LLM judge/);
+    const judgeBox = screen.getByLabelText(/Use AI judge/);
     const consentBox = screen.getByLabelText(CONSENT_LABEL);
     await user.click(judgeBox);
     await user.click(consentBox);
@@ -78,7 +78,7 @@ describe("T27: LLM judge consent checkbox", () => {
       <RunDetailPage client={client} runId="run-002" onBack={() => {}} />
     );
     await screen.findByRole("heading", { name: "Run run-002" });
-    expect(screen.getByLabelText(/Use LLM judge/)).not.toBeChecked();
+    expect(screen.getByLabelText(/Use AI judge/)).not.toBeChecked();
     expect(screen.getByLabelText(CONSENT_LABEL)).not.toBeChecked();
   });
 
@@ -94,7 +94,7 @@ describe("T27: LLM judge consent checkbox", () => {
     );
     await screen.findByRole("heading", { name: "Run run-001" });
 
-    await user.click(screen.getByLabelText(/Use LLM judge/));
+    await user.click(screen.getByLabelText(/Use AI judge/));
     await user.click(screen.getByLabelText(CONSENT_LABEL));
     await user.click(screen.getByRole("button", { name: "Evaluate" }));
 

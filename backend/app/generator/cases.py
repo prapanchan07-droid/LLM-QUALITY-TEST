@@ -234,6 +234,10 @@ def _facts_for(seed: Seed, category: str) -> list[Fact]:
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
+_ABOUT_THIS = {"en": "Tell me about this:", "ta": "இதைப் பற்றி சொல்லுங்கள்:", "hi": "इसके बारे में बताइए:"}
+_MONEY_MARKS = {"rs", "rs.", "inr", "₹", "$", "ரூ.", "ரூ"}
+
+
 def question_for(fact: Fact) -> str | None:
     """A question about a fact that has none of its own, from the first words of
     the fact without those that give its answer away (A4). None if nothing is
@@ -243,7 +247,14 @@ def question_for(fact: Fact) -> str | None:
     named = {word for text in texts for word in map(normalize, words(text)) if len(word) > 2}
     kept: list[str] = []
     first_gap = None  # how many words stand before the first one left out
-    for word in fact.answer.split():
+    # Of the sentence that is checked: a second sentence would ask a second question.
+    asked = next((s for s in re.split(r"(?<=[.!?।])\s+(?!\d)", fact.answer) if any(contains(s, t) for t in texts)),
+                 fact.answer)
+    for word in asked.split():
+        # In Tamil and Hindi a unit left behind by its number reads as nonsense.
+        if fact.language != "en" and not words(word):
+            first_gap = len(kept) if first_gap is None else first_gap
+            continue
         if (numbers & set(_NUMBER.findall(word)) or named & set(map(normalize, words(word)))
                 or any(contains(" ".join([*kept, word]), text) for text in texts)):
             first_gap = len(kept) if first_gap is None else first_gap
@@ -253,7 +264,10 @@ def question_for(fact: Fact) -> str | None:
             break
     # The words in front of the answer read best, if there are enough of them.
     hint = kept[:first_gap] if first_gap is not None and first_gap >= 3 else kept
-    return f"Tell me about this: {' '.join(hint[:8])}" if len(hint) >= 2 else None
+    hint = hint[:8]
+    while hint and hint[-1].casefold() in _MONEY_MARKS:  # "The fee is Rs." without its number
+        hint = hint[:-1]
+    return f"{_ABOUT_THIS[fact.language]} {' '.join(hint)}" if len(hint) >= 2 else None
 
 
 def gives_away(message: str, values: list[Required]) -> bool:

@@ -49,7 +49,7 @@ describe("T31: practice fixes", () => {
       unjudged: 5,
       evaluation_status: "running" as const,
     });
-    await user.click(screen.getByLabelText(/Use LLM judge/));
+    await user.click(screen.getByLabelText(/Use AI judge/));
     await user.click(
       screen.getByLabelText(
         "My replies are synthetic or public and may be sent to Gemini"

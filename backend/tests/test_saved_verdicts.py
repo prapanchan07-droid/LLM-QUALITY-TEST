@@ -214,7 +214,7 @@ def test_verdicts_of_version_9_are_carried_over(repo, ids, tmp_path, no_ai):
 
     evaluate_run(repo, run_id)
 
-    assert {row[5] for row in saved(repo, run_id)} == {10}
+    assert {row[5] for row in saved(repo, run_id)} == {RULE_VERSION}
     assert note(repo, run_id) == "saved AI verdicts of 10 replies were carried over from rule version 9"
 
 

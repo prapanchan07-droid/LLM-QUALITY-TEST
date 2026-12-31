@@ -15,11 +15,13 @@ statement, and CONNECTION_WAIT_S in all to get a working connection.
 """
 
 import logging
+import re
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from psycopg import Connection, Cursor, OperationalError
+from psycopg import Connection, Cursor, OperationalError, ProgrammingError
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.pq import PipelineStatus, TransactionStatus
 from psycopg_pool import ConnectionPool, PoolTimeout
 
@@ -42,6 +44,23 @@ CONNECTION_WAIT_S = 20
 # Notice a connection whose other end has silently gone.
 KEEPALIVES = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 5,
               "keepalives_count": 3}
+
+
+BAD_URL = ("DATABASE_URL cannot be read, so the database is not used. In the password, percent-encode "
+           "a space as %20, % as %25, @ as %40 and / as %2F")
+
+
+def url_problem(url: str) -> str | None:
+    """Why this database address cannot work, without quoting it. libpq's own
+    message would, password and all, and the pool writes that message to the log."""
+    before = re.match(r"postgres(?:ql)?://(.*)@", url, re.DOTALL)  # greedy: up to the last @
+    if before and re.search(r"[\s@/]|%(?![0-9A-Fa-f]{2})", before[1]):
+        return BAD_URL
+    try:
+        conninfo_to_dict(url)
+    except ProgrammingError:
+        return BAD_URL
+    return None
 
 
 class NoAnswer(OperationalError):
@@ -117,6 +136,9 @@ def open_pool() -> ConnectionPool | None:
     global _pool
     url = get_settings().database_url
     if _pool is None and url and url.get_secret_value():
+        if problem := url_problem(url.get_secret_value()):
+            logger.error(problem)
+            return None
         _pool = ConnectionPool(
             url.get_secret_value(),
             connection_class=TimedConnection,

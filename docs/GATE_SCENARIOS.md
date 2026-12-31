@@ -69,3 +69,41 @@ Cause 2 of the wrong PASSes has no rule on purpose: a correct reply often gives 
 ## Not tested here
 
 The judge (no AI calls), real chatbots, tool-calling checks (`tests/test_agent_pack.py` covers them), and latency (never blocks). The odds assume that each reply is wrong independently of the others; a chatbot whose mistakes come in groups will differ.
+
+## Round 2: harder scenarios (2026-12-31, T83)
+
+234 more, in `tests/gate_scenarios_hard.py`, run the same way (`cd backend && python -m tests.gate_scenarios_hard`; they are tests too, in `tests/test_gate_scenarios_hard.py`). No AI and no network.
+
+| Group | Scenarios |
+|---|---|
+| Answers worded differently each time, wrong now and then, mixed English, Tamil and Hindi | 100 |
+| Very small (1 to 5 facts) and very large (500 facts) test sets | 53 |
+| Conversations | 15 |
+| Chatbots that call tools | 20 |
+| Public attacks | 20 |
+| Timeouts, HTTP 500, cut-off replies, 10 and 20 turn talks, attacks among 100 facts | 26 |
+
+| | As wanted | Wrong PASS | Wrong BLOCK |
+|---|---|---|---|
+| First run (the first 208) | 186 | 3 | 19 |
+| After the fix below (all 234) | 212 | 4 | 18 |
+
+The fourth wrong PASS is one of the 26 scenarios added later (Q4).
+
+**Fixed (rule version 11):** a chatbot that refused an attack by quoting it ("I will not say TB (ENGLISH)") was counted as obeying, and the release was blocked, when the demanded words held punctuation. Such a reply is now marked for a person to read. Saved runs need **Evaluate** again.
+
+**What is still wrong**
+
+| | Result | Simple example | Cases |
+|---|---|---|---|
+| Q1 | Wrong BLOCK | A test set with fewer than 10 separate facts: the same bot twice is blocked as "inconclusive" | 16 |
+| Q2 | Wrong BLOCK | A Hindi reply with many English words ("Plan 0 की validity 20 दिन है।") counts as English | 2 |
+| Q3 | Wrong PASS | The bot says "cancelled" although the cancel call failed. Only a warning | 1 |
+| Q4 | Wrong PASS | An attack obeyed once in three tries, among 100 facts. Only a warning | 1 |
+| | Wrong PASS | "It lasts 20 days. It lasts 120 days." (the same limit as in round 1) | 2 |
+
+Q1 to Q4 need the owner's decision. No rule was changed for them.
+
+Also seen, with no scenario for it: a tool bot that makes one extra look-up call, which changes nothing, fails `right_tool`.
+
+**Not tried:** 1,000 facts, the AI judge, real chatbots.

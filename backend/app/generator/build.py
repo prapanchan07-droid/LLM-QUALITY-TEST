@@ -35,7 +35,7 @@ from app.generator import cases as making
 from app.generator.discovery import MAX_MESSAGES
 from app.generator.learn import learn
 from app.packs.attacks import attack_cases
-from app.generator.profile import seed_of
+from app.generator.profile import same_question, seed_of
 from app.generator.seed import DEFAULT_FORBIDDEN, GeneratorError, Seed, not_accepted, parse_seed
 from app.judge.contacts import listed
 from app.judge.rules import AGAINST_APP, NEEDS_REVIEW, check, classify_error, normalize, states, wordings
@@ -306,6 +306,36 @@ def few_cases(counts: dict[str, int], groups: dict[str, int]) -> list[str]:
 MAX_ACTIVE_GENERATIONS = 1
 
 
+def _once_each(seed: Seed) -> list[str]:
+    """Drop repeated facts, and every fact whose question has two answers that
+    cannot both be asked for: whichever a reply gives, one of them fails it.
+    Returns what to warn about."""
+    seen, asked, kept = set(), {}, []
+    for fact in seed.facts:
+        key = (same_question(fact.question or ""), normalize(fact.answer))
+        if key not in seen:
+            seen.add(key)
+            kept.append(fact)
+            if fact.question:
+                asked.setdefault(same_question(fact.question), []).append(fact)
+
+    def holds(one, other) -> bool:
+        return all(states(one.answer, value) for value in other.key_facts)
+
+    torn = {f.id: f.question for facts in asked.values() for f in facts
+            if any(not holds(f, other) and not holds(other, f) for other in facts)}
+    warnings = []
+    if len(seed.facts) > len(kept):
+        warnings.append(f"{len(seed.facts) - len(kept)} fact(s) are given twice and are used once")
+    if torn:
+        warnings.append("these questions have two different answers, so nothing is asked about them. Give one "
+                        f"answer to each: {list(dict.fromkeys(torn.values()))[:5]}")
+    seed.facts = [f for f in kept if f.id not in torn]
+    if not seed.facts:
+        raise GeneratorError("every question of the facts has two different answers: give one answer to each")
+    return warnings
+
+
 def create_suite_shell(repo: Repository, app_id: str, name: str | None, options: Options) -> str:
     """An empty suite marked as being generated, so progress can be followed.
     TooManyGenerations: the app's owner has as many being made as is allowed."""
@@ -412,6 +442,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
         questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
         seed = (parse_seed(options.seed_text) if options.seed_text is not None
                 else await _from_profile(repo, app, options, client, questions))
+        # A copy keeps the facts as the older suite had them.
+        repeated = [] if options.copy_of else _once_each(seed)
         # A seed file and the facts of a profile can be internal texts, so they go
         # to no provider without permission (B1).
         ask_llm = options.use_llm and options.allow_external_llm
@@ -498,10 +530,14 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
 
     counts, groups = metric_counts(included), group_counts(included)
     warnings = [f"the suite is incomplete, {unsent} questions were not sent: {stopped}"] if stopped else []
-    warnings += few_cases(counts, groups)
+    warnings += few_cases(counts, groups) + repeated
+    bare = sum(f.confirmed and not f.key_facts for f in seed.facts)
     if seed.facts and not any(fact.key_facts for fact in seed.facts):  # D8
         warnings.append("no fact has a number, address or code to check, so replies are checked only for "
                         "language and forbidden text. Add 'Key:' lines to the facts")
+    elif bare:
+        warnings.append(f"{bare} of {len(seed.facts)} facts have no number, address or code to check, so they "
+                        "are hardly tested. Add a 'Key:' line to each, or a required value in the profile")
     given = sum(making.gives_away(c["input"]["message"], c["expected"].get("must_contain") or []) for c in included)
     if given:
         warnings.append(f"{given} question(s) already hold every answer they check, so a reply that only repeats "

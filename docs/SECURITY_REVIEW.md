@@ -29,3 +29,26 @@ Done by reading the code and by trying each attack against it, with made-up keys
 ## Not tested
 
 A real Supabase project, a real network with DNS rebinding, TLS, the hosted setup, the dashboard's own code, and the dependencies for known vulnerabilities.
+
+## Round 2 (2026-12-31)
+
+Tried again with made-up passwords, keys and addresses. Nothing was sent to a real server.
+
+### Fixed
+
+| Problem | How it was shown | Fix |
+|---|---|---|
+| A database password with an unencoded space, `%` or `@` was written to the server log, and `scripts/apply_migration.py` printed it on screen. libpq quotes what it cannot read | Made-up addresses: the error held the password or a part of it | The address is checked first. A bad one is not used, and the message says what to percent-encode without quoting anything |
+| Two unusual IPv6 ranges counted as public: the old site-local `fec0::/10` and the documentation range `3fff::/20` | `is_public("fec0::1")` was true | Both are refused |
+
+### Tried and held
+
+- **Another user's data:** every route, including those added since round 1, is tried with another user's ids (`tests/test_access.py`, which fails if a new route is not listed). Facts, cases and corrections are looked up under their parent.
+- **Another website in your browser:** refused by its `Host` and `Origin`, so a DNS name that turns to 127.0.0.1 gets nothing.
+- **Keys:** not in reply errors, connection test results or provider errors. A key with a line break is named as such without being shown.
+- **Exports:** the HTML report escapes outside text, and no CSV cell starts a formula.
+
+### Not fixed
+
+- With debug logging turned on by hand, the HTTP library records a key that holds a line break or ends in a space. Nothing in the platform turns debug logging on.
+- The items under "Not fixed" above still hold.

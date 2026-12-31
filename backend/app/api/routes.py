@@ -59,7 +59,7 @@ router = APIRouter()
 
 def get_repository() -> Repository:
     if open_pool() is None:
-        raise HTTPException(503, "DATABASE_URL is not set")
+        raise HTTPException(503, "DATABASE_URL is not set, or cannot be read: see the server log")
     return PostgresRepository()
 
 

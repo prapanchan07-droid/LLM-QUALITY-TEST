@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 import psycopg  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
+from app.db import url_problem  # noqa: E402
 
 MIGRATIONS_DIR = ROOT / "backend" / "migrations"
 
@@ -42,6 +43,9 @@ def main() -> int:
     url = get_settings().database_url
     if not url or not url.get_secret_value():
         print("DATABASE_URL is not set. Add it to .env.", file=sys.stderr)
+        return 1
+    if problem := url_problem(url.get_secret_value()):
+        print(problem, file=sys.stderr)
         return 1
     with psycopg.connect(
         url.get_secret_value(), autocommit=True, prepare_threshold=None
