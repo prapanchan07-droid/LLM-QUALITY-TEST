@@ -214,6 +214,7 @@ export function RunDetailPage({
   const [continuing, setContinuing] = useState(false);
   const [continueMessage, setContinueMessage] = useState<string | null>(null);
   const [continueError, setContinueError] = useState<string | null>(null);
+  const [checkingBot, setCheckingBot] = useState(false);
   const [useJudge, setUseJudge] = useState(false);
   const [judgeBy, setJudgeBy] = useState<"gemini" | "claude">("gemini");
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
@@ -475,7 +476,14 @@ export function RunDetailPage({
     }
   }
 
+  /** After only timeouts, the chatbot is to be checked before more is sent. */
+  function askToContinue() {
+    if (run?.all_timed_out) setCheckingBot(true);
+    else void handleContinue();
+  }
+
   async function handleContinue() {
+    setCheckingBot(false);
     setContinuing(true);
     setContinueMessage(null);
     setContinueError(null);
@@ -483,7 +491,9 @@ export function RunDetailPage({
     try {
       const resp = await client.continueRun(runId);
       setContinueMessage(
-        retrying
+        resp.missing === 0
+          ? "The run is marked as finished. Nothing was sent."
+          : retrying
           ? `Retrying ${resp.missing} failed repl${
               resp.missing === 1 ? "y" : "ies"
             }. When the run finishes, press Evaluate again.`
@@ -627,8 +637,8 @@ export function RunDetailPage({
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={continuing || loading}
-                  onClick={handleContinue}
+                  disabled={continuing || loading || checkingBot}
+                  onClick={askToContinue}
                 >
                   {continuing ? "Continuing…" : "Continue"}
                 </button>
@@ -661,8 +671,8 @@ export function RunDetailPage({
                 <button
                   type="button"
                   className="btn-secondary"
-                  disabled={continuing || loading}
-                  onClick={handleContinue}
+                  disabled={continuing || loading || checkingBot}
+                  onClick={askToContinue}
                 >
                   {continuing ? "Retrying…" : `Retry failed replies (${toRetry})`}
                 </button>
@@ -672,6 +682,43 @@ export function RunDetailPage({
                 </span>
               </>
             ))}
+          {checkingBot && (
+            <div className="state-box state-info" role="alert" data-testid="check-chatbot-first">
+              <p>
+                <strong>Every question timed out. Check the chatbot first.</strong>{" "}
+                Make sure that it is running, then open Apps, Connection settings,
+                and use <strong>Save and test</strong>. If it only answers slowly,
+                raise <strong>Timeout (seconds)</strong> there and start a new run:
+                this run keeps the settings it started with.
+              </p>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={continuing}
+                onClick={handleContinue}
+              >
+                I checked it: send {messages(run?.to_ask ?? toRetry)}
+              </button>{" "}
+              <button type="button" className="btn-secondary" onClick={() => setCheckingBot(false)}>
+                Cancel
+              </button>
+            </div>
+          )}
+          {run?.can_finish && (
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={continuing || loading}
+                onClick={handleContinue}
+              >
+                Mark as finished
+              </button>
+              <span className="small-note muted" data-testid="finish-note">
+                All replies were saved. Nothing will be sent to the chatbot.
+              </span>
+            </>
+          )}
           {Boolean(run?.config?.imported) && (
             <span
               className="badge badge-incomplete"
