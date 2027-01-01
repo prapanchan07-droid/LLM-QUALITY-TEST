@@ -357,7 +357,7 @@ Changes the settings named in the body and keeps the others. `null` puts a setti
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `"{{history}}"`, as an item of a list, is replaced by the earlier turns of a [conversation case](#conversations-t47). `{{question}}` is required |
+| `body` | none | The JSON to send, an object. `{{question}}` and `{{language}}` (`en`, `ta`, `hi`) are filled in, in any text of it. `"{{history}}"`, as an item of a list, is replaced by the earlier turns of a [conversation case](#conversations-t47). `{{question}}` is required. A field that looks like it holds a secret is refused, here and in `headers`, and the error names the field. Settings stored before this go on working |
 | `request` | `{"message": "message", "language": "language"}` | Without a `body`: the names of the app's fields for the question and the language |
 | `response` | `{"reply": "reply", "debug": "debug"}` | Where the answer is, as a path such as `choices.0.message.content`. `debug.retrieved_chunks` is the retrieved text, unless `sources` (from T23, not set by default) gives its path, such as `documents`: a text, or a list of texts or of objects with a field such as `text` or `content`. The judge gets it as context, and the report finds [the part that failed](#the-part-of-the-app-t23) with it. `tool_calls` (from T24) is the path of the list of tool calls, default `debug.tool_calls`, see [Agent pack](#agent-pack-t24). `response` is always replaced as a whole |
 | `stream_path` | none | For a [streamed reply](#streamed-replies-t48): where each piece of text is in an event, such as `choices.0.delta.content` |
