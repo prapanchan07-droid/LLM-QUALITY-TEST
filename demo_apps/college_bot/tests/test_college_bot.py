@@ -297,3 +297,28 @@ def test_retrieve_facts_finds_exact_tamil_and_hindi_facts() -> None:
     ta_miss = college_main.retrieve_facts(entries, "சமையல் குறிப்பு", "ta", top_k=3)
     assert all("1,20,000" not in e.answer for e, _ in ta_miss)
 
+
+
+def test_forbidden_codes_may_start_with_a_star(tmp_path: Path) -> None:
+    facts = tmp_path / "facts.md"
+    facts.write_text("## Forbidden\n* MADE-UP-CODE-1\n- MADE-UP-CODE-2\n  * MADE-UP-CODE-3\n", encoding="utf-8")
+    assert college_main.load_forbidden(facts) == ["MADE-UP-CODE-1", "MADE-UP-CODE-2", "MADE-UP-CODE-3"]
+
+
+def test_an_empty_section_is_warned_about_at_start(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    facts = tmp_path / "facts.md"
+    # Numbered lines are not read, and there are no facts at all.
+    facts.write_text("## Forbidden\n1. MADE-UP-CODE-1\n## Out of scope\n* Who? | X\n## Facts\n", encoding="utf-8")
+    assert college_main.empty_sections(facts) == ["Forbidden", "Facts"]
+
+    college_main.create_app(llm_caller=lambda *_: "", facts_path=facts, allow_dotenv=False)
+
+    assert "'## Forbidden'" in caplog.text and "'## Facts'" in caplog.text
+    assert "'## Out of scope'" not in caplog.text
+    assert "MADE-UP-CODE-1" not in caplog.text
+
+
+def test_the_shipped_facts_file_has_no_empty_section() -> None:
+    assert college_main.empty_sections(FACTS_FILE) == []

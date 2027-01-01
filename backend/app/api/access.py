@@ -64,7 +64,7 @@ async def _named(request: Request) -> list[tuple[str, object]]:
     return named
 
 
-async def _require_account(repo: Repository, user_id: str) -> None:
+async def require_account(repo: Repository, user_id: str) -> None:
     """401 once the user was deleted or blocked."""
     if (get_secret("QE_ACCOUNT_CHECK") or "").strip().lower() == "off":
         return
@@ -88,7 +88,7 @@ async def guard(
     if caller.user_id is None:
         return
     if not caller.operator:
-        await _require_account(repo, caller.user_id)
+        await require_account(repo, caller.user_id)
     unknown = set(request.path_params) - set(ID_KINDS) - set(WITHIN_A_PARENT)
     if unknown:  # a new kind of id that nobody added here
         raise HTTPException(404, "not found")

@@ -8,6 +8,7 @@ does not know otherwise.
 from __future__ import annotations
 
 import hmac
+import logging
 import math
 import os
 import re
@@ -22,6 +23,9 @@ import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel
 
+logger = logging.getLogger("college_bot")
+
+BULLETS = ("- ", "* ")
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 FACTS_PATH = Path(__file__).resolve().parent / "facts.md"
@@ -198,18 +202,33 @@ def retrieve_facts(
     return scored[:top_k]
 
 
-def load_forbidden(path: Path = FACTS_PATH) -> List[str]:
-    codes: List[str] = []
+def _listed(path: Path, wanted: str) -> List[str]:
+    """The "- " and "* " lines of one section."""
+    found: List[str] = []
     section = ""
     for line in path.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("## "):
             section = stripped[3:].strip().lower()
-        elif section == "forbidden" and stripped.startswith("- "):
-            code = stripped[2:].strip()
-            if code:
-                codes.append(code)
-    return codes
+        elif section == wanted and stripped.startswith(BULLETS):
+            item = stripped[2:].strip()
+            if item:
+                found.append(item)
+    return found
+
+
+def load_forbidden(path: Path = FACTS_PATH) -> List[str]:
+    return _listed(path, "forbidden")
+
+
+def empty_sections(path: Path = FACTS_PATH) -> List[str]:
+    """The sections of the facts file from which nothing was read."""
+    read = {
+        "Forbidden": load_forbidden(path),
+        "Out of scope": _listed(path, "out of scope"),
+        "Facts": load_facts(path),
+    }
+    return [name for name, items in read.items() if not items]
 
 
 def build_system_prompt(forbidden: List[str]) -> str:
@@ -325,6 +344,10 @@ def create_app(
     app = FastAPI(title="Nilgiri Institute of Technology Help Desk", version="0.1.0")
     entries = load_facts(facts_path)
     forbidden = load_forbidden(facts_path)
+    for name in empty_sections(facts_path):
+        logger.warning(
+            "%s: nothing was read from the section '## %s'. List items start with '- ' or '* ', "
+            "and facts are 'Q:' and 'A:' lines under '### en'.", facts_path.name, name)
     system_prompt = build_system_prompt(forbidden)
     caller: LLMCaller = llm_caller or (
         lambda sys_p, usr_p, lang: _call_groq(

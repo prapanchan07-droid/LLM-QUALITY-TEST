@@ -33,7 +33,7 @@ class StreamError(Exception):
 def _event(text: str) -> dict:
     try:
         event = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise StreamError(UNREADABLE) from None
     if not isinstance(event, dict):
         raise StreamError(UNREADABLE)

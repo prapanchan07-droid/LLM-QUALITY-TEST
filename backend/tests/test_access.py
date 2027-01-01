@@ -35,7 +35,7 @@ def bearer(value):
 
 
 @pytest.fixture
-def sign_in(monkeypatch):
+def sign_in(monkeypatch, repo):
     monkeypatch.setenv("QE_SUPABASE_URL", URL + "/")
     monkeypatch.setenv("QE_SUPABASE_JWT_SECRET", SECRET)
     monkeypatch.setenv("QE_OPERATOR_ID", OWNER)
@@ -418,3 +418,51 @@ def test_keys_that_cannot_be_read_refuse_the_token(signing_key, monkeypatch):
     monkeypatch.setattr(auth, "fetch_keys", down)
     assert status(bearer(token(ANNA, secret=private, algorithm="ES256", headers={"kid": "k1"}))) == 401
     assert status(bearer(ADMIN)) == 200
+
+
+def test_a_deleted_or_blocked_user_is_told_so(sign_in, repo):
+    """The dashboard asks /me first: it must not look signed in (T90)."""
+    repo.gone = {ANNA}
+    response = TestClient(app).get("/me", headers=bearer(token(ANNA)))
+    assert (response.status_code, response.json()["detail"]) == (401, "this account was deleted or blocked")
+    assert TestClient(app).get("/me", headers=bearer(ADMIN)).status_code == 200
+
+
+def test_keys_stay_when_they_cannot_be_read_again(signing_key, monkeypatch):
+    """One failed refresh must not sign everyone out, but not for ever (T90)."""
+    private, _ = signing_key
+    good = bearer(token(ANNA, secret=private, algorithm="ES256", headers={"kid": "k1"}))
+    assert status(good) == 200
+
+    def down(url):
+        raise auth.httpx.ConnectError("down")
+
+    monkeypatch.setattr(auth, "fetch_keys", down)
+    now = auth.time.monotonic()
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + 700)
+    assert status(good) == 200
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + auth.KEEP_KEYS_S + 60)
+    assert status(good) == 401
+
+
+def test_made_up_key_ids_cannot_force_fetches_while_the_keys_cannot_be_read(signing_key, monkeypatch):
+    private, _ = signing_key
+
+    def signed(kid):
+        return bearer(token(ANNA, secret=private, algorithm="ES256", headers={"kid": kid}))
+
+    good = signed("k1")
+    assert status(good) == 200
+    attempts = []
+
+    def down(url):
+        attempts.append(url)
+        raise auth.httpx.ConnectError("down")
+
+    monkeypatch.setattr(auth, "fetch_keys", down)
+    now = auth.time.monotonic()
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + 700)
+    assert [status(signed(f"made-up-{n}")) for n in range(5)] == [401] * 5
+    assert status(good) == 200 and len(attempts) == 1
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + 761)  # a minute later: one more try
+    assert status(good) == 200 and status(signed("made-up")) == 401 and len(attempts) == 2

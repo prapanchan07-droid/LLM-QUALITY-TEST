@@ -187,7 +187,10 @@ export function App({ client, mockMode, supabaseClient }: AppProps) {
   async function handleSignOut() {
     if (supabase) {
       try {
-        await supabase.auth.signOut();
+        // It does not throw: offline or on a server error it keeps the session
+        // and says so. Then at least this browser is signed out.
+        const result = await supabase.auth.signOut();
+        if (result?.error) await supabase.auth.signOut({ scope: "local" });
       } catch {
         // Clear local state regardless.
       }

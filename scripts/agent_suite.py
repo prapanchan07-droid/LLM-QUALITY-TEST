@@ -19,15 +19,18 @@ def main(argv: list[str] | None = None, client: httpx.Client | None = None) -> i
     parser.add_argument("app_id")
     parser.add_argument("pack", type=Path)
     args = parser.parse_args(argv)
-    key = os.environ.get("QE_ADMIN_KEY")
+    key = (os.environ.get("QE_ADMIN_KEY") or "").strip()
     client = client or httpx.Client(
         base_url=os.environ.get("QE_API_URL", "http://127.0.0.1:8000"), timeout=60,
         headers={"Authorization": f"Bearer {key}"} if key else {})
     try:
         pack = yaml.safe_load(args.pack.read_text(encoding="utf-8"))
         answer = client.post(f"/apps/{args.app_id}/agent-suite", json=pack)
-    except (OSError, yaml.YAMLError, httpx.HTTPError) as exc:
+    except (OSError, yaml.YAMLError) as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    except httpx.HTTPError as exc:  # its message can quote the key's header
+        print(f"error: {type(exc).__name__}", file=sys.stderr)
         return 2
     if answer.status_code != 201:
         print(f"error: HTTP {answer.status_code}: {answer.text[:500]}", file=sys.stderr)

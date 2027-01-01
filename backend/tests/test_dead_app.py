@@ -80,7 +80,6 @@ def too_slow(number, turn):
     (too_slow, "did not answer in time"),
     (lambda n, t: 500, "answers with a server error"),
     (lambda n, t: 503, "answers with a server error"),
-    (lambda n, t: 429, "too many requests"),
     (lambda n, t: 401, "did not accept the key"),
     (lambda n, t: 404, "Nothing was found"),
     (lambda n, t: 403, "refused every message"),

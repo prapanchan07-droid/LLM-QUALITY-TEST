@@ -294,6 +294,7 @@ class FakeRepository:
         if existing:
             if existing["error"]:  # asked again by a continued run
                 existing.update({**fields, "created_at": self._clock()})
+                self.scores = {k: v for k, v in self.scores.items() if v["result_id"] != existing["id"]}
             return existing["id"]
         return self._add(self.results, {**fields, "created_at": self._clock()})
 

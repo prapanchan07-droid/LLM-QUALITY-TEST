@@ -22,12 +22,14 @@ export default defineConfig({
         // Host and Origin stay as the browser sent them: the API checks both.
         changeOrigin: false,
         rewrite: (path) => path.slice("/api".length),
+        // Opened to the network (--host), everyone would look local to the API. Set
+        // here, before the headers are copied: the proxy's own "proxyReq" event
+        // does not fire for a request with an Expect header.
+        bypass: (request) => {
+          const from = request.socket.remoteAddress ?? "unknown";
+          if (!THIS_COMPUTER.includes(from)) request.headers["x-forwarded-for"] = from;
+        },
         configure: (proxy) => {
-          proxy.on("proxyReq", (forwarded, request) => {
-            // Opened to the network (--host), everyone would look local to the API.
-            const from = request.socket.remoteAddress ?? "unknown";
-            if (!THIS_COMPUTER.includes(from)) forwarded.setHeader("x-forwarded-for", from);
-          });
           proxy.on("error", (_error, _request, response) => {
             const reply = response as ServerResponse;
             if (!reply.writeHead || reply.headersSent) return;

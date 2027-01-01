@@ -25,7 +25,7 @@ from app.adapters.streams import NO_TEXT, StreamError, assemble, lines_of, parse
 from app.core.root_cause import source_texts
 
 CONNECT_LIMIT_S = 10.0
-SHOWN_CHARS, SHOWN_FIELDS = 300, 20
+SHOWN_CHARS, SHOWN_FIELDS, MAX_DEPTH = 300, 20, 30
 STREAM_TYPES = ("text/event-stream", "application/x-ndjson", "application/stream+json")
 
 STREAMED = (
@@ -45,6 +45,8 @@ def text_fields(data: Any) -> list[str]:
     found: list[tuple[int, str]] = []
 
     def walk(value: Any, path: list[str]) -> None:
+        if len(path) > MAX_DEPTH:
+            return
         if isinstance(value, str) and value.strip():
             name = ".".join(path)
             if lookup(data, name) == value:  # not if a name holds a dot itself
@@ -201,7 +203,7 @@ async def try_out(adapter: HttpChatAdapter, case_input: dict) -> dict:
         return _tried_stream(adapter, text, key, seen)
     try:
         data = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):  # also JSON that is nested too deeply
         if _is_stream(text):
             return failed("streamed_reply", STREAMED)
         if text.lstrip()[:200].lower().startswith(("<!doctype html", "<html")):

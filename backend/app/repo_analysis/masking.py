@@ -134,6 +134,11 @@ def _secret_name(name: str) -> str | None:
     return snake if SECRET_NAME.search(snake) or _OTHER_NAMES.search(snake) else None
 
 
+def holds_secret(name: str, value: str) -> bool:
+    """Whether a setting of this name and value looks like a secret written down."""
+    return bool(_secret_name(name)) and len(value) >= 6 and not _placeholder(value)
+
+
 def _placeholder(value: str) -> bool:
     if _SHAPED.fullmatch(value) or _FILLED_LATER.search(value) or _AWS_EXAMPLE.search(value):
         return True

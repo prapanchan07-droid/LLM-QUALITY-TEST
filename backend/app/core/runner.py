@@ -164,9 +164,11 @@ def _ask_again(error: str | None) -> bool:
     return kind == "config_error" and (error in ("HTTP 401", "HTTP 404") or error.endswith("is not set"))
 
 
-def _answered(repo: Repository, run: dict, cases: list[dict]) -> set[tuple[str, int]]:
+def _answered(repo: Repository, run: dict, cases: list[dict],
+              results: list[dict] | None = None) -> set[tuple[str, int]]:
     """(case id, repeat index) of the attempts that are not to be asked again."""
-    results = repo.list_results(str(run["id"]))
+    if results is None:
+        results = repo.list_results(str(run["id"]))
     # Every question refused is a wrong key or address, not the app's answer.
     refused = nothing_answered([r["error"] for r in results])
     stored = {(str(r["test_case_id"]), r["repeat_index"]) for r in results
@@ -181,6 +183,20 @@ def _missing(run: dict, cases: list[dict], stored: set[tuple[str, int]]) -> list
     """(case, repeat index) of everything that has no result yet."""
     return [(case, i) for case in cases for i in range(run["config"]["repeats"])
             if (str(case["id"]), i) not in stored]
+
+
+def to_ask_again(repo: Repository, run: dict, results: list[dict]) -> tuple[int, set[tuple[str, int]]]:
+    """How many messages continuing the run would send, and which of the failed
+    attempts are among them, as (case id, repeat index). Nothing if the run
+    cannot be continued for what it is."""
+    if IMPORTED in (run.get("config") or {}) or run["status"] not in ("completed", "failed"):
+        return 0, set()
+    cases = cases_of(repo, run)
+    if run.get("dataset_version") not in (None, dataset_version(cases)):
+        return 0, set()
+    missing = {(str(case["id"]), i) for case, i in _missing(run, cases, _answered(repo, run, cases, results))}
+    failed = {(str(r["test_case_id"]), r["repeat_index"]) for r in results if r["error"]}
+    return len(missing), failed & missing
 
 
 def continue_run(repo: Repository, run: dict) -> int:
@@ -291,10 +307,12 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
                 reply = AdapterResponse(error=f"adapter error: {type(exc).__name__}")
             # Decided before anything is awaited, so that no further question
             # goes out first.
-            streak.add(case, repeat_index, reply.error)
+            streak.add(case, repeat_index, reply.error, reply.raw)
             ask = False
             if alive(reply.error):
                 good = case["input"]
+            elif streak.looks_limited() and not down:
+                down.append(streak.why_limited())
             elif streak.looks_dead() and not down and calm.is_set():
                 if good is None:
                     down.append(streak.why())
@@ -346,7 +364,10 @@ async def _execute_run(repo: Repository, run_id: str, adapter_factory: AdapterFa
         status, error = "failed", f"{exc}. The run can be continued"
     except Exception as exc:
         logger.error("run %s failed: %s", run_id, type(exc).__name__)
-        status, error = "failed", f"{type(exc).__name__} during the run"
+        what = ("the database could not be reached" if isinstance(exc, OperationalError)
+                else "the platform ran into an error")
+        status, error = "failed", (f"stopped: {what} ({type(exc).__name__} during the run). Stored replies "
+                                   "are kept, and the run can be continued")
     for wait in STATUS_WAITS_S:
         await asyncio.sleep(wait)
         try:

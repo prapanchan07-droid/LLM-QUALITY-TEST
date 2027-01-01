@@ -127,6 +127,10 @@ export class ApiError extends Error {
 export function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.status === 401) {
+      // Signing in again would not help, and there is no key to enter.
+      if (err.message.includes("account was deleted or blocked")) {
+        return "This account was deleted or blocked. Tell the operator of this platform.";
+      }
       return "Enter the admin key";
     }
     const lower = err.message.toLowerCase();

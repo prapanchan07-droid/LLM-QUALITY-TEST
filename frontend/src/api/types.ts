@@ -185,6 +185,18 @@ export interface RunCounts {
   errors: number;
 }
 
+/** Failed replies of one run with the same error and reason. */
+export interface RunProblem {
+  error: string;
+  reason: string;
+  /** What the chatbot said, with keys and personal data hidden. */
+  detail?: string | null;
+  count: number;
+  /** Of them, how many continuing the run would ask again. */
+  asked_again: number;
+  rate_limited?: boolean;
+}
+
 export interface Run {
   id: string;
   status: RunStatus;
@@ -199,6 +211,11 @@ export interface Run {
   expected_results?: number;
   incomplete?: boolean;
   error?: string | null;
+  /** Messages that continuing the run would send. */
+  to_ask?: number;
+  /** Of them, failed replies. */
+  to_retry?: number;
+  problems?: RunProblem[];
   reply_days?: string[];
   connection_settings?: Record<string, unknown> | null;
   config?: Record<string, unknown> | null;
@@ -223,6 +240,7 @@ export interface RunResult {
   response: ResultResponse;
   latency_ms: number;
   error: string | null;
+  error_detail?: string | null;
 }
 
 export interface ScoreCorrection {

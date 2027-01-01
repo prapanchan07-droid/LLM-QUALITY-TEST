@@ -440,7 +440,8 @@ async def _generate(repo, suite_id, options, client, adapter_factory) -> tuple[d
     app = repo.get_app(repo.get_suite(suite_id)["app_id"])
     async with counted(repo, app, adapter_factory) as adapter:
         questions = Questions(adapter, options.size, sources_path((app.get("profile") or {}).get("http")))
-        seed = (parse_seed(options.seed_text) if options.seed_text is not None
+        # In a thread: a large seed text takes seconds, and the server must go on answering.
+        seed = (await asyncio.to_thread(parse_seed, options.seed_text) if options.seed_text is not None
                 else await _from_profile(repo, app, options, client, questions))
         # A copy keeps the facts as the older suite had them.
         repeated = [] if options.copy_of else _once_each(seed)

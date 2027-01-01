@@ -135,6 +135,25 @@ def test_apps_versions_suites_and_cases(repo):
         repo.create_version(app, "v1", None)
 
 
+def test_the_scores_of_a_replaced_attempt_go_with_it(repo):
+    _, version, suite = setup(repo)
+    run = create_run(repo, version, suite)
+    repo.set_run_status(run, "running")
+    good, failed = [c["id"] for c in repo.list_cases(suite)]
+    kept = repo.add_result(result_fields(run, good))
+    again = repo.add_result(result_fields(run, failed, error="timeout after 30s"))
+    row = {"metric": "availability", "value": 0.0, "passed": False, "judge": "rule",
+           "rationale": "timeout after 30s", "rule_version": 2}
+    repo.replace_scores(run, [{**row, "result_id": kept}, {**row, "result_id": again}])
+
+    repo.add_result(result_fields(run, good, latency_ms=999))  # stored again: nothing changes
+    assert repo.add_result(result_fields(run, failed)) == again  # asked again
+
+    assert [str(s["result_id"]) for s in repo.list_scores(run)] == [kept]
+    repo.set_run_status(run, "failed", "daily message limit reached")
+    assert repo.list_runs(suite_id=suite)[0]["error"] == "daily message limit reached"
+
+
 def test_runs_results_and_scores(repo):
     _, version, suite = setup(repo)
     run = create_run(repo, version, suite, repeats=2)

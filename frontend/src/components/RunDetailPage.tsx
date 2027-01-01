@@ -188,6 +188,10 @@ type ResultFilter = "all" | "failed" | "errors" | "ok";
 
 export const POLL_INTERVAL_MS = 5000;
 
+function messages(count: number): string {
+  return `${count} message${count === 1 ? "" : "s"}`;
+}
+
 function formatPct(rate: number | null): string {
   if (rate === null || Number.isNaN(rate)) return "—";
   return `${Math.round(rate * 100)}%`;
@@ -475,12 +479,17 @@ export function RunDetailPage({
     setContinuing(true);
     setContinueMessage(null);
     setContinueError(null);
+    const retrying = !(run?.incomplete || summary?.incomplete);
     try {
       const resp = await client.continueRun(runId);
       setContinueMessage(
-        `Continuing run (${resp.missing} missing question${
-          resp.missing === 1 ? "" : "s"
-        } queued). Evaluate the run again once it finishes.`
+        retrying
+          ? `Retrying ${resp.missing} failed repl${
+              resp.missing === 1 ? "y" : "ies"
+            }. When the run finishes, press Evaluate again.`
+          : `Continuing run (${resp.missing} missing question${
+              resp.missing === 1 ? "" : "s"
+            } queued). Evaluate the run again once it finishes.`
       );
       await loadRunData(() => true);
     } catch (err: unknown) {
@@ -497,6 +506,19 @@ export function RunDetailPage({
   const metricEntries = summary ? Object.entries(summary.metrics) : [];
   const isIncomplete = Boolean(run?.incomplete || summary?.incomplete);
   const isFinished = run?.status === "completed" || run?.status === "failed";
+  const toRetry = run?.to_retry ?? 0;
+  const canRetry = Boolean(
+    run && isFinished && !isIncomplete && toRetry > 0 && !run.config?.imported
+  );
+  const problems = run?.problems ?? [];
+  // A continued or retried run has replies without scores.
+  const needsEvaluation = Boolean(
+    isFinished &&
+      summary &&
+      !summary.evaluated &&
+      scores.length > 0 &&
+      summary.evaluation_status !== "running"
+  );
 
   return (
     <section className="panel" aria-labelledby="run-detail-heading">
@@ -614,6 +636,7 @@ export function RunDetailPage({
                   className="small-note text-warn"
                   data-testid="run-stopped-reason"
                 >
+                  {run.to_ask ? `${messages(run.to_ask)} will be sent. ` : ""}
                   {run.error
                     ? `Stopped because: ${run.error}`
                     : run.counts.errors > 0
@@ -625,6 +648,30 @@ export function RunDetailPage({
               </>
             )
           )}
+          {canRetry &&
+            (isAppArchived ? (
+              <span
+                className="muted small-note"
+                data-testid="archived-continue-hidden"
+              >
+                This app is archived. Restore it on Apps to retry failed replies.
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={continuing || loading}
+                  onClick={handleContinue}
+                >
+                  {continuing ? "Retrying…" : `Retry failed replies (${toRetry})`}
+                </button>
+                <span className="small-note muted" data-testid="retry-note">
+                  {messages(toRetry)} will be sent to the chatbot. Good replies
+                  are not sent again. Then press Evaluate.
+                </span>
+              </>
+            ))}
           {Boolean(run?.config?.imported) && (
             <span
               className="badge badge-incomplete"
@@ -760,6 +807,47 @@ export function RunDetailPage({
       {evaluateError && (
         <div className="state-box state-error" role="alert">
           {evaluateError}
+        </div>
+      )}
+
+      {!loading && !error && needsEvaluation && (
+        <div
+          className="state-box state-info"
+          role="status"
+          data-testid="evaluate-again-note"
+        >
+          The replies changed since the last evaluation. Press Evaluate to score
+          the new ones.
+        </div>
+      )}
+
+      {!loading && !error && problems.length > 0 && (
+        <div className="state-box state-info" data-testid="run-problems">
+          <strong>
+            {isFinished ? "Replies that failed" : "Replies that failed so far"}
+          </strong>
+          <ul>
+            {problems.map((problem) => (
+              <li key={`${problem.error}-${problem.reason}`}>
+                {problem.count} × {problem.error}: {problem.reason}.
+                {problem.detail && <> It said: “{problem.detail}”</>}
+                {isFinished && problem.asked_again > 0 && (
+                  <span className="muted">
+                    {" "}
+                    {problem.asked_again} can be asked again.
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {isFinished &&
+            !run?.config?.imported &&
+            problems.some((p) => p.asked_again < p.count) && (
+              <p className="muted small-note">
+                The others count as the chatbot&apos;s own answers (such as a
+                timeout, HTTP 500 or a refused message) and are not asked again.
+              </p>
+            )}
         </div>
       )}
 
@@ -1054,6 +1142,11 @@ export function RunDetailPage({
                                   <div className="detail-block">
                                     <strong>Error</strong>
                                     <p className="text-error">{res.error}</p>
+                                    {res.error_detail && (
+                                      <p className="muted small-note">
+                                        The chatbot said: “{res.error_detail}”
+                                      </p>
+                                    )}
                                   </div>
                                 )}
                                 <div className="detail-block">
