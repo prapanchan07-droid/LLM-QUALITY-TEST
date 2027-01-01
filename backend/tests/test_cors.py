@@ -49,3 +49,10 @@ def test_a_port_that_is_not_a_new_number_adds_nothing(monkeypatch, value):
 
 def test_only_get_and_post_are_allowed():
     assert preflight("http://localhost:5173", "DELETE").status_code == 400
+
+
+def test_no_path_ends_with_a_slash():
+    """The dashboard calls the API under its own /api (T89). A redirect from a path
+    with a slash to one without would lose that prefix."""
+    paths = list(app.openapi()["paths"])
+    assert len(paths) > 30 and not [p for p in paths if p != "/" and p.endswith("/")]

@@ -1,7 +1,7 @@
 # Browser check checklist (~10 minutes)
 
 1. Start one API server (`8010`) from `backend/`: `..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010`
-2. Start `mock_app` (`8001`) and the dashboard (`5173`, `VITE_USE_MOCK=false`, `VITE_API_URL=http://127.0.0.1:8010`).
+2. Start `mock_app` (`8001`) and the dashboard (`5173`, `VITE_USE_MOCK=false`, `VITE_API_URL=/api`).
 3. Open `http://127.0.0.1:5173` — without a key you see **"Enter the admin key"**. Enter `QE_ADMIN_KEY` in the header box.
 4. **Apps:** Click **Apps** — registered apps list appears with no keys/URLs exposed. Add form explains keys belong in server `.env` ending in `_TEST_KEY`.
 5. Click **Connection settings** on an app — presets (**Simple**, **OpenAI-style**, **x-api-key**), write-only blank fields, and daily usage appear.

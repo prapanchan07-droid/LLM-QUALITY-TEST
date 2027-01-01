@@ -155,8 +155,9 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn demo_apps.mock_app.main:app --host 127.0.0.1 --port 8001
    cd backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
-   cd frontend; $env:VITE_USE_MOCK = "false"; $env:VITE_API_URL = "http://127.0.0.1:8010"; npm run dev
+   cd frontend; $env:VITE_USE_MOCK = "false"; $env:VITE_API_URL = "/api"; npm run dev
    ```
+   With `/api` the dashboard calls the API on its own address, and its dev server passes the calls to port 8010 (another port: `$env:QE_API_PORT`). This also works in a browser that may reach only the dashboard's port. A full address such as `http://127.0.0.1:8010` in `VITE_API_URL` works as before.
    `VITE_USE_MOCK=true` shows the dashboard with sample data and no backend.
 4. **Seed the demo** (the mock app, a 10-case and a 38-case suite) and use the gate:
    ```powershell
