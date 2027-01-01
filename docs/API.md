@@ -40,7 +40,7 @@ CORS allows the `Authorization` header from the dashboard's dev origins.
 
 The numbers are the same for every such user and are read from `.env` or the environment. A value that is not a whole number gives the default, with a warning in the server's log.
 
-**A deleted or blocked user (T75).** A token stays good until it runs out, so every request of a user who is not the operator is also checked against Supabase's accounts (`auth.users`). A user who was deleted, or is banned, gets `401` within 30 seconds. If that table cannot be read, such users get `503` and the server's log says why. `QE_ACCOUNT_CHECK=off` turns the check off. Work that was already started goes on to its end. `GET /me` is not checked; it holds nothing but the id in the token.
+**A deleted or blocked user (T75).** A token stays good until it runs out, so every request of a user who is not the operator is also checked against Supabase's accounts (`auth.users`). A user who was deleted, or is banned, gets `401` within 30 seconds. If that table cannot be read, such users get `503` and the server's log says why. `QE_ACCOUNT_CHECK=off` turns the check off. Work that was already started goes on to its end. `GET /me` is checked too, so the dashboard shows why such a user cannot go on.
 
 The operator's apps, and those without an owner, may be on any address and name a `*_TEST_KEY` variable, as before, and have none of these limits.
 
@@ -100,12 +100,14 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 
 ### GET /runs
 - Query: `limit` (default 50, 1 to 200; outside that is `422`)
-- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "app_name", "version_label", "suite_name", "counts": {"results", "errors"}, "reply_days"}`. `counts` and `reply_days` are the same as in `GET /runs/{id}`.
+- Response: array of runs, newest first: `{"id", "status", "app_version_id", "suite_id", "model", "created_at", "error", "app_name", "version_label", "suite_name", "counts": {"results", "errors"}, "reply_days"}`. `error` (T90) is why a run `failed`. `counts` and `reply_days` are the same as in `GET /runs/{id}`.
 
 ### GET /runs/{id}
 - Response: the `runs` row plus `app_name`, `version_label`, `suite_name` and `"counts": {"results", "errors"}`. `status`: `pending`, `running`, `completed`, `failed`. A run with case errors is still `completed`. `404` unknown run.
 - `expected_results` is cases times repeats; `incomplete` is `true` when a finished run stored fewer. A run is `failed` when the platform could not execute it or store a result (it waits about a minute for a database that is away, and so does the storing of scores and of a generated suite); what was stored is kept, and can be evaluated and compared.
-- `error` (T14): why a run `failed`, otherwise `null`. The exception type (`ConnectionError during the run`), `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14), or `daily message limit reached: ...`, see [Daily message limit](#daily-message-limit).
+- `error` (T14): why a run `failed`, otherwise `null`. A sentence starting `stopped:` or `stopped early:` with the exception type or the reason, `interrupted: ...`, see [Interrupted jobs](#interrupted-jobs-t14), or `daily message limit reached: ...`, see [Daily message limit](#daily-message-limit).
+- `to_ask`, `to_retry` (T90): the messages that continuing the run would send now, and how many of them are failed replies. Both 0 for a run that has not finished, an imported run, or a suite changed since.
+- `problems` (T90): the failed replies, grouped, the most frequent first: `[{"error": "HTTP 502", "reason": "<plain words>", "detail": "<what the chatbot said, or null>", "count": 3, "asked_again": 3, "rate_limited": true}]`. Empty if nothing failed. It is there while the run is still going. `detail` is taken only from an error message the chatbot sent (`detail`, `error`, `message`, or a short plain body), never for 401 or 403; keys, addresses, e-mail addresses, long numbers, ids and codes are hidden and it is cut to 200 characters. A person's name cannot be recognised.
 - `reply_days` (T17b): the UTC days on which the replies came, for example `["2026-12-24", "2026-12-25"]`. More than one usually means that the run was continued.
 - `connection_settings` (T17b): how the questions were sent. These are the app's [connection settings](#connecting-a-chatbot-t17) when the run started, defaults included. The address, `health_url`, the key and the name of its variable are never in it. `null` for a run from before T17b.
 
@@ -113,8 +115,10 @@ Body `{"question_wrong": true}` or `false` (T23). The owner says that a held-bac
 Sends only the questions that have no result yet (T17b), for example on the day after the daily message limit stopped the run.
 
 **A run stops early when the chatbot is clearly dead (T73).** After 10 attempts in a row without an answer, on at least 4 different questions, nothing more is sent. The run is `failed`, and `error` starts with `stopped early:` and says why in plain words. "No answer" is a connection failure, a timeout, an HTTP error, or a reply without the expected field; an oversized reply is an answer. A 400 or 403 counts only if the chatbot never answered anything, and then not on attack questions. Any answer starts the count again. If the chatbot had answered before, one of those questions is asked once more first, and if it answers, the run goes on. A suite of fewer than 10 attempts or 4 questions is always asked in full. An incomplete run cannot pass the gate (`on_incomplete`). Continuing it also asks again the unanswered attempts at its end, timeouts included: a chatbot that was down did not give an answer.
+**A rate limit stops a run sooner (T90).** After 3 attempts in a row that were turned away by a rate limit, on at least 2 different questions, nothing more is sent. Each had already been retried. A rate limit is HTTP 429, or HTTP 502, 503, 504 or 529 whose error message speaks of one (`rate limit`, `too many requests`, `429`, `quota`, `resource exhausted`): a chatbot often passes on its AI provider's limit that way. HTTP 500 is not read this way; it stays an error of the app. Continuing the run asks only what has no good reply.
 - No body. Response: `202 {"id", "status": "pending", "missing"}`, where `missing` is the number of questions that are sent now. Follow it with `GET /runs/{id}`.
-- A reply that is stored stays. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away. The one exception is the unanswered end of a run that stopped early (above).
+- A finished run with failed replies that may be asked again can be continued even if no question is missing: this is what "Retry failed replies" in the dashboard does.
+- A reply that is stored stays. The scores of a failed attempt that is replaced are removed with it. An attempt that failed for no fault of the app is asked once more: the network or a gateway (502, 503, 504 and the like), a rate limit (408, 429), a wrong key or address (401, 404, the key not set, or every question refused with 400 or 403). What the app itself answered is not asked again: a reply, a timeout, a reply that is too large, an app error such as 500, or a message it rejected. So a failure of the app cannot be tried away. The one exception is the unanswered end of a run that stopped early (above).
 - The run keeps the settings it began with, even if the app has others by now. Only the pace (`max_parallel`, `requests_per_minute`), `health_url` and the key are those of today. A run from before T17b has no stored settings, so it uses all of today's.
 - Evaluate the run again afterwards. Until then, a comparison or gate with it gives `422`.
 - `409`, with the reason in `detail`: the app is archived (T74), the run has not finished, it is being evaluated, there is nothing to ask again, no message is left for today, the suite was changed, the app has another address, or somebody else has just continued it. Nothing is changed then.
@@ -122,7 +126,7 @@ Sends only the questions that have no result yet (T17b), for example on the day 
 - `404` unknown run.
 
 ### GET /runs/{id}/results
-- Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`. `404` unknown run.
+- Response: list of `results` rows: `test_case_id`, `repeat_index`, `response {"text", "raw", "debug"}`, `latency_ms`, `error`, and for a failed one `error_detail` (as `detail` in `problems` above). `404` unknown run.
 
 ## Scores API (T05)
 

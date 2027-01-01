@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2027-01-01, Claude Code, runs that stop, and a review of the platform (T90)
+Done: failed replies say why, with the chatbot's own words (hidden keys and personal data, 200 characters); three rate-limited attempts in a row stop a run; the runs list shows the reason of a failed run; "Retry failed replies"; a replaced reply loses its old scores; college_bot reads `* ` lines and warns about an empty section. From the review: long or repetitive text could hang the server, Word files and packed replies could fill its memory, the dev proxy missed requests with an `Expect` header, sign-out could fail silently, some secrets were accepted in connection settings.
+Not done / known issues: a chatbot that answers HTTP 500 for a rate limit still counts as its own error (a gate rule question for the owner). Timeouts, HTTP 500 and refused messages are not asked again by Retry. A person's name in an error message is not hidden. USER_GUIDE.md does not yet describe the retry button.
+Next agent must know: the reason shown for a failure comes from `app/core/dead.py` (`plain_reason`), the chatbot's words from `app/adapters/error_text.py`. Never show `response.raw` of an error without it.
+Requests to other agent (Antigravity): `frontend/` and `demo_apps/college_bot` were changed here because the owner asked. Please add the retry button to `docs/USER_GUIDE.md`.
+How to run / test: `cd backend && pytest tests/test_run_stops.py tests/test_review_fixes.py`; `cd frontend && npm test`.
+
 ## 2026-12-31, Claude Code, the dashboard calls the API on its own address (T89)
 Done: `vite.config.ts` passes `/api` to the API on 127.0.0.1 (`QE_API_PORT`, default 8010) without the prefix; `start_demo.ps1` sets `VITE_API_URL=/api` and also waits for `/api/health` through the dashboard. A full `VITE_API_URL` works as before. New tests: `frontend/server-tests/`, `frontend/e2e/api-proxy.spec.ts`.
 Not done / known issues: not tried in the Claude desktop app's browser itself. Sign-in mode still needs Supabase's address, which that browser may not reach. A built dashboard (`dist/`) served by something else has no proxy: give it a full `VITE_API_URL`.
