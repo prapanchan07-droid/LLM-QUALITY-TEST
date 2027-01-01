@@ -31,17 +31,17 @@ Open **http://127.0.0.1:5173**. When the **Sign in** screen appears, enter `QE_A
 - **Screen shows:** New app created, presets (**Simple**, **OpenAI-style**, **x-api-key**), server key badge (`set`), daily usage, and **Connection OK** with latency.
 
 ### Step 3 — Turn a document into facts, take suggestions, and confirm *(~75 s)*
-- **Click:** **Profile** → pick your app → upload `scripts/seeds/mock_app.md` (leave **Allow external LLM** unticked) → **Draft from documents** → click **Take over suggestions** → click **Confirm all without a problem**.
+- **Click:** **Profile** → pick your app → upload `scripts/seeds/mock_app.md` (leave **Allow external AI provider** unticked) → **Draft from documents** → click **Take over suggestions** → click **Confirm all without a problem**.
 - **Say:** "From a policy document, the platform extracts checkable facts with their exact source sentence and suggests chatbot details and secret phrases to protect. A human confirms the facts before they become tests."
 - **Screen shows:** 3-step stepper, privacy warning, plain-list suggestions (not raw JSON), unprotected-secrets warning until saved, **20 facts** total (**4 with a problem** shown first with an inline value field, **16** confirmable together).
 
 ### Step 4 — Make a repeatable test suite *(~45 s)*
-- **Click:** **Go to Generate suite →** → set **Most questions sent** to `60` (fast enough for a live run well under 2 minutes) → keep **No LLM (templates only)** ticked → **Generate suite**.
+- **Click:** **Go to Generate suite →** → set **Most questions sent** to `60` (fast enough for a live run well under 2 minutes) → keep **No AI (built-in templates only)** ticked → **Generate suite**.
 - **Say:** "From the confirmed facts, we build a 60-question suite covering facts, paraphrases, multilingual checks, secret leaks, and off-topic questions. Every case is checked against the healthy app first so broken tests are held back."
 - **Screen shows:** Profile facts count (`16 confirmed, 4 not confirmed`), message estimate breakdown, and once done, metric/group counts and review summary.
 
 ### Step 5 — Create a version, Run, Evaluate, and open the Quality report *(~90 s)*
-- **Click:** **Runs** → select your app → click **New version** → label `v1-baseline` → **Create version** → select your 60-question suite → keep **Repeats = 3** → **Start run** → open the run when `completed` → leave **Use LLM judge** unticked → **Evaluate** → **Quality report**.
+- **Click:** **Runs** → select your app → click **New version** → label `v1-baseline` → **Create version** → select your 60-question suite → keep **Repeats = 3** → **Start run** → open the run when `completed` → leave **Use AI judge** unticked → **Evaluate** → **Quality report**.
 - **Say:** "We create a version label for this build, ask each question 3 times, score every reply with deterministic rules, and generate a plain-language Quality report showing pass rates, 95% confidence ranges, weak facts, held-back questions, and downloadable HTML/CSV exports."
 - **Screen shows:** `Created version "v1-baseline".`, headline sentences, right-reply share with 95% range, `Always / Sometimes / Never right`, **By language / By kind / By check** tables (`too few to judge` where <10 questions), **Failed part of the app**, **Weakest facts**, **Held-back questions** (with **The question is wrong** toggle), and **Download HTML / Download CSV** buttons.
 
@@ -138,4 +138,5 @@ Open the live **Gate demo** workflow on GitHub Actions (`.github/workflows/gate-
 - **Old demo apps clutter the lists:** archive them on the **Apps** page (needs migration 017). Nothing is deleted.
 - **Database timeout / unavailable (503):** Check `DATABASE_URL` uses port `5432` (one API server only, at most 15 clients in all) and click **Retry**, or use **Plan B**.
 - **Leftover fault on `mock_app`:** Run `.\demo_apps\set_fault.ps1 -Clear`.
+- **Run stopped early or replies failed:** Open the run to read **Replies that failed**, then click **Continue** (for incomplete runs) or **Retry failed replies (N)** (to re-send only failed replies), and press **Evaluate** again.
 - **Repo analysis says to try again later:** GitHub's hourly limit or the day's 10 analyses are used up. Leave the step out.
