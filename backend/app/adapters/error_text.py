@@ -62,6 +62,9 @@ openai openrouter organisation organization our patient plan please premium pro 
 saturday september server service sir student sunday supabase support team that the their there this thursday
 tier token try tuesday unauthorized unavailable unknown user value valued vertex wednesday workspace your
 december february friday
+access authentication authorization balance code credential credentials credit database data email everyone
+input license message name password permission profile record role seat secret session status
+subscription trial type username world
 """.split())
 
 

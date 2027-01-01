@@ -197,6 +197,9 @@ def test_names_after_a_clear_sign_are_hidden(said, name):
     "Quota for January is used up",
     "logged in as Admin",
     "account for Service Account not found",
+    "user Session has expired",
+    "user Subscription is not active",
+    "Hello World",
 ])
 def test_words_that_are_not_names_are_kept(said):
     assert error_detail("HTTP 502", {"detail": said}) == said
