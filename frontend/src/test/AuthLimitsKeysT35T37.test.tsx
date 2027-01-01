@@ -7,6 +7,7 @@ import {
   ApiError,
   AppConnectionSettings,
   AppListItem,
+  formatApiError,
   Run,
   RunReport,
   RunSummary,
@@ -169,6 +170,49 @@ describe("T35-T37: sign-in, operator limits, chatbot key, 429, oversized", () =>
     expect(fakeSupabase.auth.signOut).toHaveBeenCalledTimes(1);
     expect(await screen.findByTestId("sign-in-screen")).toBeInTheDocument();
     expect(screen.queryByText("Acme Bot")).not.toBeInTheDocument();
+  });
+
+  it("signs this browser out when the sign-out request fails", async () => {
+    const signOut = vi
+      .fn()
+      .mockResolvedValueOnce({ error: new Error("Failed to fetch") })
+      .mockResolvedValue({ error: null });
+    const fakeSupabase = makeFakeSupabase({
+      getSession: vi.fn().mockResolvedValue({
+        data: { session: { access_token: "fake-jwt-token" } },
+      }),
+      signOut,
+    });
+    const client = {
+      getMe: vi
+        .fn()
+        .mockResolvedValue({ user_id: "u1", operator: false, sign_in: true }),
+      listRuns: vi.fn().mockResolvedValue([]),
+      listApps: vi.fn().mockResolvedValue([]),
+    } as unknown as ApiClient;
+    const user = userEvent.setup();
+
+    render(
+      <App client={client} mockMode={false} supabaseClient={fakeSupabase} />
+    );
+    await user.click(await screen.findByTestId("sign-out-button"));
+
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2));
+    expect(signOut).toHaveBeenLastCalledWith({ scope: "local" });
+  });
+
+  it("tells a deleted user so, and does not ask for a key", () => {
+    expect(
+      formatApiError(
+        new ApiError("this account was deleted or blocked", 401),
+        "fallback"
+      )
+    ).toBe(
+      "This account was deleted or blocked. Tell the operator of this platform."
+    );
+    expect(formatApiError(new ApiError("wrong token", 401), "fallback")).toBe(
+      "Enter the admin key"
+    );
   });
 
   it("keeps admin key field when sign_in is false and no Supabase client exists", async () => {

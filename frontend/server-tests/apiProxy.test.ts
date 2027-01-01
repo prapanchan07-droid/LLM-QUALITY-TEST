@@ -6,9 +6,10 @@ import http, { type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createServer, type ViteDevServer } from "vite";
+import { createServer, type ProxyOptions, type UserConfig, type ViteDevServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHttpApiClient } from "../src/api/client";
+import config from "../vite.config";
 
 interface Seen {
   method: string;
@@ -128,6 +129,44 @@ describe("/api on the dashboard's address", () => {
     // Neither is rewritten or dropped, so the API can refuse both.
     expect(seen[0].headers.origin).toBe("http://evil.example");
     expect(seen[1].headers["x-forwarded-for"]).toBe("203.0.113.9");
+  });
+
+  it("marks a request from another computer before the headers are copied", () => {
+    // Not in the proxy's "proxyReq" event: it does not fire for a request with an
+    // Expect header, and such a request would reach the API as a local one.
+    const proxy = (config as UserConfig).server!.proxy!["^/api/"] as ProxyOptions;
+    const from = (remoteAddress: string | undefined) => {
+      const request = {
+        socket: { remoteAddress },
+        headers: { expect: "100-continue" } as Record<string, string>,
+      };
+      expect(proxy.bypass!(request as never, undefined, proxy)).toBeUndefined();
+      return request.headers["x-forwarded-for"];
+    };
+
+    expect(from("192.168.1.20")).toBe("192.168.1.20");
+    expect(from(undefined)).toBe("unknown");
+    expect(from("127.0.0.1")).toBeUndefined();
+    expect(from("::1")).toBeUndefined();
+  });
+
+  it("forwards a request with an Expect header", async () => {
+    seen.length = 0;
+    const status = await new Promise<number>((resolve, reject) => {
+      const request = http.request(
+        `${base}/api/apps`,
+        { method: "POST", headers: { Expect: "100-continue", Origin: base } },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        }
+      );
+      request.on("error", reject);
+      request.end("{}");
+    });
+
+    expect(status).toBe(200);
+    expect(seen.map((s) => s.url)).toEqual(["/apps"]);
   });
 
   it("gives no other site permission to read what the API answers", async () => {
