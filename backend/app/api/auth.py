@@ -124,8 +124,9 @@ def fetch_keys(url: str) -> dict:
 def _public_key(url: str, key_id: str | None):
     global _keys, _fetched, _read_at
     with _lock:
-        age = time.monotonic() - _fetched[1]
-        if _fetched[0] != url or age > 600 or (key_id not in _keys and age > 60):
+        now = time.monotonic()
+        # _fetched is the last attempt, _read_at the last success. Never two attempts within a minute.
+        if _fetched[0] != url or (now - _fetched[1] > 60 and (key_id not in _keys or now - _read_at > 600)):
             if _fetched[0] != url:
                 _keys = {}
             _fetched = (url, time.monotonic())
@@ -135,9 +136,7 @@ def _public_key(url: str, key_id: str | None):
             except (httpx.HTTPError, jwt.PyJWTError, ValueError) as exc:
                 logger.error("sign-in keys could not be read: %s", type(exc).__name__)
                 # One slow answer must not sign everyone out. Tried again in a minute.
-                if _keys and time.monotonic() - _read_at < KEEP_KEYS_S:
-                    _fetched = (url, time.monotonic() - 540)
-                else:
+                if time.monotonic() - _read_at >= KEEP_KEYS_S:
                     _keys = {}
         return _keys.get(key_id)
 

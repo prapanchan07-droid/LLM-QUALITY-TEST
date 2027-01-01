@@ -443,3 +443,26 @@ def test_keys_stay_when_they_cannot_be_read_again(signing_key, monkeypatch):
     assert status(good) == 200
     monkeypatch.setattr(auth.time, "monotonic", lambda: now + auth.KEEP_KEYS_S + 60)
     assert status(good) == 401
+
+
+def test_made_up_key_ids_cannot_force_fetches_while_the_keys_cannot_be_read(signing_key, monkeypatch):
+    private, _ = signing_key
+
+    def signed(kid):
+        return bearer(token(ANNA, secret=private, algorithm="ES256", headers={"kid": kid}))
+
+    good = signed("k1")
+    assert status(good) == 200
+    attempts = []
+
+    def down(url):
+        attempts.append(url)
+        raise auth.httpx.ConnectError("down")
+
+    monkeypatch.setattr(auth, "fetch_keys", down)
+    now = auth.time.monotonic()
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + 700)
+    assert [status(signed(f"made-up-{n}")) for n in range(5)] == [401] * 5
+    assert status(good) == 200 and len(attempts) == 1
+    monkeypatch.setattr(auth.time, "monotonic", lambda: now + 761)  # a minute later: one more try
+    assert status(good) == 200 and status(signed("made-up")) == 401 and len(attempts) == 2
