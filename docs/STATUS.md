@@ -136,3 +136,4 @@ Status values: todo, in progress, review, done.
 | Reliability, round 2 (T85) | done | Claude Code | t85-reliability (merged, PR #164) | 2026-12-31 |
 | Owner's four rule answers (T87) | done | Claude Code | t87-approved-rules | 2026-12-31 |
 | Attack obeyed once only warns (T88) | done | Claude Code | t87-approved-rules | 2026-12-31 |
+| Dashboard calls the API on its own address (T89) | done | Claude Code | t89-api-proxy | 2026-12-31 |

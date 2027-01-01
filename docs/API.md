@@ -49,7 +49,7 @@ The operator's apps, and those without an owner, may be on any address and name 
 
 ## Runs API (T04)
 
-CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials.
+CORS: browsers may call the API only from `http://localhost:5173` and `http://127.0.0.1:5173`, with `GET` and `POST`, without credentials. The dashboard started by `demo_apps/start_demo.ps1` needs no CORS: it calls `/api` on its own address, and the Vite dev server passes the request to the API with the browser's `Host` and `Origin` unchanged, so the checks below apply as before.
 
 Database limits: 20 s to get a working connection, 30 s per statement (T06b), 35 s without any reply (T06c). A request that still fails after any retry returns `503`: `{"detail": "database timed out"}`, or `{"detail": "database unavailable"}` if the connection was lost.
 

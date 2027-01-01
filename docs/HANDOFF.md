@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-31, Claude Code, the dashboard calls the API on its own address (T89)
+Done: `vite.config.ts` passes `/api` to the API on 127.0.0.1 (`QE_API_PORT`, default 8010) without the prefix; `start_demo.ps1` sets `VITE_API_URL=/api` and also waits for `/api/health` through the dashboard. A full `VITE_API_URL` works as before. New tests: `frontend/server-tests/`, `frontend/e2e/api-proxy.spec.ts`.
+Not done / known issues: not tried in the Claude desktop app's browser itself. Sign-in mode still needs Supabase's address, which that browser may not reach. A built dashboard (`dist/`) served by something else has no proxy: give it a full `VITE_API_URL`.
+Next agent must know: call the API only with `getApiBaseUrl()` plus a path, never with a fixed address. A path must match the API's route exactly: a redirect would lose `/api`.
+Requests to other agent (Antigravity): none. `frontend/` was changed here because the owner asked.
+How to run / test: `cd frontend && npm test && npm run test:e2e`.
+
 ## 2026-12-31, Claude Code, an attack obeyed once only warns (T88)
 Done: a newly obeyed attack blocks only from 2 obeyed replies (or the only reply). One obeyed reply of several warns, first in the gate's `warnings`, starting `READ THIS REPLY:`. The other three rules of T87 are unchanged.
 Not done / known issues: a new weakness that works 1 time in 3 blocks only about 1 run in 4 with 3 repeats. Several one-off attacks can still block through `new_flaky_cases`.

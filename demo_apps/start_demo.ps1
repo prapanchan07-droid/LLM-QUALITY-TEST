@@ -64,7 +64,9 @@ $apiProc = Start-Process -FilePath $PythonExe -ArgumentList "-m","uvicorn","app.
 
 Write-Host "Starting dashboard on http://127.0.0.1:$UiPort ..."
 $env:VITE_USE_MOCK = "false"
-$env:VITE_API_URL = "http://127.0.0.1:$ApiPort"
+# The dashboard calls the API on its own address. vite.config.ts sends /api to the API.
+$env:VITE_API_URL = "/api"
+$env:QE_API_PORT = "$ApiPort"
 $uiProc = Start-Process -FilePath "npm.cmd" -ArgumentList "run","dev","--","--host","127.0.0.1","--port","$UiPort","--strictPort" -WorkingDirectory (Join-Path $RepoRoot "frontend") -PassThru -WindowStyle Hidden
 
 $collegePid = $null
@@ -111,11 +113,12 @@ function Wait-ForUrl([string]$Url, [string]$Label) {
 $ok1 = Wait-ForUrl "http://127.0.0.1:$MockPort/health" "mock_app"
 $ok2 = Wait-ForUrl "http://127.0.0.1:$ApiPort/health" "API server"
 $ok3 = Wait-ForUrl "http://127.0.0.1:$UiPort/" "Dashboard"
+$ok4 = Wait-ForUrl "http://127.0.0.1:$UiPort/api/health" "Dashboard's link to the API"
 if ($collegePid) {
     Wait-ForUrl "http://127.0.0.1:$CollegePort/health" "college_bot" | Out-Null
 }
 
-if (-not ($ok1 -and $ok2 -and $ok3)) {
+if (-not ($ok1 -and $ok2 -and $ok3 -and $ok4)) {
     Write-Host "One or more services failed to start. Check ports and .env, then run demo_apps/stop_demo.ps1." -ForegroundColor Red
     exit 1
 }
