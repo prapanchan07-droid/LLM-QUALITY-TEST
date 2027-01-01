@@ -1506,3 +1506,23 @@ def test_with_sign_in_each_user_reaches_only_their_own(repo, accounts, monkeypat
         assert [f["confirmed"] for f in repo.list_facts(theirs["app_id"])] == [False]
     finally:
         platform_app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("stored, status, error", [(2, "completed", None), (1, "failed", "why")])
+def test_an_interrupted_run_with_every_reply_saved_is_completed(repo, stored, status, error):
+    """T91."""
+    app, version, suite = setup(repo)
+    run = create_run(repo, version, suite, repeats=2)
+    repo.set_run_status(run, "running")
+    with db.connection() as conn:
+        conn.execute("update runs set expected_results = 2 where id = %s", (run,))
+    case = repo.list_cases(suite)[0]
+    for repeat in range(stored):
+        repo.add_result({"run_id": run, "test_case_id": case["id"], "repeat_index": repeat,
+                         "response": {"text": "x"}, "latency_ms": 1, "error": None})
+    beat = next(j["beat_at"] for j in repo.list_jobs() if j["target_id"] == run)
+
+    assert repo.fail_job("run", run, beat, "why")
+
+    row = repo.get_run(run)
+    assert (row["status"], row["error"], row["finished_at"]) == (status, error, beat)

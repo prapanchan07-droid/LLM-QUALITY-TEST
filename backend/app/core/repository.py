@@ -1182,15 +1182,21 @@ class PostgresRepository:
 
     @_retry_dropped
     def fail_job(self, kind, target_id, beat_at, reason):
-        """Mark a job as failed, unless it was renewed since `beat_at` or has
-        finished. True if it was marked."""
+        """End a job whose server is gone, unless it was renewed since `beat_at`
+        or has finished. It is marked as failed, but a run with every reply saved
+        as completed (T91). True if it was marked."""
         table, status, error = _JOB_COLUMNS[kind]
-        ended = ", finished_at = gone.beat_at" if kind == "run" else ""
+        values = f"{status} = 'failed', {error} = %s"
+        if kind == "run":
+            saved = ("t.expected_results > 0 and t.expected_results <= "
+                     "(select count(*) from results r where r.run_id = t.id)")
+            values = (f"{status} = case when {saved} then 'completed' else 'failed' end, "
+                      f"{error} = case when {saved} then null else %s end, finished_at = gone.beat_at")
         with connection() as conn:
             return conn.execute(
                 "with gone as (delete from jobs where kind = %s and target_id = %s "
                 "and beat_at = %s returning target_id, beat_at) "
-                f"update {table} t set {status} = 'failed', {error} = %s{ended} from gone "
+                f"update {table} t set {values} from gone "
                 f"where t.id = gone.target_id and t.{status} in ('pending', 'running')",
                 (kind, target_id, beat_at, reason),
             ).rowcount == 1

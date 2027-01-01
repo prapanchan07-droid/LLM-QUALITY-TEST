@@ -2,8 +2,9 @@
 
 The text comes from outside. It is taken only from the fields that hold an error
 message, everything that looks like a key or personal data is hidden, and it is
-cut to SHOWN characters. A person's name cannot be recognised: that is why
-nothing but an error message is ever taken.
+cut to SHOWN characters. A person's name is hidden only after a clear sign
+(T91), such as "Mr." or "no account for". A name without one cannot be
+recognised: that is why nothing but an error message is ever taken.
 """
 
 import re
@@ -38,6 +39,39 @@ _HIDE = tuple((re.compile(pattern), put) for pattern, put in (
     (r"(?<![\w.])\+?\(?\d(?:[ ()-]{0,2}\d){8,}(?!\w)", "[number]"),
 ))
 
+# A name in Latin letters: up to two initials, then up to three capital words.
+_WORD = r"[A-Z](?:['\u2019][A-Z])?[a-z]+(?:-[A-Z]?[a-z]+)?(?![A-Za-z0-9_])"
+_NAME = rf"(?P<name>(?:[A-Z]\. ?){{0,2}}{_WORD}(?: {_WORD}){{0,2}})"
+_ROLE = r"(?:user|customer|student|patient|employee)"
+_SIGNS = tuple(re.compile(rf"(?P<sign>{sign}){_NAME}{after}") for sign, after in (
+    (r"(?<!\d )\b(?:Mr|Mrs|Ms|Mx|Dr|Prof|Shri|Smt|Thiru)\.? ", ""),  # not "500 Ms"
+    (r"\b(?:Dear|Hello|Hi) ", ""),
+    (r"(?i:\b(?:account|record|profile)(?: was)?(?: not)?(?: found)? (?:for|of|belonging to)) ", ""),
+    (r"(?i:\b(?:logged|signed) in as) ", ""),
+    (rf"(?i:\b(?:{_ROLE}|(?:user|customer|student|patient|employee|full|first|last)[ _]?name|account holder)"
+     r"[\"']?\s*[:=]\s*[\"']?)", ""),
+    (rf"(?i:\b{_ROLE}) ", r"(?=(?:['\u2019]s)? (?:not found|does not|is |has |was |cannot |could not ))"),
+))
+# Capital words that follow those signs and are no name.
+_NOT_NAMES = frozenset("""
+a account accounts admin administrator agent all an anthropic api app april august aws azure bad basic bedrock
+blocked claude cohere customer default denied developer dr employee enterprise error errors expired forbidden
+free friend gateway gemini github google groq group guest id internal invalid january july june key limit llama
+madam march may member mistral missing mixtral model monday mr no none not november null nvidia october ollama
+openai openrouter organisation organization our patient plan please premium pro project quota rate request
+saturday september server service sir student sunday supabase support team that the their there this thursday
+tier token try tuesday unauthorized unavailable unknown user value valued vertex wednesday workspace your
+december february friday
+""".split())
+
+
+def _without_name(found: re.Match) -> str:
+    words = found["name"].split(" ")
+    end = next((i for i, word in enumerate(words) if word.lower() in _NOT_NAMES), len(words))
+    if not end:
+        return found[0]
+    return " ".join([found["sign"] + "[name]", *words[end:]])
+
 
 def _first_text(*values) -> str:
     return next((v for v in values if isinstance(v, str) and v.strip()), "")
@@ -70,6 +104,8 @@ def _safe(text: str) -> str | None:
     text = mask(text, set())
     for pattern, put in _HIDE:
         text = pattern.sub(put, text)
+    for sign in _SIGNS:
+        text = sign.sub(_without_name, text)
     if len(text) > SHOWN:
         text = text[:SHOWN - 1].rstrip() + "…"
     return text or None

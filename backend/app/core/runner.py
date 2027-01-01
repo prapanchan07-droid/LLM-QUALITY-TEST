@@ -164,11 +164,19 @@ def _ask_again(error: str | None) -> bool:
     return kind == "config_error" and (error in ("HTTP 401", "HTTP 404") or error.endswith("is not set"))
 
 
+def all_timed_out(results: list[dict]) -> bool:
+    """Every stored reply is a timeout. Then the chatbot was probably not working,
+    so the questions may be asked again (T91)."""
+    return bool(results) and all(classify_error(r["error"]) == "timeout" for r in results)
+
+
 def _answered(repo: Repository, run: dict, cases: list[dict],
               results: list[dict] | None = None) -> set[tuple[str, int]]:
     """(case id, repeat index) of the attempts that are not to be asked again."""
     if results is None:
         results = repo.list_results(str(run["id"]))
+    if all_timed_out(results):
+        return set()
     # Every question refused is a wrong key or address, not the app's answer.
     refused = nothing_answered([r["error"] for r in results])
     stored = {(str(r["test_case_id"]), r["repeat_index"]) for r in results
@@ -199,10 +207,18 @@ def to_ask_again(repo: Repository, run: dict, results: list[dict]) -> tuple[int,
     return len(missing), failed & missing
 
 
+def can_finish(repo: Repository, run: dict, stored: int, to_ask: int) -> bool:
+    """A run that is "failed" although every reply is saved and nothing is to be
+    asked: its server stopped before it could say that the run was done (T91)."""
+    return (run["status"] == "failed" and not to_ask and IMPORTED not in (run.get("config") or {})
+            and 0 < expected_results(repo, run) <= stored)
+
+
 def continue_run(repo: Repository, run: dict) -> int:
     """Make a finished run pending again, to ask only what has no result yet.
-    Returns how many questions that are. Raises ValueError with the reason if the
-    run cannot be continued; then nothing was changed."""
+    Returns how many questions that are: 0 if the run only had to be marked as
+    completed (can_finish). Raises ValueError with the reason if the run cannot
+    be continued; then nothing was changed."""
     run_id = str(run["id"])
     if IMPORTED in (run.get("config") or {}):
         raise ValueError("the replies of this run were imported: there is no chatbot to ask. "
@@ -211,10 +227,14 @@ def continue_run(repo: Repository, run: dict) -> int:
         raise ValueError("the run has not finished")
     if run.get("evaluation_status") == "running":
         raise ValueError("the run is being evaluated: wait until that is done")
+    results = repo.list_results(run_id)
+    if can_finish(repo, run, len(results), to_ask_again(repo, run, results)[0]):
+        repo.set_run_status(run_id, "completed")
+        return 0
     cases = cases_of(repo, run)
     if run.get("dataset_version") not in (None, dataset_version(cases)):
         raise ValueError("the suite was changed after the run started: start a new run")
-    missing = len(_missing(run, cases, _answered(repo, run, cases)))
+    missing = len(_missing(run, cases, _answered(repo, run, cases, results)))
     if not missing:
         raise ValueError("every question of the run has its result, so there is nothing to ask again")
     app = repo.get_app(repo.get_version(run["app_version_id"])["app_id"])

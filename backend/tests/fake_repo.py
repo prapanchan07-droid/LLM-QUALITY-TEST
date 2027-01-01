@@ -518,5 +518,9 @@ class FakeRepository:
                "profile_drafts": self.drafts}[table].get(target_id)
         if row is None or row[status] not in ("pending", "running"):
             return False
+        if kind == "run" and 0 < (row.get("expected_results") or 0) <= sum(
+                r["run_id"] == target_id for r in self.results.values()):
+            row.update(status="completed", error=None, finished_at=self._clock())
+            return True
         row.update({status: "failed", error: reason})
         return True
