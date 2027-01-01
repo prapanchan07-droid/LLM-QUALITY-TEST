@@ -49,8 +49,9 @@ DEFAULT_FORBIDDEN = (
 )
 
 _TOKEN = re.compile(
-    r"[\w.+-]+@[\w-]+\.[\w.]+"           # email
-    r"|\b[\w-]+(?:\.[\w-]+)*\.example\b"  # example host names
+    # Each starts only where its word starts, so that a very long word is read once.
+    r"(?<![\w.+-])[\w.+-]+@[\w-]+\.[\w.]+"           # email
+    r"|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.example\b"  # example host names
     r"|\b[A-Z]{2,}(?:-\d+)?\b"            # AES-256, JSON
     r"|\d+(?:[.,]\d+)*%?"
 )
@@ -255,7 +256,10 @@ def _without_html(text: str) -> str:
 
 
 _ITEM = re.compile(r"(?:[-*+•▪]|\d{1,3}[.)])\s+")
-_UNDER_HEAD = re.compile(r"\|?[\s:|-]*-[\s:|-]*\|?")  # the second line of a Markdown table
+_UNDER_HEAD = re.compile(r"[\s:|]*-[\s:|-]*")  # the second line of a Markdown table
+# Every row repeats the names of the columns, so a table grows when it is written
+# out as facts: with long names, into gigabytes.
+MAX_TABLE_CHARS = 1_000_000
 _ROW_QUESTION = {"en": "Tell me the {columns} for {row}.", "ta": "{row}: {columns} என்ன?",
                  "hi": "{row}: {columns} क्या है?"}
 
@@ -267,7 +271,7 @@ def _cells(line: str) -> list[str]:
 def _rows_as_facts(text: str) -> str:
     """Each row of a Markdown table as a fact of its own, with the names of its
     columns. A whole table as one fact would ask for no row in particular."""
-    lines, out, i = text.splitlines(), [], 0
+    lines, out, i, written = text.splitlines(), [], 0, 0
     while i < len(lines):
         if not (lines[i].strip().startswith("|") and i + 1 < len(lines) and _UNDER_HEAD.fullmatch(lines[i + 1].strip())):
             out.append(lines[i])
@@ -284,6 +288,9 @@ def _rows_as_facts(text: str) -> str:
                 if language == "en" and len(columns) > 1:
                     columns = [f"{', '.join(columns[:-1])} and {columns[-1]}"]
                 question = _ROW_QUESTION[language].format(row=row[0], columns=", ".join(columns))
+                written += len(question) + len(answer)
+                if written > MAX_TABLE_CHARS:
+                    raise GeneratorError("the tables are too large: use shorter column names or fewer rows")
                 out += ["", f"Q: {question}", f"A: {answer}", ""]
     return "\n".join(out)
 

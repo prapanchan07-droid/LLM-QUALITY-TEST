@@ -52,7 +52,8 @@ def _phones(text: str) -> list[tuple[str, str]]:
     found = []
     text = _DATE_OR_TIME.sub(" | ", text)
     for match in _DIGITS.finditer(text):
-        if _AMOUNT.search(text[:match.start()]):
+        # Only what stands just before: searching the whole text before every number is slow.
+        if _AMOUNT.search(text[max(0, match.start() - 40):match.start()]):
             continue
         written = match.group()
         groups = list(re.finditer(r"\d+", written))
@@ -60,7 +61,9 @@ def _phones(text: str) -> list[tuple[str, str]]:
         while start < len(groups):
             # The longest run of groups from here that is a phone number, so that
             # "1800-123-4567 24 hours" does not take the 24 along.
-            for end in range(len(groups), start, -1):
+            # A phone number has at most 15 digits, so never more groups than that.
+            # Without the limit, a long list of numbers takes minutes.
+            for end in range(min(len(groups), start + 15), start, -1):
                 part = written[groups[start].start() if start else 0:groups[end - 1].end()]
                 digits = [g.group() for g in groups[start:end]]
                 if _is_phone(digits, part.startswith("+"), "-" not in part):

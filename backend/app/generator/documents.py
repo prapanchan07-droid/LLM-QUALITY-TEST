@@ -88,8 +88,10 @@ def decoded(data: bytes) -> str:
 # --- text and Markdown -------------------------------------------------------
 
 _ITEM = re.compile(r"(?:[-*+•▪–]|\(?\d{1,3}(?:\.\d{1,3})*[.)]|\(?[a-z][.)])\s+", re.IGNORECASE)
-_RULE = re.compile(r"[-*_=\s]{3,}|\|?[\s:|-]*-[\s:|-]*\|?|`{3,}\w*")  # also under a table's head
-_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+# The middle one is also under a table's head. Bounded and without overlap, because
+# a long line of "-" or "[" must not take minutes.
+_RULE = re.compile(r"[-*_=\s]{3,}|[\s:|]*-[\s:|-]*|`{3,}\w*")
+_LINK = re.compile(r"!?\[([^\[\]]{0,500})\]\([^)]{0,2000}\)")
 
 
 def _markdown(text: str) -> tuple[list[str], int]:
@@ -172,9 +174,14 @@ def _docx(data: bytes) -> tuple[list[str], int]:
             entry = archive.getinfo("word/document.xml")
         except KeyError:
             raise GeneratorError("not a Word document") from None
+        # The size that a file states can be false, so no more than the limit is unpacked.
+        # Other packings than these two cannot be unpacked in bounded steps.
+        if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise GeneratorError("not a Word document")
         if entry.file_size > 6 * MAX_BYTES:
             raise GeneratorError("too large when unpacked")
-        xml = archive.read(entry)
+        with archive.open(entry) as packed:
+            xml = packed.read(entry.file_size + 1)  # no more than it states is unpacked
     if b"<!DOCTYPE" in xml or b"\x00" in xml:  # NUL: UTF-16, which could hide one. Word writes UTF-8
         raise GeneratorError("not a Word document")
     blocks: list[str] = []

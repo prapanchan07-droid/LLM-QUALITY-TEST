@@ -110,6 +110,8 @@ def warn_if_open() -> None:
 # that is not known, at most once a minute, so made-up ids cannot cause a flood.
 _keys: dict = {}
 _fetched: tuple[str, float] = ("", 0.0)
+_read_at = 0.0  # when the keys were last read
+KEEP_KEYS_S = 3600  # for how long they stay good while they cannot be read again
 _lock = threading.Lock()
 
 
@@ -120,16 +122,23 @@ def fetch_keys(url: str) -> dict:
 
 
 def _public_key(url: str, key_id: str | None):
-    global _keys, _fetched
+    global _keys, _fetched, _read_at
     with _lock:
         age = time.monotonic() - _fetched[1]
         if _fetched[0] != url or age > 600 or (key_id not in _keys and age > 60):
+            if _fetched[0] != url:
+                _keys = {}
             _fetched = (url, time.monotonic())
             try:
                 _keys = {k.key_id: k.key for k in jwt.PyJWKSet.from_dict(fetch_keys(url)).keys}
+                _read_at = time.monotonic()
             except (httpx.HTTPError, jwt.PyJWTError, ValueError) as exc:
                 logger.error("sign-in keys could not be read: %s", type(exc).__name__)
-                _keys = {}
+                # One slow answer must not sign everyone out. Tried again in a minute.
+                if _keys and time.monotonic() - _read_at < KEEP_KEYS_S:
+                    _fetched = (url, time.monotonic() - 540)
+                else:
+                    _keys = {}
         return _keys.get(key_id)
 
 

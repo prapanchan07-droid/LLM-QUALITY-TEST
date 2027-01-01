@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from app.adapters.secret_names import SECRET_NAME
+from app.repo_analysis.masking import holds_secret
 
 # case_input key -> request field, and result part -> dotted path in the reply.
 DEFAULT_REQUEST_MAP = {"message": "message", "language": "language"}
@@ -163,9 +164,29 @@ def connection(app: dict) -> Connection:
     return Connection(**((app.get("profile") or {}).get("http") or {}))
 
 
+def _secret_in(value: Any, where: str) -> str | None:
+    """The first field or header that holds a secret, as settings.where.name."""
+    if isinstance(value, list):
+        return next(filter(None, (_secret_in(item, where) for item in value)), None)
+    if not isinstance(value, dict):
+        return None
+    for name, item in value.items():
+        if isinstance(item, str) and holds_secret(str(name), item):
+            return f"{where}.{name}"
+        found = _secret_in(item, f"{where}.{name}")
+        if found:
+            return found
+    return None
+
+
 def changed(stored: dict | None, changes: dict) -> dict:
     """What to store after a change. None puts a setting back to its default.
     Raises ValueError with a text that does not repeat any value."""
+    # Only what is written now: what is stored already must go on working.
+    name = _secret_in(changes.get("body"), "body") or _secret_in(changes.get("headers"), "headers")
+    if name:
+        raise ValueError(f"{name} looks like a secret. Only the app's key may be secret, and it comes "
+                         "from the environment: see key_header and key_prefix")
     merged = {k: v for k, v in {**(stored or {}), **changes}.items() if v is not None}
     try:
         return Connection(**merged).model_dump(mode="json", include=set(merged))

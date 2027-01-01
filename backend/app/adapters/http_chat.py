@@ -70,6 +70,9 @@ async def _read_capped(response: httpx.Response, cap: int = MAX_REPLY_BYTES) -> 
         body += unpack.decompress(piece, cap + 1 - len(body)) if unpack else piece
         if len(body) > cap:
             raise TooLarge
+        # What follows the end of the packed data would be kept without any limit.
+        if unpack and unpack.eof:
+            break
     headers = [(name, value) for name, value in response.headers.multi_items()
                if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
     return httpx.Response(response.status_code, headers=headers, content=bytes(body))
@@ -314,14 +317,15 @@ class HttpChatAdapter(Adapter):
 
         status = response.status_code
         if self.stream_path and response.is_success:
-            streamed = self._streamed(response, outcome)
+            streamed = self._streamed(response, outcome, key)
             # A stream that stopped half way is a failed delivery, not an answer.
             return streamed, "server" if streamed.error == ENDED_EARLY else None, None
         try:
             data = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):  # also JSON that is nested too deeply
             data = None
-        raw = data if isinstance(data, dict) else {"body": response.text[:10_000]}
+        # Cut after the key is taken out: a part of it would not be recognised.
+        raw = data if isinstance(data, dict) else {"body": scrub(response.text, key)[:10_000]}
         if not response.is_success:
             kind = "warm" if status in WARM_UP_STATUSES else "server" if status >= 500 else None
             asked = _retry_after(response.headers.get("retry-after"))
@@ -334,12 +338,12 @@ class HttpChatAdapter(Adapter):
             text=reply, raw=raw, debug=debug if isinstance(debug, dict) else {}
         ), None, None
 
-    def _streamed(self, response: httpx.Response, outcome) -> AdapterResponse:
+    def _streamed(self, response: httpx.Response, outcome, key: str) -> AdapterResponse:
         try:
             reply, raw = assemble(response.content.decode("utf-8", "replace"),
                                   self.stream_path, self.stream_end, lookup)
         except StreamError as exc:
-            return outcome(raw={"body": response.text[:10_000]}, error=str(exc))
+            return outcome(raw={"body": scrub(response.text, key)[:10_000]}, error=str(exc))
         if len(reply.encode()) > MAX_REPLY_BYTES:
             return outcome(error=TOO_LARGE)
         debug = lookup(raw, self.response_map["debug"])

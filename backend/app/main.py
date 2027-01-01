@@ -5,7 +5,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,9 +14,9 @@ from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 
 from app.api import profile, repo_analysis
-from app.api.access import guard
+from app.api.access import guard, require_account
 from app.api.auth import AuthMiddleware, Caller, current_caller, warn_if_open
-from app.api.routes import router
+from app.api.routes import get_repository, router
 from app.core.jobs import Watcher
 from app.core.repository import OverLimit, PostgresRepository
 from app.db import NoAnswer, close_pool, open_pool
@@ -92,6 +92,17 @@ def health() -> dict[str, str]:
 
 
 @app.get("/me")
-def me(caller: Caller = Depends(current_caller)) -> dict:
-    """For the dashboard: whether sign-in is on, and what to show."""
+async def me(request: Request, caller: Caller = Depends(current_caller)) -> dict:
+    """For the dashboard: whether sign-in is on, and what to show. A deleted or
+    blocked user is told so here, not shown an empty dashboard."""
+    if caller.user_id and not caller.operator:
+        # Asked for here, not with Depends: nobody else needs the database for this.
+        provider = request.app.dependency_overrides.get(get_repository, get_repository)
+        try:
+            await require_account(provider(), caller.user_id)
+        except HTTPException as exc:
+            if exc.status_code == 401:
+                raise
+        except OperationalError:  # every other route says that the database is away
+            pass
     return {"user_id": caller.user_id, "operator": caller.operator, "sign_in": caller.user_id is not None}
