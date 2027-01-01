@@ -184,7 +184,7 @@ _RUNS = (
 )
 # A list leaves out the connection settings, which can hold a long prompt.
 _LISTED = ", ".join(f"r.{column}" for column in (
-    "id", "status", "app_version_id", "suite_id", "model", "created_at"))
+    "id", "status", "error", "app_version_id", "suite_id", "model", "created_at"))
 NAMES = ("app_name", "suite_name", "suite_id", "baseline_label", "candidate_label")
 _NAMES = (
     "a.name as app_name, s.name as suite_name, s.id as suite_id, "
@@ -759,17 +759,20 @@ class PostgresRepository:
     @_retry_dropped
     def add_result(self, fields):
         """One row per run, case and repeat. Storing it again changes nothing,
-        except over an attempt that failed: a continued run asks that again (C1)."""
+        except over an attempt that failed: a continued run asks that again (C1).
+        The scores of the replaced attempt go with it: they are not of this reply."""
         columns = ", ".join(fields)
         marks = ", ".join(["%s"] * len(fields))
         key = ("run_id", "test_case_id", "repeat_index")
         with connection() as conn:
             row = conn.execute(
-                f"insert into results ({columns}) values ({marks}) "
+                f"with stored as (insert into results ({columns}) values ({marks}) "
                 f"on conflict ({', '.join(key)}) do update set "
                 "response = excluded.response, latency_ms = excluded.latency_ms, "
                 "error = excluded.error, tries = excluded.tries, created_at = now() "
-                "where results.error is not null returning id",
+                "where results.error is not null returning id), "
+                "gone as (delete from scores where result_id in (select id from stored)) "
+                "select id from stored",
                 tuple(Jsonb(v) if isinstance(v, dict) else v for v in fields.values()),
             ).fetchone()
             if row is None:

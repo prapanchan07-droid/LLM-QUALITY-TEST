@@ -239,5 +239,7 @@ def test_a_failed_run_says_why(repo, ids):
     run_id = asyncio.run(run_suite(ids.version, ids.suite, repo=repo, adapter_factory=broken))
 
     run = repo.get_run(run_id)
-    assert (run["status"], run["error"]) == ("failed", "ValueError during the run")
+    assert (run["status"], run["error"]) == (
+        "failed", "stopped: the platform ran into an error (ValueError during the run). Stored replies "
+                  "are kept, and the run can be continued")
     assert repo.jobs == {}

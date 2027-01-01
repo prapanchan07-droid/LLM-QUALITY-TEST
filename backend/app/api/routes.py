@@ -29,6 +29,7 @@ from app.core.comparator import (
     compare_runs,
 )
 from app.core.evaluator import evaluate_in_background, summarize
+from app.core.problems import problems, with_detail
 from app.core.imports import import_records
 from app.core.marks import NO_NEW_SUITE, is_archived, is_final
 from app.core.report import ReportError, build_report, result_rows
@@ -43,6 +44,7 @@ from app.core.runner import (
     execute_run,
     expected_results,
     is_incomplete,
+    to_ask_again,
 )
 from app.db import open_pool
 from app.generator.build import MAX_SIZE, MIN_SIZE, Options, create_suite_shell, fill_in_background
@@ -462,7 +464,7 @@ def _require_run(repo: Repository, run_id: UUID) -> dict:
     return run
 
 
-LIST_FIELDS = ("id", "status", "app_version_id", "suite_id", "model", "created_at",
+LIST_FIELDS = ("id", "status", "error", "app_version_id", "suite_id", "model", "created_at",
                "app_name", "version_label", "suite_name")
 
 
@@ -486,12 +488,19 @@ def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
     run = _require_run(repo, run_id)
     counts = repo.count_results([str(run_id)])[str(run_id)]
     expected = expected_results(repo, run)
+    incomplete = is_incomplete(run, counts["results"], expected)
+    # Why replies failed, and what continuing would send. Read only if there is something to tell.
+    results = repo.list_results(str(run_id)) if counts["errors"] or incomplete else []
+    to_ask, again = to_ask_again(repo, run, results) if results or incomplete else (0, set())
     return {
         **run,
         "connection_settings": without_address(run.get("connection_settings")),
         **_counted(counts),
         "expected_results": expected,
-        "incomplete": is_incomplete(run, counts["results"], expected),
+        "incomplete": incomplete,
+        "to_ask": to_ask,
+        "to_retry": len(again),
+        "problems": problems(results, again),
     }
 
 
@@ -516,7 +525,7 @@ def post_continue(
 @router.get("/runs/{run_id}/results")
 def get_results(run_id: UUID, repo: Repository = Depends(get_repository)) -> list[dict]:
     _require_run(repo, run_id)
-    return repo.list_results(str(run_id))
+    return with_detail(repo.list_results(str(run_id)))
 
 
 JUDGE_CONSENT = (
