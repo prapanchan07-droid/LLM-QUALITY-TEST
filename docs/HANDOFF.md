@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2027-01-01, Claude Code, follow-ups to T90 (T91)
+Done: "Retry failed replies" and "Continue" ask again when every reply timed out, after a warning to check the chatbot; a run left "failed" with every reply saved is marked completed (by the job watcher, or with "Mark as finished" for older ones); names in a chatbot's error message are hidden after a clear sign. HTTP 500 "rate limit" is kept as the chatbot's error.
+Not done / known issues: a name without a sign ("Priya exceeded the limit") or in another script is not hidden; a product name not in the list after "account for" is hidden as a name. "May" and "June" are read as months. No gate rule changed.
+Next agent must know: the words that are never names are `_NOT_NAMES` in `app/adapters/error_text.py`.
+Requests to other agent (Antigravity): `frontend/` was changed here because the owner asked. `docs/USER_GUIDE.md` should describe Retry, the check-first warning and "Mark as finished".
+How to run / test: `cd backend && pytest tests/test_run_followups.py`; `cd frontend && npm test`.
+Result: backend 3,779 passed, 2 skipped (69 of them on a real local Postgres); demo apps 136 passed; dashboard 265 passed, build OK; browser tests 2 passed. The word list for names grew after the full backend run: its test files passed (75), and CI runs everything again.
+
 ## 2027-01-01, Claude Code, runs that stop, and a review of the platform (T90)
 Done: failed replies say why, with the chatbot's own words (hidden keys and personal data, 200 characters); three rate-limited attempts in a row stop a run; the runs list shows the reason of a failed run; "Retry failed replies"; a replaced reply loses its old scores; college_bot reads `* ` lines and warns about an empty section. From the review: long or repetitive text could hang the server, Word files and packed replies could fill its memory, the dev proxy missed requests with an `Expect` header, sign-out could fail silently, some secrets were accepted in connection settings.
 Not done / known issues: a chatbot that answers HTTP 500 for a rate limit still counts as its own error (a gate rule question for the owner, `docs/QUESTIONS.md` 28; retrying timeouts is 29). Timeouts, HTTP 500 and refused messages are not asked again by Retry. A person's name in an error message is not hidden. USER_GUIDE.md does not yet describe the retry button.

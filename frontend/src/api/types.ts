@@ -215,6 +215,10 @@ export interface Run {
   to_ask?: number;
   /** Of them, failed replies. */
   to_retry?: number;
+  /** Every stored reply is a timeout: check the chatbot before asking again. */
+  all_timed_out?: boolean;
+  /** "failed", but every reply is saved: continuing marks it completed and sends nothing. */
+  can_finish?: boolean;
   problems?: RunProblem[];
   reply_days?: string[];
   connection_settings?: Record<string, unknown> | null;

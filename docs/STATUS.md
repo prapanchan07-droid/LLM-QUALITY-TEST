@@ -138,3 +138,4 @@ Status values: todo, in progress, review, done.
 | Attack obeyed once only warns (T88) | done | Claude Code | t87-approved-rules | 2026-12-31 |
 | Dashboard calls the API on its own address (T89) | done | Claude Code | t89-api-proxy | 2026-12-31 |
 | Runs that stop say why, retry failed replies, platform review (T90) | review | Claude Code | t90-run-stops | 2027-01-01 |
+| Retry after only timeouts, finish a saved run, hide names (T91) | review | Claude Code | t91-run-followups | 2027-01-01 |

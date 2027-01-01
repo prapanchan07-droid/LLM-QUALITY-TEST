@@ -38,7 +38,9 @@ from app.core.repository import NAMES, DuplicateError, PostgresRepository, Repos
 from app.core.run_settings import without_address
 from app.core.runner import (
     AdapterFactory,
+    all_timed_out,
     build_adapter,
+    can_finish,
     continue_run,
     create_run,
     execute_run,
@@ -500,6 +502,8 @@ def get_run(run_id: UUID, repo: Repository = Depends(get_repository)) -> dict:
         "incomplete": incomplete,
         "to_ask": to_ask,
         "to_retry": len(again),
+        "all_timed_out": all_timed_out(results),
+        "can_finish": can_finish(repo, run, counts["results"], to_ask),
         "problems": problems(results, again),
     }
 
@@ -511,13 +515,16 @@ def post_continue(
     repo: Repository = Depends(get_repository),
     factory: AdapterFactory = Depends(get_adapter_factory),
 ) -> dict:
-    """Send only the questions that have no result yet."""
+    """Send only the questions that have no result yet. A run with all of them
+    saved that is still "failed" is marked as completed, and nothing is sent."""
     try:
         missing = continue_run(repo, _require_run(repo, run_id))
     except TooManyRuns as exc:
         raise HTTPException(429, str(exc)) from None
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
+    if not missing:
+        return {"id": str(run_id), "status": "completed", "missing": 0}
     background.add_task(execute_run, repo, str(run_id), factory)
     return {"id": str(run_id), "status": "pending", "missing": missing}
 

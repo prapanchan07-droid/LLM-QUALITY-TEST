@@ -5,7 +5,8 @@ A run, an evaluation, a suite generation or the draft of a profile would stay
 `jobs` for every unfinished one, whoever works on it renews that row every BEAT_S
 seconds, and every API server watches all rows. A row that has not changed in
 MISSED_CHECKS checks in a row belongs to a server that is gone, and its job is
-marked as failed.
+marked as failed. A run that has every reply saved is marked as completed
+instead (T91): only the word that it was done is missing.
 
 Several servers can share the database, so a job that is still being worked on
 must never be failed. That is why checks are counted, not minutes: when a
@@ -92,5 +93,5 @@ class Watcher:
             if missed < MISSED_CHECKS:
                 seen[key] = (beat_at, missed)
             elif self.repo.fail_job(*key, beat_at, REASONS[job["kind"]]):
-                logger.warning("%s %s was interrupted: marked as failed", *key)
+                logger.warning("%s %s was interrupted", *key)
         self._seen = seen
