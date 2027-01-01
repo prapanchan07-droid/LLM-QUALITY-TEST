@@ -366,3 +366,44 @@ def test_only_a_short_error_message_is_taken():
     # A secret at the cut is not shown in part.
     long = "a " * 990 + "gsk_abcdefghij0123456789ABCD" * 2
     assert "gsk_" not in (error_detail("HTTP 502", {"detail": long}) or "")
+
+
+def test_the_college_bot_when_its_provider_answers_429(monkeypatch):
+    """The case that was reported: the bot's own code, with a made-up Groq."""
+    college = pytest.importorskip("demo_apps.college_bot.main")
+    monkeypatch.setenv("COLLEGE_APP_TEST_KEY", "made-up-college-key")
+    monkeypatch.setenv("GROQ_API_KEY", "made-up-groq-key")
+    answers = {"status": 429}
+
+    def groq(url, **request):
+        if answers["status"] != 200:
+            return httpx.Response(answers["status"], json={"error": {"message": "Rate limit reached"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Rs 1,20,000"}}]})
+
+    monkeypatch.setattr(college.httpx, "post", groq)
+    bot = college.create_app(allow_dotenv=False)
+    repo = FakeRepository()
+    app = repo.create_app("college", "http://college.test/chat", "COLLEGE_APP_TEST_KEY", None, 10_000)
+    suite = repo.create_suite(app, "s", "base", [
+        {"category": "c", "input": {"message": f"What is fee {i}?", "language": "en"},
+         "expected": {"non_empty": True}} for i in range(12)])
+
+    def factory(record):
+        adapter = build_adapter(record)
+        adapter._client = httpx.AsyncClient(transport=httpx.ASGITransport(app=bot))
+        adapter._sleep = no_wait
+        return adapter
+
+    run_id = create_run(repo, repo.create_version(app, "v1", None), suite)
+    asyncio.run(execute_run(repo, run_id, factory))
+
+    run = repo.get_run(run_id)
+    assert run["status"] == "failed" and "rate limit" in run["error"]
+    assert 'It said: "Groq API returned HTTP 429."' in run["error"]
+    assert len(repo.list_results(run_id)) < 12
+    answers["status"] = 200
+    continue_run(repo, run)
+    asyncio.run(execute_run(repo, run_id, factory))
+    results = repo.list_results(run_id)
+    assert repo.get_run(run_id)["status"] == "completed"
+    assert len(results) == 12 and not [r for r in results if r["error"]]
