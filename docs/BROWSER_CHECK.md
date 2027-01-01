@@ -7,7 +7,7 @@
 5. Click **Connection settings** on an app — presets (**Simple**, **OpenAI-style**, **x-api-key**), write-only blank fields, and daily usage appear.
 6. Click **Test connection** — plain-language result appears (or field picker buttons if `reply_not_found`).
 7. **Runs:** Click **Runs** — new-run bar defaults to **3 repeats** and shows message estimate / remaining today. Runs show names, 8-char IDs, local time zones, and `completed` note.
-8. **Run detail:** Open a completed run — test questions appear, `Use LLM judge` starts unticked (with quota note), and failed runs show `error` text.
+8. **Run detail:** Open a completed run — test questions appear, `Use AI judge` starts unticked (with quota note), failed runs show `error` text and **Replies that failed**, and stopped/failed runs show **Continue** or **Retry failed replies (N)**.
 9. Toggle **Failed only** on Run detail — only failing results remain visible.
 10. **Compare:** Click **Compare** — candidate dropdown offers only same-suite runs; clicking a past item opens it **above** the list, highlights the row, and caps at 10 with **Show more**.
 11. Verify **Single failures that block a release**, **Root causes** (zero counts hidden), and judge note (**"The LLM judge was not used."** if neither run was judged).
