@@ -407,3 +407,9 @@ def test_the_college_bot_when_its_provider_answers_429(monkeypatch):
     results = repo.list_results(run_id)
     assert repo.get_run(run_id)["status"] == "completed"
     assert len(results) == 12 and not [r for r in results if r["error"]]
+
+
+@pytest.mark.parametrize("number", ["(555) 123-4567", "(044) 2345 6789", "+91 (44) 2345-6789"])
+def test_phone_numbers_with_brackets_are_hidden(number):
+    shown = error_detail("HTTP 502", {"detail": f"call {number} for help"})
+    assert "[number]" in shown and number[-4:] not in shown

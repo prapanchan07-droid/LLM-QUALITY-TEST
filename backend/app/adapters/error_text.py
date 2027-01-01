@@ -35,7 +35,7 @@ _HIDE = tuple((re.compile(pattern), put) for pattern, put in (
      "[code]"),
     (r"(?i)(\b[A-Z]:\\Users\\|/(?:home|Users)/)[^\\/\s\"']+", r"\1[name]"),
     # Nine digits or more: a phone, card or identity number.
-    (r"(?<![\w.])\+?\d(?:[ ()-]?\d){8,}(?!\w)", "[number]"),
+    (r"(?<![\w.])\+?\(?\d(?:[ ()-]{0,2}\d){8,}(?!\w)", "[number]"),
 ))
 
 
