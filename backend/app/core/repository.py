@@ -4,6 +4,7 @@ use an in-memory fake."""
 import functools
 import logging
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -65,6 +66,27 @@ def _scoped(scope: Scope | None, column: str) -> tuple[str, tuple]:
         return "", ()
     condition, params = scope.where(column)
     return f"where {condition} ", params
+
+
+class NotCounted(OperationalError):
+    """The database failed before the statement that counts messages was sent to
+    it: nothing was counted, so it is safe to try again (T92)."""
+
+
+@contextmanager
+def _counting():
+    """A connection for a statement that counts messages, and the function to call
+    just before that statement. A failure before the call raises NotCounted."""
+    sent = []
+    try:
+        with connection() as conn:
+            yield conn, lambda: sent.append(True)
+    except PoolTimeout:
+        raise
+    except OperationalError as exc:
+        if sent:
+            raise
+        raise NotCounted(type(exc).__name__) from exc
 
 
 def _retry_dropped(method):
@@ -480,10 +502,10 @@ class PostgresRepository:
             "select coalesce(sum(u.sent), 0) as sent from app_usage u join apps a on a.id = u.app_id "
             f"where a.owner_id = %s and u.day >= {_UTC_DAY}", (owner_id,))["sent"])
 
-    @_retry_dropped
     def add_messages(self, app_id, count):
         """Count what was sent to an app without a limit."""
-        with connection() as conn:
+        with _counting() as (conn, sending):
+            sending()
             conn.execute(
                 "insert into app_usage as u (app_id, day, granted, sent, next_at) "
                 f"values (%s, {_UTC_DAY}, 0, %s, now()) on conflict (app_id) do update set "
@@ -492,18 +514,20 @@ class PostgresRepository:
                 (app_id, count),
             )
 
-    @_retry_dropped  # a repeat can only count too many, never too few
+    # Never repeated here: a lost reply may follow a count that was made (T92).
     def claim_messages(self, app_id, wanted, default_limit, seconds_between,
                        owner_id=None, owner_limit=None):
         """{"granted", "sent", "limit", "wait_s"}: how many of `wanted` may be sent,
         the first of them in `wait_s` seconds. None if there is no such app. With
         `owner_id`, all apps of that owner together take at most `owner_limit`."""
         values = {"app": app_id, "wanted": wanted, "default": default_limit, "gap": seconds_between}
-        with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        with _counting() as (conn, sending), conn.cursor(row_factory=dict_row) as cur:
             if owner_id is None:
+                sending()
                 return cur.execute(_CLAIM, values).fetchone()
             with conn.transaction():
                 _wait_for_owner(conn, owner_id)
+                sending()
                 return cur.execute(_CLAIM_OF_OWNER, {**values, "owner_limit": owner_limit}).fetchone()
 
     def get_app(self, app_id):

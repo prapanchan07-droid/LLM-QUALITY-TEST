@@ -9,6 +9,7 @@ import threading
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 
 from app.adapters.base import NotSent
@@ -18,7 +19,8 @@ from app.core import allowance
 from app.core.allowance import Allowance, default_limit, estimate, limits
 from app.core.comparator import compare_runs
 from app.core.evaluator import evaluate_run, summarize
-from app.core.runner import create_run, execute_run
+from app.core.repository import NotCounted
+from app.core.runner import continue_run, create_run, execute_run
 from app.gate.gate import evaluate, make_policy
 from app.main import app as platform_app
 from fake_repo import FakeRepository
@@ -179,26 +181,6 @@ def test_a_local_run_survives_a_failed_count(repo, monkeypatch, caplog):
 
 # --- what cannot be counted is not sent
 
-@pytest.mark.parametrize("failures, sent", [(1, 10), (2, 0)])
-def test_the_count_is_tried_twice(repo, monkeypatch, failures, sent):
-    claim = repo.claim_messages
-    left = [failures]
-
-    def flaky(*args):
-        if left[0]:
-            left[0] -= 1
-            raise PoolTimeout("postgresql://user:secret@db/x")
-        return claim(*args)
-
-    monkeypatch.setattr(repo, "claim_messages", flaky)
-    bot = Bot()
-    run, _ = a_run(repo, an_app(repo), bot)
-    assert len(bot.got) == sent
-    if not sent:
-        assert run["status"] == "failed" and "could not count the messages (PoolTimeout)" in run["error"]
-        assert "secret" not in run["error"]
-
-
 def test_a_deleted_app_gets_nothing(repo):
     app = dict(repo.get_app(an_app(repo)))
     del repo.apps[app["id"]]
@@ -333,3 +315,46 @@ def test_the_gate_says_why_a_run_is_incomplete(repo):
     reason = next(r for r in outcome["reasons"] if r["code"] == "incomplete_run")
     assert outcome["verdict"] == "block"
     assert "candidate run is incomplete: daily message limit reached: 17 of 17" in reason["message"]
+
+
+# --- a database that is away for a short time (T92)
+
+def _away(repo, monkeypatch, failures, error):
+    claim, calls = repo.claim_messages, []
+
+    def flaky(*args):
+        calls.append(1)
+        if len(calls) <= failures:
+            raise error
+        return claim(*args)
+
+    monkeypatch.setattr(repo, "claim_messages", flaky)
+    monkeypatch.setattr(allowance, "COUNT_WAITS_S", (0, 0, 0, 0, 0))
+    return calls
+
+
+@pytest.mark.parametrize("error", [PoolTimeout("no connection"), NotCounted("not sent")])
+def test_a_short_outage_does_not_stop_a_run_and_nothing_is_counted_twice(repo, monkeypatch, error):
+    _away(repo, monkeypatch, 4, error)
+    bot, app = Bot(), an_app(repo)
+    run, _ = a_run(repo, app, bot)
+    assert run["status"] == "completed" and len(bot.got) == 10
+    assert repo.messages_today(app) == 10
+
+
+def test_a_long_outage_stops_the_run_which_can_be_continued(repo, monkeypatch):
+    calls = _away(repo, monkeypatch, 5, PoolTimeout("postgresql://user:secret@db/x"))
+    bot = Bot()
+    run, _ = a_run(repo, an_app(repo), bot)
+    assert (run["status"], len(calls), len(bot.got)) == ("failed", 5, 0)
+    assert "could not count the messages (PoolTimeout)" in run["error"] and "continued" in run["error"]
+    assert "secret" not in run["error"]
+
+    assert continue_run(repo, run) == 10
+
+
+def test_a_count_that_may_have_reached_the_database_is_not_tried_again(repo, monkeypatch):
+    calls = _away(repo, monkeypatch, 5, OperationalError("the reply was lost"))
+    bot = Bot()
+    run, _ = a_run(repo, an_app(repo), bot)
+    assert (run["status"], len(calls), len(bot.got)) == ("failed", 1, 0)

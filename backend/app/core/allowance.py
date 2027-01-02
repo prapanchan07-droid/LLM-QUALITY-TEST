@@ -23,7 +23,7 @@ from psycopg_pool import PoolTimeout
 from app.adapters.base import Adapter, NotSent
 from app.adapters.keys import restricted, stored_key
 from app.adapters.settings import connection
-from app.core.repository import Repository
+from app.core.repository import NotCounted, Repository
 from app.core.user_limits import DAILY_MESSAGES, daily_messages
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,11 @@ USER_DAILY_LIMIT = DAILY_MESSAGES
 # The requests of a minute are spread over a little more than one, because the
 # app sees them with varying delays.
 PACE_SECONDS = 62.0
+# A database that is away for some minutes does not stop a job (T92): the waits
+# before each try to count. Only a try that certainly counted nothing is
+# repeated, so that no message is counted twice.
+COUNT_WAITS_S = (0, 2, 5, 15, 30, 60, 60)
+COUNT_WAITS_NOW_S = (0, 0)  # for a request that somebody is waiting for
 
 
 def is_local(url: str) -> bool:
@@ -86,8 +91,10 @@ class Allowance:
 
     def __init__(self, repo: Repository, app: dict,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic,
+                 waits: tuple[float, ...] | None = None):
         self.repo, self.app_id = repo, str(app["id"])
+        self._waits = waits
         self._default, self._gap = default_limit(app), seconds_between(app)
         self._owner = ({"owner_id": str(app["owner_id"]), "owner_limit": daily_messages()}
                        if restricted(app) else {})
@@ -119,13 +126,23 @@ class Allowance:
             await self._sleep(wait)
 
     async def _claim(self, wanted: int) -> None:
-        try:
-            got = await asyncio.to_thread(self._ask, wanted)
-        except Exception as exc:  # not counted, so not sent
-            logger.error("app %s: could not count its messages: %s", self.app_id, type(exc).__name__)
-            self._stopped = (f"stopped: the database could not count the messages "
-                             f"({type(exc).__name__}), so the rest was not sent")
-            return
+        waits = COUNT_WAITS_S if self._waits is None else self._waits
+        for number, wait in enumerate(waits, 1):
+            if wait:
+                await self._sleep(wait)
+            try:
+                got = await asyncio.to_thread(self._ask, wanted)
+                break
+            except Exception as exc:  # not counted as far as is known, so not sent
+                why = type(exc.__cause__ if isinstance(exc, NotCounted) and exc.__cause__ else exc).__name__
+                nothing_counted = isinstance(exc, (PoolTimeout, NotCounted))
+                if nothing_counted and number < len(waits):
+                    logger.warning("app %s: could not count its messages (try %d): %s", self.app_id, number, why)
+                    continue
+                logger.error("app %s: could not count its messages: %s", self.app_id, why)
+                self._stopped = (f"stopped: the database could not count the messages "
+                                 f"({why}), so the rest was not sent")
+                return
         if got is None:
             self._stopped = "stopped: the app was deleted"
             return
@@ -140,33 +157,32 @@ class Allowance:
                 self._stopped += f". All your apps together take at most {daily_messages()} messages a day"
 
     def _ask(self, wanted: int) -> dict | None:
-        def claim():
-            return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap, **self._owner)
-
-        try:
-            return claim()
-        except PoolTimeout:  # no connection, so nothing was claimed
-            return claim()
+        return self.repo.claim_messages(self.app_id, wanted, self._default, self._gap, **self._owner)
 
     async def close(self) -> None:
         if not self._uncounted:
             return
-        try:
-            await asyncio.to_thread(self.repo.add_messages, self.app_id, self._uncounted)
-        except Exception as exc:  # there is no limit that could be missed
-            logger.warning("app %s: %d messages not counted: %s",
-                           self.app_id, self._uncounted, type(exc).__name__)
+        for last in (False, True):
+            try:
+                await asyncio.to_thread(self.repo.add_messages, self.app_id, self._uncounted)
+                return
+            except Exception as exc:  # there is no limit that could be missed
+                if not last and isinstance(exc, (PoolTimeout, NotCounted)):
+                    continue
+                logger.warning("app %s: %d messages not counted: %s",
+                               self.app_id, self._uncounted, type(exc).__name__)
+                return
 
 
 @asynccontextmanager
-async def counted(repo: Repository, app: dict,
-                  factory: Callable[[dict], Adapter]) -> AsyncIterator[Adapter]:
+async def counted(repo: Repository, app: dict, factory: Callable[[dict], Adapter],
+                  waits: tuple[float, ...] | None = None) -> AsyncIterator[Adapter]:
     """An adapter whose requests are counted, spaced and limited."""
     adapter = factory(app)
     key = await asyncio.to_thread(stored_key, repo, app)  # once for the whole job
     if key:
         adapter.read_key = lambda: key
-    allowance = Allowance(repo, app)
+    allowance = Allowance(repo, app, waits=waits)
     adapter.before_request = allowance.take
     try:
         yield adapter
