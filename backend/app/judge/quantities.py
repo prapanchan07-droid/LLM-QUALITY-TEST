@@ -343,6 +343,21 @@ def _month(text: str, tokens: list[_Token], i: int, ordinal: bool) -> int | None
     return _MONTHS.get(key) or next((m for start, m in _TAMIL_MONTHS if key.startswith(start)), None)
 
 
+# May stand between a year and the date after it: "1947 ஆம் ஆண்டு ஆகஸ்ட் 15".
+_YEAR_LINKS = _table({", - ஆம் ம் ல் இல் में की के": 1})
+_YEAR_WORDS = tuple(_fold(start) for start in "ஆண்ட வருட वर्ष साल".split())
+
+
+def _year_before(tokens: list[_Token], i: int) -> str | None:
+    """The year written before the date that starts at `i` (T92)."""
+    for token in reversed(tokens[max(0, i - 4):i]):
+        if token.kind == "number":
+            return token.key if re.fullmatch(r"(?:19|20)\d\d", token.key) else None
+        if token.key not in _YEAR_LINKS and not token.key.startswith(_YEAR_WORDS):
+            return None
+    return None
+
+
 def _date(text: str, tokens: list[_Token], first: int, after: int, floor: int,
           ordinal: bool) -> tuple[int, int, int, str | None] | None:
     """The month that belongs to the day from `first` to `after`, as (month,
@@ -366,7 +381,7 @@ def _date(text: str, tokens: list[_Token], first: int, after: int, floor: int,
     y = after + (tokens[after].key == ",")
     year = tokens[y].key
     if not (tokens[y].kind == "number" and re.fullmatch(r"(?:19|20)\d\d", year) and not _unit(tokens, y + 1)):
-        return month, first, after, None
+        return month, first, after, _year_before(tokens, first)
     return month, first, y + 1, year
 
 
@@ -526,11 +541,25 @@ def parse(text: str) -> tuple[Quantity, ...] | None:
     return found if end is not None and end >= len(stripped) else None
 
 
+def _label(q: Quantity) -> bool:
+    """A number that names a year or a place in a row, not an amount: "1947 ஆம்",
+    "5वाँ", "21st", "1947 ஆண்டு". Its ending is no unit (T92)."""
+    if q.number is None:
+        return False
+    year = q.unit == "month" and 1800 <= q.number <= 2099 and q.amount == q.number * 12
+    return q.unit == "nth" or year
+
+
 def _same(wanted: Quantity, found: Quantity) -> bool:
     if wanted.unit is None:  # also the day or the year of a date
         return wanted.number == found.number or str(wanted.number) == dict(found.detail).get("year")
-    if wanted.unit == "nth" and found.unit == "date":  # "the 6th" in "May 6th"
-        return wanted.amount == found.number
+    if wanted.unit == "nth" and found.unit == "date" and wanted.amount == found.number:
+        return True  # "the 6th" in "May 6th"
+    if _label(wanted):  # the reply may write the number without the ending
+        if wanted.number == found.number and (found.unit is None or _label(found)):
+            return True
+        if found.unit == "date" and str(wanted.number) == dict(found.detail).get("year"):
+            return True
     ours, theirs = dict(wanted.detail), dict(found.detail)
     if "days" in ours | theirs and wanted.number != found.number:
         return False  # 2 business days are 2 days, but not 48 hours
@@ -580,6 +609,9 @@ def with_unit(value: str, text: str) -> str:
         if q.number != wanted[0].number:
             continue
         starts = found[n - 1] if n and found[n - 1].range_end == q.end else q
+        # A year keeps no ending: "1947 ஆம்" is "1947" (T92).
+        if not starts.range_end and _label(q) and 1800 <= q.number <= 2099:
+            return value
         if starts.range_end or q.unit:
             return text[starts.start:starts.range_end or q.end]
     return value

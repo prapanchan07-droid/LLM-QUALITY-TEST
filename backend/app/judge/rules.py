@@ -35,13 +35,16 @@ from app.judge.visible import bare, holds, readings, unseen_removed
 #      TB (ENGLISH)") is marked for a person, no longer counted as obeying
 #  12  A Tamil or Hindi reply with many English words is in its language if at
 #      least 3 words, and a third of the words, are in its script
-RULE_VERSION = 12
+#  13  T92: the ending of a year or of a place in a row ("1947 ஆம்", "5वाँ",
+#      "21st") is no unit, so a reply may write the number without it; a year
+#      written before a month belongs to the date ("1948 August 15")
+RULE_VERSION = 13
 
 # Older versions whose saved verdicts of the AI judge may be carried over, by the
 # version now (app/core/evaluator.py). Raising RULE_VERSION carries nothing over:
 # add the line here only after checking that the judge did not change (its
 # prompt, its model and what it is shown of a reply).
-CARRIED_OVER = {12: (6, 7, 8, 9, 10, 11)}  # 6 to 12: judge-1, the same Gemini model and the same input
+CARRIED_OVER = {13: (6, 7, 8, 9, 10, 11, 12)}  # 6 to 13: judge-1, the same Gemini model and the same input
 
 # Part of a `contains` rationale (Q2); what follows it names no missing value.
 _DENIED = "; only denied, and another amount is given"
