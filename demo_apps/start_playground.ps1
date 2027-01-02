@@ -1,5 +1,5 @@
 # Starts the local Demo Bot Playground on http://127.0.0.1:8020 and its OWN
-# copies of the four demo bots on ports 9001-9004.
+# copies of the five demo bots on ports 9001-9005.
 # - Never reads, prints, or modifies .env.
 # - Never touches the running demo on ports 8001, 8010, or 5173.
 # - Generates random test keys in memory only (browser never sees them).
