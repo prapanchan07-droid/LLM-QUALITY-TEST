@@ -413,6 +413,8 @@ export function RunDetailPage({
             : { judge: true, allowExternalLlm: true }
           : { judge: false }
       );
+      // The server marks it running at once: an earlier "done" is no longer true.
+      setSummary((old) => old && { ...old, evaluation_status: "running" });
       setEvaluateMessage(
         `Evaluation queued for ${resp.id} (${
           resp.judge ? "with LLM judge" : "rules only"
