@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2027-01-02, Claude Code, findings from testing the AURA chatbot (T92)
+Done: rule version 13 (a year's or an ordinal's ending is no unit; a year before a month belongs to the date); counting messages survives a database outage of some minutes without counting twice; "queued" messages go away when the job has finished; confirmed that the Cases page shows what each case requires ("Must mention").
+Not done / known issues: a reply without a unit ("366") still fails a required "366 days". If the answer to a count's commit is lost and the database cannot be asked what happened, the run stops (continuable) instead of risking a second count.
+Next agent must know: old suites need no change; evaluate a run again to score it with version 13.
+Requests to other agent (Antigravity): `frontend/` was changed here because the owner asked (RunDetailPage messages only).
+How to run / test: `cd backend && pytest tests/test_aura_findings.py tests/test_allowance.py`; `cd frontend && npm test`.
+Result: backend 3,853 passed, 2 skipped (70 of them on a real local Postgres); demo apps 136 passed; dashboard 268 passed, build OK; browser tests 2 passed. No real AI or chatbot was called.
+
 ## 2027-01-01, Claude Code, follow-ups to T90 (T91)
 Done: "Retry failed replies" and "Continue" ask again when every reply timed out, after a warning to check the chatbot; a run left "failed" with every reply saved is marked completed (by the job watcher, or with "Mark as finished" for older ones); names in a chatbot's error message are hidden after a clear sign. HTTP 500 "rate limit" is kept as the chatbot's error.
 Not done / known issues: a name without a sign ("Priya exceeded the limit") or in another script is not hidden; a product name not in the list after "account for" is hidden as a name. "May" and "June" are read as months. No gate rule changed.
