@@ -211,6 +211,7 @@ export interface Run {
   expected_results?: number;
   incomplete?: boolean;
   error?: string | null;
+  finished_at?: string | null;
   /** Messages that continuing the run would send. */
   to_ask?: number;
   /** Of them, failed replies. */

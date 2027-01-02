@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiClient,
   Run,
@@ -215,6 +215,8 @@ export function RunDetailPage({
   const [continueMessage, setContinueMessage] = useState<string | null>(null);
   const [continueError, setContinueError] = useState<string | null>(null);
   const [checkingBot, setCheckingBot] = useState(false);
+  // When the run had finished before it was continued, to tell when it has finished again.
+  const continuedFrom = useRef<string | null | undefined>(undefined);
   const [useJudge, setUseJudge] = useState(false);
   const [judgeBy, setJudgeBy] = useState<"gemini" | "claude">("gemini");
   const [allowExternalLlm, setAllowExternalLlm] = useState(false);
@@ -302,6 +304,9 @@ export function RunDetailPage({
     setError(null);
     setEvaluateMessage(null);
     setEvaluateError(null);
+    setContinueMessage(null);
+    setContinueError(null);
+    continuedFrom.current = undefined;
     loadRunData(() => active)
       .catch((err: unknown) => {
         if (active) {
@@ -315,6 +320,15 @@ export function RunDetailPage({
       active = false;
     };
   }, [loadRunData]);
+
+  // "39 missing questions queued" is no longer true once those have been asked.
+  useEffect(() => {
+    const finished = run?.status === "completed" || run?.status === "failed";
+    if (continuedFrom.current === undefined || !finished || !run?.finished_at) return;
+    if (run.finished_at === continuedFrom.current) return;
+    continuedFrom.current = undefined;
+    setContinueMessage(null);
+  }, [run?.status, run?.finished_at]);
 
   const shouldPoll =
     run?.status === "pending" ||
@@ -375,6 +389,7 @@ export function RunDetailPage({
 
   async function handleEvaluate() {
     setEvaluating(true);
+    setContinueMessage(null);
     setEvaluateMessage(null);
     setEvaluateError(null);
     try {
@@ -490,6 +505,7 @@ export function RunDetailPage({
     const retrying = !(run?.incomplete || summary?.incomplete);
     try {
       const resp = await client.continueRun(runId);
+      continuedFrom.current = resp.missing ? run?.finished_at ?? null : undefined;
       setContinueMessage(
         resp.missing === 0
           ? "The run is marked as finished. Nothing was sent."
@@ -845,9 +861,9 @@ export function RunDetailPage({
         </div>
       )}
 
-      {evaluateMessage && (
+      {evaluateMessage && summary?.evaluation_status !== "failed" && (
         <div className="state-box state-info" role="status">
-          {evaluateMessage}
+          {summary?.evaluation_status === "done" ? "Evaluation finished." : evaluateMessage}
         </div>
       )}
 
