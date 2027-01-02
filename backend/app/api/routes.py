@@ -20,7 +20,7 @@ from app.adapters.public import NotPublic, check_public_url
 from app.adapters.settings import NO_HISTORY, changed, connection, takes_history
 from app.api.auth import Caller, current_caller
 from app.core import evaluator, final_check
-from app.core.allowance import counted, estimate, limits
+from app.core.allowance import COUNT_WAITS_NOW_S, counted, estimate, limits
 from app.core.user_limits import daily_messages, max_apps, suite_cap
 from app.core.comparator import (
     DEFAULT_CONFIDENCE,
@@ -332,7 +332,7 @@ async def post_connection_test(
     """Send one message. It can take as long as the app's time limit."""
     app = await asyncio.to_thread(require_app, repo, app_id)
     try:
-        async with counted(repo, app, factory) as adapter:
+        async with counted(repo, app, factory, waits=COUNT_WAITS_NOW_S) as adapter:
             return await try_out(adapter, (body or MessageIn()).model_dump())
     except NotSent as exc:
         return result("limit_reached", f"Nothing was sent: {exc}.")

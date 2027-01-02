@@ -33,9 +33,9 @@ AdapterFactory = Callable[[dict], Adapter]
 MAX_ACTIVE_RUNS = 2
 
 # A run must not stay "running" because the database was away for a moment.
-STATUS_WAITS_S = (0, 1, 5, 15)
+STATUS_WAITS_S = (0, 1, 5, 15, 30, 60)
 # Nor may a reply be lost for that: it is kept and stored when the database is back.
-STORE_WAITS_S = (0, 1, 5, 15, 30)
+STORE_WAITS_S = (0, 1, 5, 15, 30, 60, 60)  # as long as counting waits (T92)
 
 
 def build_adapter(app: dict) -> Adapter:

@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -24,6 +24,7 @@ import httpx
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import OperationalError
 from psycopg.errors import QueryCanceled
 
 from app import db
@@ -1526,3 +1527,20 @@ def test_an_interrupted_run_with_every_reply_saved_is_completed(repo, stored, st
 
     row = repo.get_run(run)
     assert (row["status"], row["error"], row["finished_at"]) == (status, error, beat)
+
+
+def test_a_lost_answer_to_a_count_does_not_count_twice(repo, monkeypatch):
+    """T92: the count is committed, but the server never hears so."""
+    app = an_app(repo, 10)
+    commit = db.TimedConnection.transaction
+
+    @contextmanager
+    def lost(self, *args, **kwargs):
+        with commit(self, *args, **kwargs) as transaction:
+            yield transaction
+        raise OperationalError("the answer was lost")
+
+    monkeypatch.setattr(db.TimedConnection, "transaction", lost)
+    assert repo.claim_messages(app, 3, 100, 0.0)["granted"] == 3
+    monkeypatch.undo()
+    assert repo.messages_today(app) == 3

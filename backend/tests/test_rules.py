@@ -188,8 +188,8 @@ def test_the_other_checks_read_the_reply_the_same_way():
 
 
 def test_every_score_has_the_rule_version():
-    assert RULE_VERSION == 12
-    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {12}
+    assert RULE_VERSION == 13
+    assert {s.rule_version for s in check({"language": "en"}, "Yes", 1)} == {13}
 
 
 def test_version_conflict():
