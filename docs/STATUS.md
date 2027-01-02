@@ -140,3 +140,10 @@ Status values: todo, in progress, review, done.
 | Runs that stop say why, retry failed replies, platform review (T90) | review | Claude Code | t90-run-stops | 2027-01-01 |
 | Retry after only timeouts, finish a saved run, hide names (T91) | review | Claude Code | t91-run-followups | 2027-01-01 |
 | Findings from testing AURA: years, database outage, stale messages (T92) | review | Claude Code | t92-aura-findings | 2027-01-02 |
+
+## Known limits
+
+- A reply that gives only a number does not pass a requirement that has a unit.
+  For example, "366" fails a case that requires "366 days". The rule is kept
+  strict on purpose (owner's decision, 2027-01-02): a bare number does not say
+  what it counts. To accept it, write the requirement as the number alone.
