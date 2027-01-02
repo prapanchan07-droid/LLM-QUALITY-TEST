@@ -98,45 +98,73 @@ def test_the_rules_have_a_new_version_and_keep_the_judges_verdicts():
 
 # --- the database end of counting (T92)
 
-class _Cursor:
-    def __init__(self, calls):
-        self.calls = calls
+ROW = {"granted": 1, "sent": 1, "limit": 10, "wait_s": 0.0}
 
-    def __enter__(self):
-        return self
 
-    def __exit__(self, *_):
-        return False
+def _database(monkeypatch, fails_at):
+    """A made-up database that drops the connection at one point."""
+    statements = []
 
-    def execute(self, *_):
-        self.calls.append(1)
-        raise OperationalError("the reply was lost")
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def execute(self, query, *_):
+            statements.append(query)
+            if fails_at == "statement":
+                raise OperationalError("dropped")
+            return self
+
+        def fetchone(self):
+            return {"number": "7"} if "xact_id" in statements[-1] else dict(ROW)
+
+    class Connection:
+        def cursor(self, **_):
+            return Cursor()
+
+        def execute(self, query, *_):
+            return Cursor().execute(query)
+
+        @contextmanager
+        def transaction(self):
+            yield
+            if fails_at == "commit":
+                raise OperationalError("no answer to the commit")
+
+    @contextmanager
+    def connection():
+        if fails_at == "connect":
+            raise OperationalError("could not connect")
+        yield Connection()
+
+    monkeypatch.setattr(repository, "connection", connection)
+    return statements
 
 
 @pytest.mark.parametrize("method, args", [("claim_messages", ("a", 1, 10, 0.0)), ("add_messages", ("a", 3))])
-def test_counting_is_safe_to_repeat_only_if_nothing_was_sent(monkeypatch, method, args):
-    calls = []
-
-    @contextmanager
-    def unreachable():
-        raise OperationalError("could not connect")
-        yield
-
-    @contextmanager
-    def dropping():
-        connection = type("Connection", (), {})()
-        connection.cursor = lambda **_: _Cursor(calls)
-        connection.execute = _Cursor(calls).execute
-        yield connection
-
-    count = getattr(repository.PostgresRepository(), method)
-    monkeypatch.setattr(repository, "connection", unreachable)
+@pytest.mark.parametrize("fails_at", ["connect", "statement"])
+def test_a_count_that_was_not_committed_is_safe_to_repeat(monkeypatch, method, args, fails_at):
+    statements = _database(monkeypatch, fails_at)
     with pytest.raises(repository.NotCounted):
-        count(*args)
-    monkeypatch.setattr(repository, "connection", dropping)
-    with pytest.raises(OperationalError) as failure:
-        count(*args)
-    assert not isinstance(failure.value, repository.NotCounted) and calls == [1]  # never repeated here
+        getattr(repository.PostgresRepository(), method)(*args)
+    assert len(statements) <= 1  # never repeated here
+
+
+@pytest.mark.parametrize("status, outcome", [("committed", ROW), ("aborted", repository.NotCounted),
+                                             (None, OperationalError)])
+def test_a_lost_answer_to_the_commit_is_looked_up(monkeypatch, status, outcome):
+    _database(monkeypatch, "commit")
+    repo = repository.PostgresRepository()
+    monkeypatch.setattr(repo, "_transaction_status", lambda number: status if number == "7" else "?")
+    if outcome == ROW:
+        assert repo.claim_messages("a", 1, 10, 0.0) == ROW  # counted once, and sent
+        return
+    with pytest.raises(outcome) as failure:
+        repo.claim_messages("a", 1, 10, 0.0)
+    assert isinstance(failure.value, repository.NotCounted) == (outcome is repository.NotCounted)
 
 
 # --- a year written before the month

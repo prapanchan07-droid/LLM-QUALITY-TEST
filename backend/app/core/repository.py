@@ -69,22 +69,23 @@ def _scoped(scope: Scope | None, column: str) -> tuple[str, tuple]:
 
 
 class NotCounted(OperationalError):
-    """The database failed before the statement that counts messages was sent to
-    it: nothing was counted, so it is safe to try again (T92)."""
+    """The database failed and did not commit the count: nothing was counted, so
+    it is safe to try again (T92)."""
 
 
 @contextmanager
 def _counting():
-    """A connection for a statement that counts messages, and the function to call
-    just before that statement. A failure before the call raises NotCounted."""
-    sent = []
+    """A connection for a transaction that counts messages, and the function to
+    call when only the commit is left. A failure before that call raises
+    NotCounted, because nothing was committed."""
+    committing = []
     try:
         with connection() as conn:
-            yield conn, lambda: sent.append(True)
+            yield conn, lambda: committing.append(True)
     except PoolTimeout:
         raise
     except OperationalError as exc:
-        if sent:
+        if committing:
             raise
         raise NotCounted(type(exc).__name__) from exc
 
@@ -504,8 +505,7 @@ class PostgresRepository:
 
     def add_messages(self, app_id, count):
         """Count what was sent to an app without a limit."""
-        with _counting() as (conn, sending):
-            sending()
+        with _counting() as (conn, committing), conn.transaction():
             conn.execute(
                 "insert into app_usage as u (app_id, day, granted, sent, next_at) "
                 f"values (%s, {_UTC_DAY}, 0, %s, now()) on conflict (app_id) do update set "
@@ -513,22 +513,43 @@ class PostgresRepository:
                 "case when u.day >= excluded.day then u.sent else 0 end",
                 (app_id, count),
             )
+            committing()
 
-    # Never repeated here: a lost reply may follow a count that was made (T92).
+    # Never simply repeated: a lost answer may follow a count that was made (T92).
     def claim_messages(self, app_id, wanted, default_limit, seconds_between,
                        owner_id=None, owner_limit=None):
         """{"granted", "sent", "limit", "wait_s"}: how many of `wanted` may be sent,
         the first of them in `wait_s` seconds. None if there is no such app. With
         `owner_id`, all apps of that owner together take at most `owner_limit`."""
         values = {"app": app_id, "wanted": wanted, "default": default_limit, "gap": seconds_between}
-        with _counting() as (conn, sending), conn.cursor(row_factory=dict_row) as cur:
-            if owner_id is None:
-                sending()
-                return cur.execute(_CLAIM, values).fetchone()
-            with conn.transaction():
-                _wait_for_owner(conn, owner_id)
-                sending()
-                return cur.execute(_CLAIM_OF_OWNER, {**values, "owner_limit": owner_limit}).fetchone()
+        row = number = None
+        try:
+            with _counting() as (conn, committing), conn.cursor(row_factory=dict_row) as cur:
+                with conn.transaction():
+                    if owner_id is None:
+                        row = cur.execute(_CLAIM, values).fetchone()
+                    else:
+                        _wait_for_owner(conn, owner_id)
+                        row = cur.execute(_CLAIM_OF_OWNER, {**values, "owner_limit": owner_limit}).fetchone()
+                    number = cur.execute("select pg_current_xact_id()::text as number").fetchone()["number"]
+                    committing()
+            return row
+        except (PoolTimeout, NotCounted):
+            raise
+        except OperationalError as exc:  # only the answer to the commit is missing: did it happen?
+            status = self._transaction_status(number)
+            if status == "committed":
+                return row
+            if status == "aborted":
+                raise NotCounted(type(exc).__name__) from exc
+            raise
+
+    def _transaction_status(self, number: str) -> str | None:
+        """"committed", "aborted", or None if that cannot be found out now."""
+        try:
+            return self._one("select pg_xact_status(%s::xid8) as status", (number,))["status"]
+        except OperationalError:
+            return None
 
     def get_app(self, app_id):
         return self._one("select * from apps where id = %s", (app_id,))
