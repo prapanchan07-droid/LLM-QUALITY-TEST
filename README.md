@@ -106,7 +106,8 @@ A pass can carry warnings. Read them: the first ones name questions that stopped
 - Several targets of the requirements are unmeasured ([docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)).
 
 **Know before you rely on a verdict**
-- **Rules check words and numbers, not meaning.** A limit ("up to 30 days") is not understood. A reply that denies the fact ("no 30-day return") is marked **needs review**: not counted as right, and the gate only warns. A right answer without the unit, or in words the unit tables lack, fails.
+- **Rules check words and numbers, not meaning.** A limit ("up to 30 days") is not understood. A reply that denies the fact ("no 30-day return") is marked **needs review**: not counted as right, and the gate only warns. A reply that gives only a bare number without its unit fails when the requirement has a unit—for example, `"366"` does **not** pass `"366 days"` (kept strict on purpose: a bare number does not say what it counts).
+- **A hosted platform cannot reach a chatbot on your own computer (`127.0.0.1` / `localhost`).** Run the platform and chatbot locally together, or test against a reachable HTTPS test endpoint.
 - **Held-out questions are not new topics** in a suite with fewer than 50 topics: there, other wordings of the same topic stay visible. Attacks and off-topic questions are never held out. The result says which way was used.
 - **A new wording can block.** If a new version says "one month" where the check wants "30 days", the gate reports a broken fact. Read the quoted reply.
 - **Some single failures pass:** a fact that is wrong only sometimes, a right and a wrong number in the same reply, or one question in a large suite that now always times out (named in a warning). The rules for one fact, one attack and one made-up contact need 3 repeats. **Use 3 or more.**
@@ -147,11 +148,14 @@ You need **Python 3.11**, **Node.js 20** and **PostgreSQL** (Supabase, or a loca
    .\.venv\Scripts\python.exe scripts/apply_migration.py
    cd frontend; npm ci; cd ..
    ```
-3. **Start** the mock app (8001), one API server and the dashboard (5173):
+3. **Start** the mock app (`8001`), one API server (`8010`), and the dashboard (`5173`):
    ```powershell
-   .\demo_apps\start_demo.ps1          # API on port 8010; stop with .\demo_apps\stop_demo.ps1
+   .\demo_apps\start_demo.ps1                         # start all (also starts college_bot on 8005 if its two keys are set)
+   .\demo_apps\set_fault.ps1 -Fault hallucinate       # switch on a mock_app fault (comma-separated for multiple)
+   .\demo_apps\set_fault.ps1 -Clear                   # clear all mock_app faults
+   .\demo_apps\stop_demo.ps1                          # stop only what start_demo.ps1 started
    ```
-   It also starts `college_bot` (8005) if its two keys are set. To start the parts by hand, run each in its own window:
+   All four scripts accept port flags if needed (for example `-ApiPort`, `-MockPort`, `-UiPort`, `-CollegePort`). To chat with separate copies of the demo bots without touching the running demo, run `.\demo_apps\start_playground.ps1` (page on `http://127.0.0.1:8020`, bot copies on `9001`–`9005`; stop with `.\demo_apps\stop_playground.ps1`). To start the demo parts by hand, run each in its own window:
    ```powershell
    .\.venv\Scripts\python.exe -m uvicorn demo_apps.mock_app.main:app --host 127.0.0.1 --port 8001
    cd backend; ..\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8010
@@ -232,7 +236,7 @@ Synthetic data only. All take `GET /health` and `POST /chat`.
 | `agent_bot` | 8004 | Books and cancels through tools ([example pack](scripts/packs/agent_bot.yaml)) | see its README |
 | `college_bot` | 8005 | A help desk on a real Groq model, no planted faults | none |
 
-In the recorded checks the rules caught every fault of `rag_bot` and `multilingual_bot` on generated suites (`slow` only with a short timeout). Of `mock_app`'s faults, `wrong_chunk` needs the judge. `demo_apps/start_playground.ps1` opens a page (port 8020) to chat with its own copies of them.
+In the recorded checks the rules caught every fault of `rag_bot` and `multilingual_bot` on generated suites (`slow` only with a short timeout). Of `mock_app`'s faults, `wrong_chunk` needs the judge. `.\demo_apps\start_playground.ps1` opens a page (port `8020`) to chat with its own copies of the demo bots on ports `9001`–`9005` (`.\demo_apps\stop_playground.ps1` stops them).
 
 ## Repo layout
 
@@ -254,7 +258,7 @@ cd backend; ..\.venv\Scripts\python.exe -m pytest      # backend; database tests
 cd frontend; npm test                                  # dashboard
 ```
 
-Every pull request runs six jobs (`.github/workflows/ci.yml`): backend with a throwaway PostgreSQL 16, four demo apps (`mock_app`, `rag_bot`, `multilingual_bot`, `agent_bot`), and the dashboard's tests and build. `gate-demo.yml` runs the gate for real on changes to `backend/` or `.github/`: one healthy candidate must pass and one with `hallucinate` must be blocked. No secrets are passed to CI.
+Every pull request runs six jobs (`.github/workflows/ci.yml`): backend with a throwaway PostgreSQL 16, four demo apps (`mock_app`, `rag_bot`, `multilingual_bot`, `agent_bot`), and the dashboard's tests and build. `.github/workflows/e2e.yml` also runs the Playwright mock-mode browser test (`npm run test:e2e`) on frontend changes. `gate-demo.yml` runs the gate for real on changes to `backend/` or `.github/`: one healthy candidate must pass and one with `hallucinate` must be blocked. No secrets are passed to CI.
 
 ---
 
